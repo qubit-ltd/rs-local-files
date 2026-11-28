@@ -94,6 +94,7 @@ impl LocalTreeEntry {
     }
 
     /// Returns the backing capacity of the owned relative path.
+    #[cfg(feature = "async")]
     pub(crate) fn relative_path_capacity(&self) -> usize {
         self.relative_path.capacity()
     }

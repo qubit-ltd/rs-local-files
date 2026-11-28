@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::path::Path;
+#[cfg(any(test, feature = "async"))]
 use std::sync::Arc;
 
 use super::super::staged::LocalStagedDirectory;
@@ -59,6 +60,7 @@ impl LocalTreeCreateError {
     /// # Returns
     ///
     /// The number of root handles retained by the affected owners.
+    #[cfg(any(test, feature = "async"))]
     pub(crate) fn retain_handle_quota(&mut self, quota: std::sync::Arc<dyn Send + Sync>) -> usize {
         let mut owners = 0_usize;
         if let Some(stage) = self.stage.as_mut() {

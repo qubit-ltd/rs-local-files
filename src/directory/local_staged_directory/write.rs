@@ -148,6 +148,14 @@ impl LocalStagedDirectory {
             if let Err(error) = writer.commit() {
                 return Err(abort_failed_stage_commit(error));
             }
+            #[cfg(feature = "test-support")]
+            if crate::local::test_support_enabled_for_path("lf10-staged-write-observation-after-create", &relative) {
+                return Err(
+                    LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::Metadata)
+                        .with_path(self.directory().diagnostic_path().join(&relative))
+                        .with_effect_state(crate::error::LocalFileEffectState::Applied),
+                );
+            }
             self.directory().observe_entry(&relative)?
         };
         let identity = observation
@@ -332,6 +340,14 @@ impl LocalStagedDirectory {
                     &path,
                 ));
             }
+        }
+        #[cfg(feature = "test-support")]
+        if crate::local::test_support_enabled_for_path("lf10-staged-write-observation-after-create", relative) {
+            return Err(
+                LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::Metadata)
+                    .with_path(path)
+                    .with_effect_state(crate::error::LocalFileEffectState::Applied),
+            );
         }
         crate::observation::query::query_observation(&file, crate::observation::LocalObservationRequirement::Required)
     }

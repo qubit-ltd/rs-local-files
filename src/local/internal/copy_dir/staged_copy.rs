@@ -106,7 +106,10 @@ pub(crate) fn copy_file_with_options(
                 src,
                 dst,
                 stats,
-                std::io::Error::new(ErrorKind::InvalidInput, "copy source and destination identify the same entry"),
+                std::io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "copy source and destination identify the same entry",
+                ),
             ));
         }
     }
@@ -221,6 +224,11 @@ pub(crate) fn copy_file_with_options(
 }
 
 /// Compares identities for two already inspected filesystem entries.
+///
+/// # Parameters
+///
+/// - `left`: Metadata for the first filesystem entry.
+/// - `right`: Metadata for the second filesystem entry.
 pub(super) fn same_native_entry(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
     #[cfg(unix)]
     {
@@ -302,7 +310,10 @@ pub(crate) fn copy_symlink_with_options(
                 src,
                 dst,
                 stats,
-                std::io::Error::new(ErrorKind::InvalidInput, "copy source and destination identify the same link entry"),
+                std::io::Error::new(
+                    ErrorKind::InvalidInput,
+                    "copy source and destination identify the same link entry",
+                ),
             ));
         }
     }

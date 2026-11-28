@@ -255,9 +255,16 @@ fn test_rooted_copy_case_volume_matches_strict_expectation() {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => panic!("probing case-variant fixture path failed: {error}"),
     };
-    let actual_mode = if case_insensitive { "case-insensitive" } else { "case-sensitive" };
+    let actual_mode = if case_insensitive {
+        "case-insensitive"
+    } else {
+        "case-sensitive"
+    };
     if let Ok(expected_mode) = std::env::var("RS_LOCAL_FILES_EXPECT_CASE_VOLUME") {
-        assert_eq!(expected_mode, actual_mode, "fixture volume does not match required CI volume");
+        assert_eq!(
+            expected_mode, actual_mode,
+            "fixture volume does not match required CI volume"
+        );
     }
 
     let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
@@ -339,7 +346,10 @@ fn test_rooted_copy_rejects_case_alias_of_same_directory_identity() {
     let alias_canonical = match std::fs::canonicalize(&target_alias) {
         Ok(path) => path,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            eprintln!("SKIP test_rooted_copy_rejects_case_alias_of_same_directory_identity on {}: fixture path is genuinely absent on this case-sensitive volume", std::env::consts::OS);
+            eprintln!(
+                "SKIP test_rooted_copy_rejects_case_alias_of_same_directory_identity on {}: fixture path is genuinely absent on this case-sensitive volume",
+                std::env::consts::OS
+            );
             return;
         }
         Err(error) => panic!("probing case-alias fixture path failed: {error}"),
@@ -462,7 +472,6 @@ fn test_host_ancestor_symlink_alias_is_rejected_before_mutation() {
     assert_eq!(std::fs::read(source.join("payload")).unwrap(), b"keep");
 }
 
-
 #[cfg(unix)]
 #[test]
 fn test_rooted_file_skip_rejects_hard_link_alias() {
@@ -560,6 +569,12 @@ fn test_host_tree_copy_rejects_same_identity_symlink_leaf() {
 
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
     assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
-    assert_eq!(PathBuf::from("../referent"), std::fs::read_link(source.join("link")).unwrap());
-    assert_eq!(PathBuf::from("../referent"), std::fs::read_link(target.join("link")).unwrap());
+    assert_eq!(
+        PathBuf::from("../referent"),
+        std::fs::read_link(source.join("link")).unwrap()
+    );
+    assert_eq!(
+        PathBuf::from("../referent"),
+        std::fs::read_link(target.join("link")).unwrap()
+    );
 }

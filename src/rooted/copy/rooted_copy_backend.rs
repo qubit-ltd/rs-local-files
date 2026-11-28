@@ -88,9 +88,13 @@ pub(super) fn copy_tree(
         reader,
         directory_permit: root_permit,
     };
-    budget.check_deadline().map_err(|source_error| {
-        error(Stage::InspectSource, source, destination, statistics, source_error)
-    })?;
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyBeforeRootReaderMetadata,
+    );
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
     let root_identity = directory_reader_metadata(&root_frame.reader).map_err(|source_error| {
         error(
             Stage::ReadSourceDirectory,
@@ -100,9 +104,13 @@ pub(super) fn copy_tree(
             source_error,
         )
     })?;
-    budget.check_deadline().map_err(|source_error| {
-        error(Stage::InspectSource, source, destination, statistics, source_error)
-    })?;
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyRootReaderIdentityInspected,
+    );
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
     let mut backend = RootedCopyBackend {
         root,
         options,
@@ -264,7 +272,13 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                     crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyChildDirectoryIdentityInspected,
                 );
                 budget.check_deadline().map_err(|source_error| {
-                    error(Stage::InspectSource, &source_child, &destination_child, *stats, source_error)
+                    error(
+                        Stage::InspectSource,
+                        &source_child,
+                        &destination_child,
+                        *stats,
+                        source_error,
+                    )
                 })?;
                 let directories_before = stats.directories;
                 if prepare_directory(
@@ -373,7 +387,13 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyFollowedLinkIdentityInspected,
                     );
                     budget.check_deadline().map_err(|source_error| {
-                        error(Stage::InspectSourceEntry, &source_child, &destination_child, *stats, source_error)
+                        error(
+                            Stage::InspectSourceEntry,
+                            &source_child,
+                            &destination_child,
+                            *stats,
+                            source_error,
+                        )
                     })?;
                     if resolved_metadata.kind() == EntryKind::Directory {
                         validate_source_directory(
@@ -619,9 +639,13 @@ fn enter_directory(
             ));
         }
     };
-    budget.check_deadline().map_err(|source_error| {
-        error(Stage::InspectSource, source, destination, statistics, source_error)
-    })?;
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyBeforeChildReaderMetadata,
+    );
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
     let reader_metadata = directory_reader_metadata(&reader).map_err(|source_error| {
         error(
             Stage::ReadSourceDirectory,
@@ -631,9 +655,13 @@ fn enter_directory(
             source_error,
         )
     })?;
-    budget.check_deadline().map_err(|source_error| {
-        error(Stage::InspectSource, source, destination, statistics, source_error)
-    })?;
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyChildReaderIdentityInspected,
+    );
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
     active_sources.push(ActiveSource {
         path: source.clone(),
         metadata: reader_metadata,
@@ -690,19 +718,27 @@ fn validate_source_directory(
             ),
         ));
     }
-    budget.check_deadline().map_err(|source_error| {
-        error(Stage::InspectSource, source, destination, statistics, source_error)
-    })?;
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyBeforeSourceDirectoryMetadata,
+    );
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
     let source_metadata = directory_metadata(root, source)
         .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
-    budget.check_deadline().map_err(|source_error| {
-        error(Stage::InspectSource, source, destination, statistics, source_error)
-    })?;
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopySourceDirectoryMetadataInspected,
+    );
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
     let destination_ancestors = directory_ancestor_metadata(root, destination_root, budget)
         .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
-    budget.check_deadline().map_err(|source_error| {
-        error(Stage::InspectSource, source, destination, statistics, source_error)
-    })?;
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
     let identity_overlap = destination_ancestors
         .iter()
         .any(|ancestor| source_metadata.is_same_file(ancestor))

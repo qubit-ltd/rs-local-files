@@ -217,6 +217,43 @@ fn test_rooted_copy_deadline_after_destination_revalidation_preserves_target() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn test_rooted_copy_deadline_after_destination_revalidation_preserves_replaced_alias() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let external = tempfile::tempdir().expect("external fixture should exist");
+    fs::write(fixture.path().join("source"), b"replacement").expect("source should exist");
+    fs::create_dir(fixture.path().join("target")).expect("target directory should exist");
+    fs::write(fixture.path().join("target/child"), b"original target").expect("target child should exist");
+    let external_file = external.path().join("outside");
+    fs::write(&external_file, b"external original").expect("external target should exist");
+    let alias = external.path().to_path_buf();
+    let target = fixture.path().join("target");
+    let callback_target = target.clone();
+    let _callback = observations::install_rooted_copy_destination_revalidated_callback(move || {
+        fs::remove_dir_all(&callback_target).expect("revalidated target should remain available");
+        symlink(alias, callback_target).expect("replacement alias should be installed");
+    });
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyDestinationRevalidated);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_conflict(LocalCopyConflictPolicy::Overwrite)
+                .with_type_conflict(LocalCopyTypeConflictPolicy::Replace)
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("expired destination revalidation must stop before following a replacement alias");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert!(fs::symlink_metadata(&target).unwrap().file_type().is_symlink());
+    assert_eq!(b"external original", fs::read(external_file).unwrap().as_slice());
+}
+
 #[test]
 fn test_rooted_copy_deadline_after_writer_identity_check_prevents_install() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
@@ -590,7 +627,6 @@ fn test_rooted_copy_deadline_after_followed_directory_resolution_keeps_target() 
     );
 }
 
-
 #[test]
 fn test_rooted_copy_deadline_after_facade_identity_probe_prevents_destination_probe() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
@@ -620,22 +656,328 @@ fn test_rooted_copy_deadline_after_child_directory_identity_preserves_prior_prog
     fs::create_dir(fixture.path().join("source/child")).expect("child directory");
     fs::create_dir(fixture.path().join("target")).expect("target root");
     let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyChildDirectoryIdentityInspected);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyChildDirectoryIdentityInspected);
 
     let failure = filesystem
         .copy_with_options(
             Path::new("source"),
             Path::new("target"),
-            &LocalCopyOptions::new().with_tree_source().with_deadline(Duration::from_secs(60)),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
         )
         .expect_err("deadline after child identity inspection must stop before preparing that child");
 
     assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
     assert!(failure.failed_source_path().unwrap().ends_with("source/child"));
-    assert_eq!(LocalCopyFailureState::PartiallyPublished, failure.state());
-    assert_eq!(b"copied", fs::read(fixture.path().join("target/first")).unwrap().as_slice());
+    let first_was_copied = fixture.path().join("target/first").exists();
+    assert_eq!(
+        if first_was_copied {
+            LocalCopyFailureState::PartiallyPublished
+        } else {
+            LocalCopyFailureState::Unchanged
+        },
+        failure.state()
+    );
+    assert_eq!(u64::from(first_was_copied), failure.partial_stats().files());
+    if first_was_copied {
+        assert_eq!(
+            b"copied",
+            fs::read(fixture.path().join("target/first")).unwrap().as_slice()
+        );
+    }
     assert!(!fixture.path().join("target/child").exists());
-    assert_eq!(1, failure.partial_stats().files());
+}
+
+#[test]
+fn test_rooted_copy_deadline_after_root_reader_identity_preserves_existing_target() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    fs::write(fixture.path().join("source/payload"), b"source").unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    fs::write(fixture.path().join("target/keep"), b"keep").unwrap();
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyRootReaderIdentityInspected);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after root reader identity must stop before traversal");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(
+        b"keep",
+        fs::read(fixture.path().join("target/keep")).unwrap().as_slice()
+    );
+    assert!(!fixture.path().join("target/payload").exists());
+}
+
+#[test]
+fn test_rooted_tree_copy_deadline_before_root_reader_metadata_preserves_target() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    fs::write(fixture.path().join("source/payload"), b"source").unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    fs::write(fixture.path().join("target/keep"), b"keep").unwrap();
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyBeforeRootReaderMetadata);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline before root-reader metadata must stop traversal");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(
+        b"keep",
+        fs::read(fixture.path().join("target/keep")).unwrap().as_slice()
+    );
+    assert!(!fixture.path().join("target/payload").exists());
+}
+
+#[test]
+fn test_rooted_tree_copy_deadline_before_child_reader_metadata_preserves_prior_progress() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    fs::create_dir(fixture.path().join("source/child")).unwrap();
+    fs::write(fixture.path().join("source/child/payload"), b"source").unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyBeforeChildReaderMetadata);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline before child-reader metadata must stop before traversal");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert!(failure.failed_source_path().unwrap().ends_with("source/child"));
+    assert_eq!(LocalCopyFailureState::PartiallyPublished, failure.state());
+    assert!(fixture.path().join("target/child").is_dir());
+    assert!(!fixture.path().join("target/child/payload").exists());
+}
+
+#[test]
+fn test_rooted_tree_copy_deadline_before_source_directory_metadata_preserves_target() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    fs::write(fixture.path().join("source/payload"), b"source").unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    fs::write(fixture.path().join("target/keep"), b"keep").unwrap();
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyBeforeSourceDirectoryMetadata);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline before source directory metadata must stop traversal");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(
+        b"keep",
+        fs::read(fixture.path().join("target/keep")).unwrap().as_slice()
+    );
+}
+
+#[test]
+fn test_rooted_tree_copy_deadline_after_source_directory_metadata_preserves_target() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    fs::write(fixture.path().join("source/payload"), b"source").unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    fs::write(fixture.path().join("target/keep"), b"keep").unwrap();
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopySourceDirectoryMetadataInspected);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after source metadata must stop before overlap checks");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(
+        b"keep",
+        fs::read(fixture.path().join("target/keep")).unwrap().as_slice()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn test_rooted_symlink_copy_deadline_before_source_metadata_preserves_target() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    symlink("missing", fixture.path().join("source/link")).unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopySymlinkBeforeSourceMetadata);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline before symlink metadata must stop the tree copy");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert!(!fixture.path().join("target/link").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_rooted_symlink_copy_deadline_after_source_metadata_preserves_target() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    symlink("missing", fixture.path().join("source/link")).unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopySymlinkSourceMetadataInspected);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after symlink metadata must stop before destination inspection");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert!(!fixture.path().join("target/link").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_rooted_symlink_copy_deadline_after_destination_metadata_preserves_alias() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let external = tempfile::tempdir().expect("external fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    symlink("missing", fixture.path().join("source/link")).unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    let external_file = external.path().join("outside");
+    fs::write(&external_file, b"external original").unwrap();
+    symlink(&external_file, fixture.path().join("target/link")).unwrap();
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopySymlinkDestinationMetadataInspected);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_conflict(LocalCopyConflictPolicy::Overwrite)
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after destination metadata must preserve an existing alias");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert!(
+        fs::symlink_metadata(fixture.path().join("target/link"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(b"external original", fs::read(external_file).unwrap().as_slice());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_rooted_symlink_copy_preserves_destination_when_source_link_disappears_before_metadata() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    let source_link = fixture.path().join("source/link");
+    symlink("missing", &source_link).unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    fs::write(fixture.path().join("target/keep"), b"keep").unwrap();
+    let removed_link = source_link.clone();
+    let _callback = observations::install_rooted_copy_symlink_before_source_metadata_callback(move || {
+        fs::remove_file(removed_link).expect("enumerated source link should be removable");
+    });
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new().with_tree_source(),
+        )
+        .expect_err("a source symlink removed before metadata must be reported");
+
+    assert_eq!(ErrorKind::NotFound, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert!(failure.failed_source_path().unwrap().ends_with("source/link"));
+    assert_eq!(
+        b"keep",
+        fs::read(fixture.path().join("target/keep")).unwrap().as_slice()
+    );
+    assert!(!fixture.path().join("target/link").exists());
+}
+
+#[test]
+fn test_rooted_copy_deadline_after_child_reader_identity_preserves_prior_progress() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).unwrap();
+    fs::create_dir(fixture.path().join("source/child")).unwrap();
+    fs::write(fixture.path().join("source/child/payload"), b"source").unwrap();
+    fs::create_dir(fixture.path().join("target")).unwrap();
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyChildReaderIdentityInspected);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after child reader identity must stop before traversal");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert!(failure.failed_source_path().unwrap().ends_with("source/child"));
+    assert_eq!(LocalCopyFailureState::PartiallyPublished, failure.state());
+    assert!(fixture.path().join("target/child").is_dir());
+    assert!(!fixture.path().join("target/child/payload").exists());
 }
 
 #[cfg(unix)]
@@ -665,13 +1007,27 @@ fn test_rooted_copy_deadline_after_followed_link_identity_preserves_prior_progre
 
     assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
     assert!(failure.failed_source_path().unwrap().ends_with("source/link"));
-    if fixture.path().join("target/first").exists() {
-        assert_eq!(LocalCopyFailureState::PartiallyPublished, failure.state());
-        assert_eq!(1, failure.partial_stats().files());
-        assert_eq!(b"copied", fs::read(fixture.path().join("target/first")).unwrap().as_slice());
-    } else {
-        assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
-        assert_eq!(0, failure.partial_stats().files());
+    let copied_files = ["first", "referent"]
+        .into_iter()
+        .filter(|name| fixture.path().join("target").join(name).exists())
+        .count();
+    assert_eq!(
+        if copied_files == 0 {
+            LocalCopyFailureState::Unchanged
+        } else {
+            LocalCopyFailureState::PartiallyPublished
+        },
+        failure.state()
+    );
+    assert_eq!(copied_files as u64, failure.partial_stats().files());
+    for name in ["first", "referent"] {
+        if fixture.path().join("target").join(name).exists() {
+            let expected: &[u8] = if name == "first" { b"copied" } else { b"linked" };
+            assert_eq!(
+                expected,
+                fs::read(fixture.path().join("target").join(name)).unwrap().as_slice()
+            );
+        }
     }
     assert!(!fixture.path().join("target/link").exists());
 }

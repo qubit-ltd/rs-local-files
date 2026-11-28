@@ -626,8 +626,15 @@ fn test_partial_stage_write_failure_keeps_the_unpublished_stage_for_cleanup() {
         observer.snapshot().publication,
         qubit_local_files::operation::LocalPublicationState::NotPublished
     );
-    assert_eq!(observer.snapshot().modified_count, 1, "the duplicate CreateNew did not mutate the stage");
-    assert!(!observer.snapshot().range_unknown, "the successful first staged file has a known extent");
+    assert_eq!(
+        observer.snapshot().modified_count,
+        1,
+        "the duplicate CreateNew did not mutate the stage"
+    );
+    assert!(
+        !observer.snapshot().range_unknown,
+        "the successful first staged file has a known extent"
+    );
 }
 
 #[test]
@@ -1744,8 +1751,15 @@ fn test_partial_tree_cleanup_failure_keeps_a_retryable_recovery_owner() {
         OperationOutcome::Failed(LocalStagedTreePublishError::Write { stage, .. }) => stage,
         _ => panic!("expected a partial staged write failure"),
     };
-    assert_eq!(observer.snapshot().modified_count, 1, "the duplicate CreateNew did not mutate the stage");
-    assert!(!observer.snapshot().range_unknown, "the successful first staged file has a known extent");
+    assert_eq!(
+        observer.snapshot().modified_count,
+        1,
+        "the duplicate CreateNew did not mutate the stage"
+    );
+    assert!(
+        !observer.snapshot().range_unknown,
+        "the successful first staged file has a known extent"
+    );
     let cleanup = stage
         .cleanup()
         .expect_err("cleanup limits should retain the staged tree");
@@ -1950,13 +1964,12 @@ fn test_staged_publish_rejects_below_private_handle_peak_before_stage_creation()
         }],
         publish_options: LocalTreePublishOptions::new(),
     };
-    let rejected = match filesystem
-        .submit_staged_tree_publish(
-            &manager,
-            Default::default(),
-            request,
-            LocalOperationOptions::default(),
-        ) {
+    let rejected = match filesystem.submit_staged_tree_publish(
+        &manager,
+        Default::default(),
+        request,
+        LocalOperationOptions::default(),
+    ) {
         Err(error) => error,
         Ok(_) => panic!("private stage creation requires a five-handle peak reservation"),
     };
@@ -1967,7 +1980,8 @@ fn test_staged_publish_rejects_below_private_handle_peak_before_stage_creation()
 
 #[test]
 fn test_staged_publish_charges_caller_manifest_bytes_before_stage_creation() {
-    use qubit_local_files::directory::{LocalTreeEntry, LocalTreeValidationOptions};
+    use qubit_local_files::directory::LocalTreeEntry;
+    use qubit_local_files::directory::LocalTreeValidationOptions;
     use qubit_local_files::operation::LocalSubmitRejection;
     use qubit_local_files::operation::publish::LocalStagedTreeFile;
     use qubit_local_files::operation::publish::LocalStagedTreePublishRequest;
@@ -1991,9 +2005,8 @@ fn test_staged_publish_charges_caller_manifest_bytes_before_stage_creation() {
             name: "over-owned-bytes".into(),
             stage_options: LocalTempDirectoryOptions::new(),
             files,
-            publish_options: LocalTreePublishOptions::new().with_validation(
-                LocalTreeValidationOptions::new().with_exact_entries(exact),
-            ),
+            publish_options: LocalTreePublishOptions::new()
+                .with_validation(LocalTreeValidationOptions::new().with_exact_entries(exact)),
         }
     };
 
@@ -2004,22 +2017,199 @@ fn test_staged_publish_charges_caller_manifest_bytes_before_stage_creation() {
             bytes: b"payload".to_vec(),
         }],
     ] {
-        let rejected = match filesystem
-            .submit_staged_tree_publish(
-                &manager,
-                Default::default(),
-                make_request(files),
-                LocalOperationOptions {
-                    max_owned_bytes: Some(64),
-                    ..LocalOperationOptions::default()
-                },
-            ) {
+        let rejected = match filesystem.submit_staged_tree_publish(
+            &manager,
+            Default::default(),
+            make_request(files),
+            LocalOperationOptions {
+                max_owned_bytes: Some(64),
+                ..LocalOperationOptions::default()
+            },
+        ) {
             Err(error) => error,
             Ok(_) => panic!("manifest allocation must be included in owned-byte admission"),
         };
         assert_eq!(rejected.rejection(), LocalSubmitRejection::CapacityExceeded);
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
+}
+
+#[test]
+fn test_staged_publish_accepts_exact_owned_byte_budget_for_caller_manifest() {
+    use qubit_local_files::directory::LocalTreeEntry;
+    use qubit_local_files::directory::LocalTreeValidationOptions;
+    use qubit_local_files::operation::LocalSubmitRejection;
+    use qubit_local_files::operation::publish::LocalStagedTreeFile;
+    use qubit_local_files::operation::publish::LocalStagedTreePublishRequest;
+    use qubit_local_files::options::LocalTempDirectoryOptions;
+    use qubit_local_files::options::LocalTreePublishOptions;
+    use qubit_local_files::outcome::LocalFileKind;
+
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let filesystem = facade(&manager);
+    let attempt = |max_owned_bytes| {
+        let directory = tempfile::tempdir().unwrap();
+        let request = LocalStagedTreePublishRequest {
+            parent: directory.path().into(),
+            name: "exact-budget".into(),
+            stage_options: LocalTempDirectoryOptions::new(),
+            files: vec![LocalStagedTreeFile {
+                path: PathBuf::from("payload"),
+                bytes: b"payload".to_vec(),
+            }],
+            publish_options: LocalTreePublishOptions::new().with_validation(
+                LocalTreeValidationOptions::new().with_exact_entries(vec![
+                    LocalTreeEntry::new(PathBuf::from("payload"), LocalFileKind::File).unwrap(),
+                ]),
+            ),
+        };
+        match filesystem.submit_staged_tree_publish(
+            &manager,
+            Default::default(),
+            request,
+            LocalOperationOptions {
+                max_owned_bytes: Some(max_owned_bytes),
+                ..LocalOperationOptions::default()
+            },
+        ) {
+            Err(error) => {
+                assert_eq!(error.rejection(), LocalSubmitRejection::CapacityExceeded);
+                assert_eq!(error.into_request().files[0].bytes, b"payload");
+                assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+                false
+            }
+            Ok((mut operation, _observer)) => {
+                assert!(matches!(
+                    operation.wait_outcome().unwrap(),
+                    OperationOutcome::Succeeded(_)
+                ));
+                assert_eq!(
+                    std::fs::read(directory.path().join("exact-budget/payload")).unwrap(),
+                    b"payload"
+                );
+                true
+            }
+        }
+    };
+
+    let mut insufficient = 64;
+    assert!(
+        !attempt(insufficient),
+        "the low quota must reject before stage creation"
+    );
+    let mut sufficient = 1 << 20;
+    assert!(attempt(sufficient), "the high quota must admit the exact manifest");
+    while sufficient - insufficient > 1 {
+        let candidate = insufficient + (sufficient - insufficient) / 2;
+        if attempt(candidate) {
+            sufficient = candidate;
+        } else {
+            insufficient = candidate;
+        }
+    }
+
+    assert!(!attempt(sufficient - 1), "one byte below the exact budget must reject");
+    assert!(attempt(sufficient), "the exact sufficient budget must publish");
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn test_staged_write_observation_failure_records_applied_stage_and_retains_recovery_quota() {
+    use qubit_local_files::operation::LocalSubmitRejection;
+    use qubit_local_files::operation::publish::LocalStagedTreeFile;
+    use qubit_local_files::operation::publish::LocalStagedTreePublishError;
+    use qubit_local_files::operation::publish::LocalStagedTreePublishRequest;
+    use qubit_local_files::options::LocalTempDirectoryOptions;
+    use qubit_local_files::options::LocalTreePublishOptions;
+    use qubit_local_files::test_support::install_test_fault_shared_for_path;
+
+    let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let directory = tempfile::tempdir().unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let executor = LocalIoExecutor::new(
+        manager.clone(),
+        LocalExecutionConfig {
+            max_open_handles: 6,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let filesystem = block_on(AsyncLocalFileSystem::host(executor)).unwrap();
+    let injected_path = std::path::Path::new("observation-only-payload");
+    let fault =
+        install_test_fault_shared_for_path("lf10-staged-write-observation-after-create", injected_path).unwrap();
+    let (mut operation, observer) = filesystem
+        .submit_staged_tree_publish(
+            &manager,
+            Default::default(),
+            LocalStagedTreePublishRequest {
+                parent: directory.path().into(),
+                name: "observation-failure".into(),
+                stage_options: LocalTempDirectoryOptions::new(),
+                files: vec![LocalStagedTreeFile {
+                    path: injected_path.to_path_buf(),
+                    bytes: b"known staged bytes".to_vec(),
+                }],
+                publish_options: LocalTreePublishOptions::new(),
+            },
+            LocalOperationOptions::default(),
+        )
+        .unwrap();
+    let stage = match operation.wait_outcome().unwrap() {
+        OperationOutcome::Failed(LocalStagedTreePublishError::Write { cause, stage }) => {
+            assert_eq!(
+                cause.effect_state(),
+                Some(qubit_local_files::error::LocalFileEffectState::Applied)
+            );
+            stage
+        }
+        outcome => panic!("expected staged-write observation failure, got {outcome:?}"),
+    };
+    drop(fault);
+
+    let facts = observer.snapshot();
+    assert_eq!(facts.modified_count, 1);
+    assert_eq!(facts.modified_bytes, 0);
+    assert_eq!(
+        facts.publication,
+        qubit_local_files::operation::LocalPublicationState::NotPublished
+    );
+    assert!(!facts.range_unknown);
+    let retained = filesystem.submit_staged_tree_publish(
+        &manager,
+        Default::default(),
+        LocalStagedTreePublishRequest {
+            parent: directory.path().into(),
+            name: "quota-probe".into(),
+            stage_options: LocalTempDirectoryOptions::new(),
+            files: Vec::new(),
+            publish_options: LocalTreePublishOptions::new(),
+        },
+        LocalOperationOptions::default(),
+    );
+    assert!(matches!(retained, Err(ref error) if error.rejection() == LocalSubmitRejection::CapacityExceeded));
+
+    stage.cleanup().unwrap();
+    let mut admitted = filesystem
+        .submit_staged_tree_publish(
+            &manager,
+            Default::default(),
+            LocalStagedTreePublishRequest {
+                parent: directory.path().into(),
+                name: "quota-probe-after-cleanup".into(),
+                stage_options: LocalTempDirectoryOptions::new(),
+                files: Vec::new(),
+                publish_options: LocalTreePublishOptions::new(),
+            },
+            LocalOperationOptions::default(),
+        )
+        .unwrap();
+    assert!(matches!(
+        admitted.0.wait_outcome().unwrap(),
+        OperationOutcome::Succeeded(_)
+    ));
 }
 
 #[cfg(target_os = "linux")]

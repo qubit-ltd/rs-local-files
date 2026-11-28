@@ -369,13 +369,7 @@ impl AsyncLocalFileSystem {
                                 durability,
                             );
                         } else if publication != LocalPublicationState::NotPublished {
-                            record_writer_effect(
-                                scope,
-                                &observer,
-                                0,
-                                publication,
-                                LocalDurabilityState::Failed,
-                            );
+                            record_writer_effect(scope, &observer, 0, publication, LocalDurabilityState::Failed);
                         }
                         OperationOutcome::Failed(LocalWriterCommandError::Commit(error))
                     }
@@ -462,9 +456,9 @@ impl AsyncLocalFileSystem {
             let exact_bytes = exact_capacity
                 .checked_mul(std::mem::size_of::<crate::directory::LocalTreeEntry>())
                 .and_then(|bytes| {
-                    exact_entries.iter().try_fold(bytes, |total, entry| {
-                        total.checked_add(entry.relative_path_capacity())
-                    })
+                    exact_entries
+                        .iter()
+                        .try_fold(bytes, |total, entry| total.checked_add(entry.relative_path_capacity()))
                 })
                 .and_then(|bytes| bytes.checked_mul(3));
             owned_bytes = owned_bytes.and_then(|bytes| bytes.checked_add(exact_bytes?));
@@ -528,6 +522,7 @@ impl AsyncLocalFileSystem {
         };
         let reservation = LocalStagedTreeDiskReservation(Arc::new(disk));
         let filesystem = self.filesystem.clone();
+        #[cfg(feature = "test-support")]
         let authority_identity = Arc::as_ptr(&filesystem.core) as usize;
         self.submit_owned_with_bytes(
             manager,
@@ -603,8 +598,10 @@ impl AsyncLocalFileSystem {
                         shrink_staged_handle_quota(&handle_quota, 2);
                         if matches!(
                             cause.effect_state(),
-                            Some(crate::error::LocalFileEffectState::PartiallyApplied
-                                | crate::error::LocalFileEffectState::Applied)
+                            Some(
+                                crate::error::LocalFileEffectState::PartiallyApplied
+                                    | crate::error::LocalFileEffectState::Applied
+                            )
                         ) {
                             record_stage_write(scope, &observer, 0, EffectFact::Known);
                         }
@@ -873,7 +870,7 @@ impl AsyncLocalFileSystem {
                             crate::outcome::LocalConditionalPublicationState::Indeterminate => record_local_effect(
                                 scope,
                                 &observer,
-                                1,
+                                0,
                                 0,
                                 LocalPublicationState::Unknown,
                                 LocalDurabilityState::Unknown,
@@ -948,6 +945,7 @@ impl AsyncLocalFileSystem {
                 return Err(LocalTempLifecycleError::Stopped);
             }
             let lease_access = request.access.clone_access();
+            #[cfg(feature = "test-support")]
             let gate_resource = request.access.resource_id();
             let context = scope.context();
             let unsupported_operation = match request.command {
@@ -1701,6 +1699,62 @@ mod relative_host_publish_tests {
         assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
         assert_eq!(std::fs::read(destination).unwrap(), b"original");
         assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
+    }
+
+    #[cfg(all(feature = "digest", feature = "test-support", unix))]
+    #[test]
+    fn test_indeterminate_conditional_publish_records_no_confirmed_modification() {
+        use sha2::Digest;
+        use sha2::Sha256;
+
+        use crate::test_support::TestConditionalHooks;
+        use crate::test_support::TestConditionalPoint;
+
+        let directory = tempfile::tempdir().unwrap();
+        let host_base = std::fs::canonicalize(directory.path()).unwrap();
+        let destination = host_base.join("conditional-indeterminate");
+        let external = host_base.join("conditional-external");
+        let displaced = host_base.join("conditional-displaced");
+        std::fs::write(&destination, b"original").unwrap();
+        std::fs::write(&external, b"outside").unwrap();
+
+        let destination_in_hook = destination.clone();
+        let external_in_hook = external.clone();
+        let displaced_in_hook = displaced.clone();
+        let hooks = TestConditionalHooks::once(TestConditionalPoint::AfterPrecheck, move || {
+            std::fs::rename(&destination_in_hook, &displaced_in_hook)?;
+            std::os::unix::fs::symlink(&external_in_hook, &destination_in_hook)
+        });
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem = AsyncLocalFileSystem::new(
+            crate::LocalFileSystem::host()
+                .unwrap()
+                .with_conditional_test_hooks(hooks),
+            executor,
+            Some(host_base),
+        )
+        .with_symlink_policy(crate::policy::LocalSymlinkPolicy::Reject)
+        .unwrap();
+        let (mut operation, observer) = filesystem
+            .submit_conditional_writer_commit::<Sha256>(
+                &manager,
+                Default::default(),
+                LocalConditionalWriterCommitRequest {
+                    path: PathBuf::from("conditional-indeterminate"),
+                    precondition: LocalWritePrecondition::Content(Sha256::digest(b"original")),
+                    options: LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
+                    bytes: b"candidate".to_vec(),
+                },
+                LocalOperationOptions::default(),
+            )
+            .unwrap();
+
+        assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Unknown);
+        assert_eq!(observer.snapshot().modified_count, 0);
+        assert_eq!(observer.snapshot().modified_bytes, 0);
+        assert!(observer.snapshot().range_unknown);
     }
 
     #[cfg(feature = "test-support")]

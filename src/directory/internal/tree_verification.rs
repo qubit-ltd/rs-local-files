@@ -880,6 +880,7 @@ mod missing_path_tests {
     use crate::directory::LocalTreeEntry;
     use crate::directory::LocalTreeEntryObservation;
     use crate::directory::LocalTreeValidationOptions;
+    #[cfg(feature = "test-support")]
     use crate::options::LocalCreateDirectoryOptions;
     use crate::options::LocalDirectoryOpenOptions;
     use crate::options::LocalListOptions;
@@ -895,6 +896,7 @@ mod missing_path_tests {
             .expect("staged directory")
     }
 
+    #[cfg(feature = "test-support")]
     fn rooted_staged_directory(fixture: &Path) -> crate::directory::LocalStagedDirectory {
         LocalFileSystem::rooted(fixture)
             .expect("rooted filesystem")

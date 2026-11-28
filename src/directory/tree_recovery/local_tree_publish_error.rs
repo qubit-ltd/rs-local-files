@@ -131,6 +131,7 @@ impl LocalTreePublishError {
     /// # Returns
     ///
     /// The number of root handles retained by the affected owners.
+    #[cfg(feature = "async")]
     pub(crate) fn retain_handle_quota(&mut self, quota: std::sync::Arc<dyn Send + Sync>) -> usize {
         let mut owners = 0_usize;
         if let Some(stage) = self.stage.as_mut() {

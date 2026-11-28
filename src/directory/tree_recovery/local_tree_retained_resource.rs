@@ -85,6 +85,7 @@ pub struct LocalTreeRetainedResource {
     /// Owner access policy that must remain attached to this recovery owner.
     owner_access_policy: Option<crate::policy::LocalOwnerAccessPolicy>,
     /// Executor handle quota retained with an asynchronous staged-tree owner.
+    #[cfg(any(test, feature = "async"))]
     handle_quota: Option<std::sync::Arc<dyn Send + Sync>>,
 }
 
@@ -178,6 +179,7 @@ impl LocalTreeRetainedResource {
             owned_entries: HashMap::new(),
             mutation_state: LocalTreeMutationState::NotStarted,
             owner_access_policy: None,
+            #[cfg(any(test, feature = "async"))]
             handle_quota: None,
         }
     }
@@ -220,6 +222,7 @@ impl LocalTreeRetainedResource {
     ///
     /// * `quota` is the shared reservation retained until this owner is
     ///   released.
+    #[cfg(any(test, feature = "async"))]
     pub(crate) fn retain_handle_quota(&mut self, quota: std::sync::Arc<dyn Send + Sync>) {
         self.handle_quota = Some(quota);
     }

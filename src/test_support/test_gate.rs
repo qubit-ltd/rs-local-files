@@ -249,6 +249,7 @@ fn hit_test_gate(name: &str) {
 ///
 /// * `name` is the gate selector.
 /// * `authority` is the filesystem instance identity to match.
+#[cfg(feature = "async")]
 pub(crate) fn hit_test_gate_for_authority(name: &str, authority: usize) {
     let state = gates()
         .lock()
@@ -301,6 +302,7 @@ pub(crate) fn hit_test_gate_for_authority_path(name: &str, authority: usize, pat
 ///
 /// * `name` is the gate selector.
 /// * `resource` is the operation resource to match.
+#[cfg(feature = "async")]
 pub(crate) fn hit_test_gate_for_resource(name: &str, resource: ResourceId) {
     let state = gates()
         .lock()

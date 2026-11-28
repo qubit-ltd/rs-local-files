@@ -1237,12 +1237,12 @@ fn test_async_nested_copy_uses_one_directory_reader_budget_for_admission_and_wal
             snapshot.modified_count > 0,
             "partial tree must be reported: {snapshot:?}"
         );
-        assert!(snapshot.modified_count >= 1, "confirmed partial-copy lower bound: {snapshot:?}");
-        assert!(snapshot.range_unknown, "partial-copy extent is unknown: {snapshot:?}");
-        assert_eq!(
-            qubit_local_files::LocalPublicationState::Unknown,
-            snapshot.publication
+        assert!(
+            snapshot.modified_count >= 1,
+            "confirmed partial-copy lower bound: {snapshot:?}"
         );
+        assert!(snapshot.range_unknown, "partial-copy extent is unknown: {snapshot:?}");
+        assert_eq!(qubit_local_files::LocalPublicationState::Unknown, snapshot.publication);
         assert!(target.join("one").is_dir(), "reported partial target must exist");
 
         std::fs::remove_dir_all(&target).unwrap();
@@ -1916,10 +1916,7 @@ fn test_async_copy_counts_confirmed_directory_permissions_with_mixed_and_partial
                 let snapshot = facts.snapshot();
                 assert_eq!(2, snapshot.modified_count, "facts: {snapshot:?}");
                 assert_eq!(0, snapshot.modified_bytes);
-                assert_eq!(
-                    qubit_local_files::LocalPublicationState::Unknown,
-                    snapshot.publication
-                );
+                assert_eq!(qubit_local_files::LocalPublicationState::Unknown, snapshot.publication);
                 assert_eq!(
                     0o500,
                     std::fs::metadata(target.join(empty_name)).unwrap().permissions().mode() & 0o777

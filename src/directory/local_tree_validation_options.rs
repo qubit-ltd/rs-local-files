@@ -150,6 +150,7 @@ impl LocalTreeValidationOptions {
         self.exact_entries.as_deref()
     }
     /// Returns the backing capacity of the caller-provided exact manifest.
+    #[cfg(feature = "async")]
     pub(crate) fn exact_entries_capacity(&self) -> Option<usize> {
         self.exact_entries.as_ref().map(Vec::capacity)
     }
@@ -159,6 +160,7 @@ impl LocalTreeValidationOptions {
     /// # Parameters
     ///
     /// * `entries` is the manifest captured by the async publisher.
+    #[cfg(feature = "async")]
     pub(crate) fn with_generated_entries(mut self, entries: Vec<LocalTreeEntry>) -> Self {
         self.generated_entries = Some(entries);
         self

@@ -286,9 +286,10 @@ pub(super) fn abort_managed_writer_after_error(
                     LocalPublicationState::Published,
                     LocalDurabilityState::Unknown,
                 ),
-                Some(crate::LocalWriteFailureState::Indeterminate) => record_writer_effect(
+                Some(crate::LocalWriteFailureState::Indeterminate) => record_local_effect(
                     scope,
                     observer,
+                    0,
                     0,
                     LocalPublicationState::Unknown,
                     LocalDurabilityState::Unknown,
@@ -827,6 +828,8 @@ mod temp_error_mapping_tests {
 mod managed_writer_abort_tests {
     use std::fs::File;
     use std::path::PathBuf;
+    #[cfg(feature = "test-support")]
+    use std::sync::Mutex;
 
     use qubit_io::Output;
     use qubit_operation::ManagerOptions;
@@ -847,6 +850,9 @@ mod managed_writer_abort_tests {
     use crate::operation::LocalFactObserver;
     use crate::operation::LocalIoExecutor;
     use crate::writer::internal::LocalFileWriterBackend;
+
+    #[cfg(feature = "test-support")]
+    static TEST_SUPPORT_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn test_managed_append_write_error_aborts_and_does_not_claim_publication() {
@@ -907,6 +913,69 @@ mod managed_writer_abort_tests {
         let facts = observer.snapshot();
         assert_eq!(facts.publication, crate::operation::LocalPublicationState::NotPublished);
         assert_eq!(facts.modified_bytes, 0);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn test_managed_indeterminate_abort_failure_records_unknown_and_retains_resource() {
+        let _support_lock = TEST_SUPPORT_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let path = directory.path().join("indeterminate-abort");
+        let manager = OperationManager::new(ManagerOptions::default()).expect("operation manager");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("I/O executor");
+        let filesystem = crate::LocalFileSystem::host().expect("host filesystem");
+        let mut writer = filesystem
+            .open_writer_with_options(&path, &LocalWriteOptions::new(LocalWriteMode::CreateOrReplace))
+            .expect("staged writer");
+        Output::write_fully(&mut writer, b"staged payload").expect("staged write");
+        writer.set_failure_state_for_test(crate::LocalWriteFailureState::Indeterminate);
+        let _fault = crate::test_support::install_test_fault_shared_for_path("writer-staged-abort-cleanup", &path)
+            .expect("abort cleanup fault");
+        let observer = LocalFactObserver::new();
+        let worker_observer = observer.clone();
+        let outcome = manager
+            .run(OperationOptions::default(), move |scope| {
+                let reservation = scope.reserve_resource().expect("writer resource capacity");
+                let owner = LocalManagedAbortResource::new(
+                    executor.reserve_cleanup().expect("cleanup permit"),
+                    abort_managed_file_writer,
+                );
+                *owner.native.lock().expect("writer owner lock") = Some(writer);
+                let resource = reservation
+                    .commit_with(
+                        owner,
+                        LocalManagedAbortCleanup::<crate::LocalFileWriter>::new(executor.cleanup_executor()),
+                    )
+                    .expect("managed writer resource");
+                *resource.id.lock().expect("resource id lock") = Some(resource.id());
+
+                let error = abort_managed_writer_after_error(
+                    &resource,
+                    LocalFileError::new(crate::LocalFileErrorKind::PermissionDenied, LocalFileOperation::Commit),
+                    14,
+                    &scope,
+                    &worker_observer,
+                    false,
+                );
+                assert!(matches!(
+                    error,
+                    LocalWriterCommandError::Write {
+                        cleanup_error: Some(_),
+                        recovery_resource: Some(_),
+                        ..
+                    }
+                ));
+                assert!(resource.native.lock().expect("retained writer lock").is_some());
+                Ok::<_, ()>(())
+            })
+            .expect("operation submission");
+
+        assert!(matches!(outcome, OperationOutcome::Succeeded(())));
+        let facts = observer.snapshot();
+        assert_eq!(facts.modified_count, 0);
+        assert_eq!(facts.modified_bytes, 0);
+        assert_eq!(facts.publication, crate::operation::LocalPublicationState::Unknown);
+        assert!(facts.range_unknown);
     }
 }
 

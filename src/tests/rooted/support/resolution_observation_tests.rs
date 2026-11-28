@@ -25,6 +25,8 @@ thread_local! {
     static BOUNDARY_METADATA: Cell<Option<usize>> = const { Cell::new(None) };
     static HOST_INSTALL_BOUNDARIES: Cell<usize> = const { Cell::new(0) };
     static ROOTED_COPY_PARENT_PREFLIGHT_CALLBACK: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    static ROOTED_COPY_DESTINATION_REVALIDATED_CALLBACK: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    static ROOTED_COPY_SYMLINK_BEFORE_SOURCE_METADATA_CALLBACK: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,8 +57,17 @@ pub(crate) enum DeadlineBoundary {
     RootedCopyDestinationRevalidated,
     RootedWriterIdentityVerified,
     RootedCopySourceIdentityInspected,
+    RootedCopyRootReaderIdentityInspected,
+    RootedCopyBeforeRootReaderMetadata,
+    RootedCopyBeforeChildReaderMetadata,
+    RootedCopyBeforeSourceDirectoryMetadata,
+    RootedCopySourceDirectoryMetadataInspected,
     RootedCopyChildDirectoryIdentityInspected,
+    RootedCopyChildReaderIdentityInspected,
     RootedCopyFollowedLinkIdentityInspected,
+    RootedCopySymlinkBeforeSourceMetadata,
+    RootedCopySymlinkSourceMetadataInspected,
+    RootedCopySymlinkDestinationMetadataInspected,
     HostSymlinkKindInspected,
     HostListPathResolved,
     HostCopyDirectoryDestinationInspected,
@@ -163,6 +174,56 @@ pub(crate) fn reach_deadline_boundary(boundary: DeadlineBoundary) {
         && let Some(callback) = ROOTED_COPY_PARENT_PREFLIGHT_CALLBACK.take()
     {
         callback();
+    }
+    if boundary == DeadlineBoundary::RootedCopyDestinationRevalidated
+        && let Some(callback) = ROOTED_COPY_DESTINATION_REVALIDATED_CALLBACK.take()
+    {
+        callback();
+    }
+    if boundary == DeadlineBoundary::RootedCopySymlinkBeforeSourceMetadata
+        && let Some(callback) = ROOTED_COPY_SYMLINK_BEFORE_SOURCE_METADATA_CALLBACK.take()
+    {
+        callback();
+    }
+}
+
+pub(crate) fn install_rooted_copy_symlink_before_source_metadata_callback(
+    callback: impl FnOnce() + 'static,
+) -> RootedCopySymlinkBeforeSourceMetadataCallbackGuard {
+    assert!(
+        ROOTED_COPY_SYMLINK_BEFORE_SOURCE_METADATA_CALLBACK
+            .replace(Some(Box::new(callback)))
+            .is_none(),
+        "only one rooted symlink source callback may be active on a test thread"
+    );
+    RootedCopySymlinkBeforeSourceMetadataCallbackGuard
+}
+
+pub(crate) struct RootedCopySymlinkBeforeSourceMetadataCallbackGuard;
+
+impl Drop for RootedCopySymlinkBeforeSourceMetadataCallbackGuard {
+    fn drop(&mut self) {
+        ROOTED_COPY_SYMLINK_BEFORE_SOURCE_METADATA_CALLBACK.set(None);
+    }
+}
+
+pub(crate) fn install_rooted_copy_destination_revalidated_callback(
+    callback: impl FnOnce() + 'static,
+) -> RootedCopyDestinationRevalidatedCallbackGuard {
+    assert!(
+        ROOTED_COPY_DESTINATION_REVALIDATED_CALLBACK
+            .replace(Some(Box::new(callback)))
+            .is_none(),
+        "only one rooted copy destination callback may be active on a test thread"
+    );
+    RootedCopyDestinationRevalidatedCallbackGuard
+}
+
+pub(crate) struct RootedCopyDestinationRevalidatedCallbackGuard;
+
+impl Drop for RootedCopyDestinationRevalidatedCallbackGuard {
+    fn drop(&mut self) {
+        ROOTED_COPY_DESTINATION_REVALIDATED_CALLBACK.set(None);
     }
 }
 

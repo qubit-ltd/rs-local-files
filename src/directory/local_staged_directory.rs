@@ -133,6 +133,7 @@ impl LocalStagedDirectory {
     /// # Parameters
     ///
     /// * `quota` is the shared executor reservation retained by native owners.
+    #[cfg(any(test, feature = "async"))]
     pub(crate) fn retain_handle_quota(&mut self, quota: std::sync::Arc<dyn Send + Sync>) {
         if let Some(owner) = self.owner.as_mut() {
             owner.retain_handle_quota(quota);

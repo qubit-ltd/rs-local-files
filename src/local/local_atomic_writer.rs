@@ -101,6 +101,7 @@ const ATOMIC_WRITE_TEMP_PREFIX: &str = ".atomic-write-";
 #[derive(Debug)]
 pub(crate) struct LocalAtomicWriter {
     /// Captured filesystem authority used to scope deterministic test gates.
+    #[cfg(feature = "test-support")]
     authority_identity: usize,
     /// Controls metadata copying independently of regular-destination identity.
     metadata_policy: LocalWriteMetadataPolicy,
@@ -150,11 +151,11 @@ impl LocalAtomicWriter {
     ///
     /// * `path` is the destination path for the atomic write.
     /// * `options` configures staging and durability behavior.
-    /// * `authority_identity` identifies the initiating filesystem instance.
+    /// * `_authority_identity` identifies the initiating filesystem instance.
     pub(crate) fn new_with_authority(
         path: &Path,
         options: LocalAtomicWriteOptions,
-        authority_identity: usize,
+        _authority_identity: usize,
     ) -> Result<Self, LocalAtomicWriteError> {
         let operation_path = with_atomic_context(
             absolute_path(path),
@@ -237,7 +238,8 @@ impl LocalAtomicWriter {
             LocalAtomicDestinationState::Unchanged,
         )?;
         Ok(Self {
-            authority_identity,
+            #[cfg(feature = "test-support")]
+            authority_identity: _authority_identity,
             path: path.to_path_buf(),
             operation_path,
             parent_dirs_to_sync,
