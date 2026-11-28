@@ -118,6 +118,31 @@ jobs:
         run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Check locked source suites
         run: ./.infra/project-ci-check.local.sh
+      - name: Verify native case-sensitive Linux fixture volume
+        if: runner.os == 'Linux'
+        env:
+          RS_LOCAL_FILES_EXPECT_CASE_VOLUME: case-sensitive
+        run: |
+          output=$(cargo test --locked --all-features --test review_copy_overlap_tests test_rooted_copy_case_volume_matches_strict_expectation -- --exact --nocapture 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          printf '%s\n' "$output"
+          count=$(printf '%s\n' "$output" | grep -Fc 'COPY_CASE_COVERAGE mode=case-sensitive passed=1')
+          test "$count" -eq 1 || { echo "expected one successful case-sensitive volume marker, got $count" >&2; exit 1; }
+      - name: Verify native NTFS case-insensitive Windows fixture volume
+        if: runner.os == 'Windows'
+        env:
+          RS_LOCAL_FILES_EXPECT_CASE_VOLUME: case-insensitive
+        run: |
+          output=$(cargo test --locked --all-features --test review_copy_overlap_tests test_rooted_copy_case_volume_matches_strict_expectation -- --exact --nocapture 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          printf '%s\n' "$output"
+          count=$(printf '%s\n' "$output" | grep -Fc 'COPY_CASE_COVERAGE mode=case-insensitive passed=1')
+          test "$count" -eq 1 || { echo "expected one successful case-insensitive volume marker, got $count" >&2; exit 1; }
+      - name: Probe native macOS APFS case behavior
+        if: runner.os == 'macOS'
+        run: |
+          output=$(cargo test --locked --all-features --test review_copy_overlap_tests test_rooted_copy_case_volume_matches_strict_expectation -- --exact --nocapture 2>&1) || { printf '%s\n' "$output"; exit 1; }
+          printf '%s\n' "$output"
+          count=$(printf '%s\n' "$output" | grep -Ec 'COPY_CASE_COVERAGE mode=case-(sensitive|insensitive) passed=1')
+          test "$count" -eq 1 || { echo "expected one successful native macOS case-mode marker, got $count" >&2; exit 1; }
       - name: Run platform assertions and Linux fuzz checks
         run: bash .infra/bin/ci-source-extra.sh
       - name: Run style and hook checks
