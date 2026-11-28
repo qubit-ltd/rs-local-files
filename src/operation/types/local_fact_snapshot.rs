@@ -11,7 +11,10 @@ use super::LocalModifiedRange;
 use super::LocalPublicationState;
 
 /// Bounded summary of local filesystem effects, independent of operation
-/// outcome.
+/// outcome. `modified_count` and `modified_bytes` are confirmed lower bounds;
+/// `range_unknown` indicates that they do not describe the complete mutation
+/// extent. Publication and durability describe the requested destination
+/// separately from other confirmed namespace effects such as created parents.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LocalFactSnapshot {
     /// Number of known mutation events.

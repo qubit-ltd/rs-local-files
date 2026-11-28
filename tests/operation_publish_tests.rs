@@ -626,8 +626,8 @@ fn test_partial_stage_write_failure_keeps_the_unpublished_stage_for_cleanup() {
         observer.snapshot().publication,
         qubit_local_files::operation::LocalPublicationState::NotPublished
     );
-    assert_eq!(observer.snapshot().modified_count, 2);
-    assert!(observer.snapshot().range_unknown);
+    assert_eq!(observer.snapshot().modified_count, 1, "the duplicate CreateNew did not mutate the stage");
+    assert!(!observer.snapshot().range_unknown, "the successful first staged file has a known extent");
 }
 
 #[test]
@@ -1744,8 +1744,8 @@ fn test_partial_tree_cleanup_failure_keeps_a_retryable_recovery_owner() {
         OperationOutcome::Failed(LocalStagedTreePublishError::Write { stage, .. }) => stage,
         _ => panic!("expected a partial staged write failure"),
     };
-    assert_eq!(observer.snapshot().modified_count, 2);
-    assert!(observer.snapshot().range_unknown);
+    assert_eq!(observer.snapshot().modified_count, 1, "the duplicate CreateNew did not mutate the stage");
+    assert!(!observer.snapshot().range_unknown, "the successful first staged file has a known extent");
     let cleanup = stage
         .cleanup()
         .expect_err("cleanup limits should retain the staged tree");

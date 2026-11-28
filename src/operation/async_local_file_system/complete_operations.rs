@@ -778,7 +778,10 @@ impl AsyncLocalFileSystem {
                             LocalCopyFailureState::Unchanged => {
                                 (LocalPublicationState::NotPublished, EffectFact::Known)
                             }
-                            LocalCopyFailureState::PartiallyPublished | LocalCopyFailureState::Published => {
+                            LocalCopyFailureState::PartiallyPublished => {
+                                (LocalPublicationState::Unknown, EffectFact::Known)
+                            }
+                            LocalCopyFailureState::Published => {
                                 (LocalPublicationState::Published, EffectFact::Known)
                             }
                             LocalCopyFailureState::Indeterminate => {
@@ -788,7 +791,9 @@ impl AsyncLocalFileSystem {
                         record_local_effect(
                             scope,
                             &observer,
-                            copied_modified_count(*stats),
+                            copied_modified_count(*stats).max(u64::from(
+                                failure.state() == LocalCopyFailureState::PartiallyPublished,
+                            )),
                             stats.bytes(),
                             publication,
                             LocalDurabilityState::Unknown,
@@ -948,14 +953,15 @@ impl AsyncLocalFileSystem {
                         })
                     }
                     Err(error) => {
+                        let partial = error.effect_state() == Some(LocalFileEffectState::PartiallyApplied);
                         record_local_effect(
                             scope,
                             &observer,
+                            u64::from(partial),
                             0,
-                            0,
-                            LocalPublicationState::Unknown,
+                            if partial { LocalPublicationState::NotPublished } else { LocalPublicationState::Unknown },
                             LocalDurabilityState::Unknown,
-                            EffectFact::Unknown,
+                            if partial { EffectFact::Known } else { EffectFact::Unknown },
                             "local directory creation failed; partial parent state is unknown",
                         );
                         OperationOutcome::Failed(error)

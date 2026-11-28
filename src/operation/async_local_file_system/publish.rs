@@ -372,7 +372,7 @@ impl AsyncLocalFileSystem {
                             record_writer_effect(
                                 scope,
                                 &observer,
-                                submitted_bytes,
+                                0,
                                 publication,
                                 LocalDurabilityState::Failed,
                             );
@@ -595,7 +595,13 @@ impl AsyncLocalFileSystem {
                     let mut input = file.bytes.as_slice();
                     if let Err(cause) = stage.write_file_new(&file.path, &mut input, file.bytes.len() as u64) {
                         shrink_staged_handle_quota(&handle_quota, 2);
-                        record_stage_write(scope, &observer, 0, EffectFact::Unknown);
+                        if matches!(
+                            cause.effect_state(),
+                            Some(crate::error::LocalFileEffectState::PartiallyApplied
+                                | crate::error::LocalFileEffectState::Applied)
+                        ) {
+                            record_stage_write(scope, &observer, 0, EffectFact::Known);
+                        }
                         return OperationOutcome::Failed(LocalStagedTreePublishError::Write {
                             cause,
                             stage: LocalStagedTreeRecovery::new(stage, reservation.clone()),
@@ -850,10 +856,11 @@ impl AsyncLocalFileSystem {
                     }
                     Err(error) => {
                         match error.publication() {
-                            crate::outcome::LocalConditionalPublicationState::Published => record_writer_effect(
+                            crate::outcome::LocalConditionalPublicationState::Published => record_local_effect(
                                 scope,
                                 &observer,
-                                request.bytes.len() as u64,
+                                1,
+                                0,
                                 LocalPublicationState::Published,
                                 LocalDurabilityState::Failed,
                             ),

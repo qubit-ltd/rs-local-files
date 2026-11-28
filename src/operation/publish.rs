@@ -289,7 +289,7 @@ pub(super) fn abort_managed_writer_after_error(
                 Some(crate::LocalWriteFailureState::Indeterminate) => record_writer_effect(
                     scope,
                     observer,
-                    accepted_bytes,
+                    0,
                     LocalPublicationState::Unknown,
                     LocalDurabilityState::Unknown,
                 ),
@@ -356,7 +356,7 @@ pub(super) fn abort_managed_writer_after_stop(
                 Some(crate::LocalWriteFailureState::Indeterminate) => record_writer_effect(
                     scope,
                     observer,
-                    accepted_bytes,
+                    0,
                     LocalPublicationState::Unknown,
                     LocalDurabilityState::Unknown,
                 ),

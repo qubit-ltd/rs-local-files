@@ -6,7 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-/// Whether an operation published its destination.
+/// Whether an operation published its requested destination.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum LocalPublicationState {
     /// No publication fact has been recorded.
@@ -14,6 +14,6 @@ pub enum LocalPublicationState {
     NotPublished,
     /// Publication completed.
     Published,
-    /// The publication result could not be established.
+    /// Publication was partial or its result could not be established.
     Unknown,
 }
