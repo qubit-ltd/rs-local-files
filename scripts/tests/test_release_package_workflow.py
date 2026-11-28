@@ -7,14 +7,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/release-package.yml"
-SOURCE_SUITES = [
-    ["rs-infra-verify", "--project", "PROJECT", "lock", "check"],
-    ["rs-infra-verify", "--project", "PROJECT", "run", "--suite", "build"],
-    ["rs-infra-verify", "--project", "PROJECT", "run", "--suite", "test"],
-    ["rs-infra-verify", "--project", "PROJECT", "run", "--suite", "doc"],
-]
-
-
 class ReleasePackageWorkflowTests(unittest.TestCase):
     def run_in_adapter_fixture(self, *args, infra_status="0"):
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -59,14 +51,10 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
             recorded = capture.read_text(encoding="utf-8").splitlines() if capture.exists() else []
             return result, project, recorded
 
-    def test_verify_selector_routes_to_the_four_source_suites_and_preserves_status(self):
+    def test_managed_verify_selector_uses_the_bootstrap_entry_point(self):
         result, project, recorded = self.run_in_adapter_fixture("--only=verify")
-        expected = [[*command[:2], str(project), *command[3:]] for command in SOURCE_SUITES]
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(recorded, ["\t".join(command) + "\t" for command in expected])
-
-        failed, _, _ = self.run_in_adapter_fixture("--only=verify", infra_status="19")
-        self.assertEqual(failed.returncode, 19)
+        self.assertEqual(result.returncode, 23)
+        self.assertEqual(recorded, [".infra/bin/ci-check.sh\t--only=verify\t"])
 
     def test_other_arguments_keep_the_bootstrap_path_and_status(self):
         result, _, recorded = self.run_in_adapter_fixture("--only", "clippy", "--verbose")
@@ -85,12 +73,21 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
             workflow.index("./scripts/check_release_package.sh"),
         )
 
-    def test_ordinary_ci_uses_source_suites_without_package_verification(self):
+    def test_ci_entry_selection_keeps_package_checks_in_release_flow(self):
         ordinary_ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("--only=verify", ordinary_ci)
+        self.assertIn("  verify:\n    name: verify (${{ matrix.os }})", ordinary_ci)
+        self.assertIn("os: [ubuntu-latest, windows-latest, macos-latest]", ordinary_ci)
+        self.assertIn("./.infra/project-ci-check.local.sh", ordinary_ci)
+        self.assertIn("bash .infra/bin/ci-source-extra.sh", ordinary_ci)
+        self.assertIn("verify-os: '[]'", ordinary_ci)
         self.assertNotIn("scripts/check_release_package.sh", ordinary_ci)
         self.assertNotIn("--suite package", ordinary_ci)
         self.assertNotIn("cargo package", ordinary_ci)
+        self.assertIn("source-coverage:", ordinary_ci)
+
+        source_extra = (ROOT / ".infra/bin/ci-source-extra.sh").read_text(encoding="utf-8")
+        self.assertIn("cargo check --locked --manifest-path fuzz/Cargo.toml", source_extra)
+        self.assertIn("RUNNER_OS", source_extra)
 
         ci_tasks = (ROOT / ".infra/ci/ci.toml").read_text(encoding="utf-8")
         task_list = ci_tasks.splitlines()[0].partition("=")[2]
