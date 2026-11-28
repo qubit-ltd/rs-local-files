@@ -153,10 +153,7 @@ impl std::fmt::Debug for LocalTempFile {
     /// `f` is the formatter that receives the redacted state representation.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LocalTempFile")
-            .field(
-                "path",
-                &crate::local_file_system::redacted_path(self.path()),
-            )
+            .field("path", &crate::local_file_system::redacted_path(self.path()))
             .field("source_state", &self.source_state())
             .field("access_state", &self.access_state)
             .field("handle_open", &self.file.is_some())
@@ -198,18 +195,12 @@ impl LocalTempFile {
         )
         .ok()
         .and_then(|observation| observation.identity().cloned());
-        let creation_parent = sandbox_path
-            .parent()
-            .unwrap_or_else(|| Path::new(""))
-            .to_path_buf();
+        let creation_parent = sandbox_path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
         Ok(Self {
             core: LocalTempResourceCore::new(
                 path,
                 creation_parent,
-                LocalTempResourceBackend::Host(super::internal::HostTempResourceBackend {
-                    sandbox_path,
-                    identity,
-                }),
+                LocalTempResourceBackend::Host(super::internal::HostTempResourceBackend { sandbox_path, identity }),
                 symlink_policy,
             ),
             file: Some(file),
@@ -253,10 +244,7 @@ impl LocalTempFile {
         )
         .ok()
         .and_then(|observation| observation.identity().cloned());
-        let creation_parent = sandbox_path
-            .parent()
-            .unwrap_or_else(|| Path::new(""))
-            .to_path_buf();
+        let creation_parent = sandbox_path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
         Ok(Self {
             core: LocalTempResourceCore::new(
                 path.clone(),
@@ -401,9 +389,9 @@ impl LocalTempFile {
     pub fn write_vectored(&mut self, buffers: &[IoSlice<'_>]) -> Result<usize> {
         let file = self.as_file_mut()?;
         let total = buffers.iter().try_fold(0_usize, |total, buffer| {
-            total.checked_add(buffer.len()).ok_or_else(|| {
-                Error::new(ErrorKind::InvalidInput, "vectored write length overflow")
-            })
+            total
+                .checked_add(buffer.len())
+                .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "vectored write length overflow"))
         })?;
         if total == 0 {
             return Ok(0);
@@ -499,10 +487,7 @@ impl LocalTempFile {
         let requested_target = self.core.path.clone();
         if self.access_state != LocalTempAccessState::Writable {
             return Err(self.persist_error(
-                Error::new(
-                    ErrorKind::PermissionDenied,
-                    "sealed temporary file cannot be persisted",
-                ),
+                Error::new(ErrorKind::PermissionDenied, "sealed temporary file cannot be persisted"),
                 requested_target,
                 None,
                 LocalPersistStage::InstallDestination,
@@ -668,10 +653,7 @@ impl LocalTempFile {
                 ));
             }
             if !expected {
-                return Err(Error::new(
-                    ErrorKind::InvalidInput,
-                    "temporary file identity changed",
-                ));
+                return Err(Error::new(ErrorKind::InvalidInput, "temporary file identity changed"));
             }
             if options.file_sync() != LocalFileSyncRequirement::NotRequired {
                 #[cfg(feature = "test-support")]
@@ -697,16 +679,12 @@ impl LocalTempFile {
             {
                 let access_file = match &self.core.backend {
                     LocalTempResourceBackend::Host(_) => {
-                        crate::temp::internal::privacy_windows::open_existing_host_file(
-                            self.path(),
-                        )?
+                        crate::temp::internal::privacy_windows::open_existing_host_file(self.path())?
                     }
                     LocalTempResourceBackend::Rooted(rooted) => {
                         let relative = crate::LocalRelativePath::new(&rooted.relative_path)
                             .map_err(|error| Error::new(ErrorKind::InvalidInput, error))?;
-                        rooted
-                            .root
-                            .open_existing_file_for_security(relative.as_path())?
+                        rooted.root.open_existing_file_for_security(relative.as_path())?
                     }
                 };
                 let access_identity = crate::observation::query::query_observation(
@@ -717,16 +695,9 @@ impl LocalTempFile {
                 .identity()
                 .cloned();
                 if access_identity.as_ref() != self.file_identity.as_ref() {
-                    return Err(Error::new(
-                        ErrorKind::InvalidInput,
-                        "temporary file identity changed",
-                    ));
+                    return Err(Error::new(ErrorKind::InvalidInput, "temporary file identity changed"));
                 }
-                crate::temp::internal::privacy_windows::apply_current_user_access(
-                    &access_file,
-                    false,
-                    true,
-                )?;
+                crate::temp::internal::privacy_windows::apply_current_user_access(&access_file, false, true)?;
             }
             self.access_state = LocalTempAccessState::ReadOnly;
             if options.file_sync() == LocalFileSyncRequirement::Required {
@@ -741,10 +712,9 @@ impl LocalTempFile {
                 return Err(crate::local::test_fault_error());
             }
             let readonly = match &self.core.backend {
-                LocalTempResourceBackend::Host(_) => crate::local::open_native_reader_path(
-                    self.path(),
-                    &crate::read::OpenOptions::default(),
-                )?,
+                LocalTempResourceBackend::Host(_) => {
+                    crate::local::open_native_reader_path(self.path(), &crate::read::OpenOptions::default())?
+                }
                 LocalTempResourceBackend::Rooted(rooted) => {
                     let relative = crate::LocalRelativePath::new(&rooted.relative_path)
                         .map_err(|error| Error::new(ErrorKind::InvalidInput, error))?;
@@ -772,13 +742,9 @@ impl LocalTempFile {
         })();
         if let Err(error) = result {
             let state = self.access_state;
-            let cause = LocalFileError::from_io(
-                LocalFileOperation::Commit,
-                Some(self.path().to_path_buf()),
-                None,
-                error,
-            )
-            .with_temp_recovery(super::LocalTempRecovery::from_file(self));
+            let cause =
+                LocalFileError::from_io(LocalFileOperation::Commit, Some(self.path().to_path_buf()), None, error)
+                    .with_temp_recovery(super::LocalTempRecovery::from_file(self));
             return Err(LocalTempSealError::new(cause, state));
         }
         Ok(LocalSealedTempFile::new(self))
@@ -856,8 +822,7 @@ impl LocalTempFile {
     ///
     /// Returns a contextual resolution error when namespace input is invalid.
     pub(crate) fn bind_namespace(mut self, resolver: LocalPathResolver) -> LocalResult<Self> {
-        self.core
-            .bind_namespace(resolver, LocalFileOperation::CreateTempFile)?;
+        self.core.bind_namespace(resolver, LocalFileOperation::CreateTempFile)?;
         Ok(self)
     }
 
@@ -931,10 +896,7 @@ impl LocalTempFile {
         let requested_target = target.to_path_buf();
         if self.access_state != LocalTempAccessState::Writable {
             return Err(self.persist_error(
-                Error::new(
-                    ErrorKind::PermissionDenied,
-                    "sealed temporary file cannot be persisted",
-                ),
+                Error::new(ErrorKind::PermissionDenied, "sealed temporary file cannot be persisted"),
                 requested_target,
                 None,
                 LocalPersistStage::InstallDestination,
@@ -964,14 +926,9 @@ impl LocalTempFile {
             }
         };
         let namespace_target = resolved_target.namespace_absolute().to_path_buf();
-        if scope == LocalFileSystemScope::Rooted
-            && resolved_target.authority_relative().as_os_str().is_empty()
-        {
+        if scope == LocalFileSystemScope::Rooted && resolved_target.authority_relative().as_os_str().is_empty() {
             return Err(self.persist_error(
-                Error::new(
-                    ErrorKind::InvalidInput,
-                    "cannot replace the Rooted virtual root",
-                ),
+                Error::new(ErrorKind::InvalidInput, "cannot replace the Rooted virtual root"),
                 requested_target,
                 Some(namespace_target),
                 LocalPersistStage::ResolveTarget,
@@ -1008,27 +965,22 @@ impl LocalTempFile {
             ));
         }
 
-        let file_durable =
-            match self.synchronize_source_before_reopen(options.durability(), before_reopen) {
-                Ok(durable) => durable,
-                Err(error) => {
-                    return Err(self.persist_error(
-                        error,
-                        requested_target,
-                        Some(namespace_target),
-                        LocalPersistStage::SynchronizeSource,
-                        LocalPersistFailureState::NotPublished,
-                    ));
-                }
-            };
+        let file_durable = match self.synchronize_source_before_reopen(options.durability(), before_reopen) {
+            Ok(durable) => durable,
+            Err(error) => {
+                return Err(self.persist_error(
+                    error,
+                    requested_target,
+                    Some(namespace_target),
+                    LocalPersistStage::SynchronizeSource,
+                    LocalPersistFailureState::NotPublished,
+                ));
+            }
+        };
         self.close();
         let authority_target = resolved_target.authority_relative().to_path_buf();
         if matches!(&self.core.backend, LocalTempResourceBackend::Host(_)) {
-            let target = match crate::local::resolve_host_path(
-                &authority_target,
-                self.core.symlink_policy,
-                false,
-            ) {
+            let target = match crate::local::resolve_host_path(&authority_target, self.core.symlink_policy, false) {
                 Ok(target) => target,
                 Err(error) => {
                     return Err(self.persist_error(
@@ -1051,8 +1003,7 @@ impl LocalTempFile {
                         LocalPersistFailureState::NotPublished,
                     );
                     return Err(if error.created {
-                        failure
-                            .with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
+                        failure.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
                     } else {
                         failure
                     });
@@ -1060,9 +1011,7 @@ impl LocalTempFile {
             };
             let result = match super::internal::persist_install_fault() {
                 Some(error) => Err(error),
-                None if options.overwrites() => {
-                    crate::local::replace_file(&self.core.path, &target)
-                }
+                None if options.overwrites() => crate::local::replace_file(&self.core.path, &target),
                 None => crate::local::move_file_without_replacing(&self.core.path, &target),
             };
             if let Err(error) = result {
@@ -1130,8 +1079,8 @@ impl LocalTempFile {
         let LocalTempResourceBackend::Rooted(rooted) = &self.core.backend else {
             unreachable!()
         };
-        let source = LocalRelativePath::new(&rooted.relative_path)
-            .expect("rooted temporary path was validated at creation");
+        let source =
+            LocalRelativePath::new(&rooted.relative_path).expect("rooted temporary path was validated at creation");
         let resolved = match crate::rooted_local_file_system::resolve_rooted_path(
             &rooted.root,
             &target,
@@ -1151,25 +1100,23 @@ impl LocalTempFile {
             }
         };
         let destination = resolved;
-        let parent_created =
-            match prepare_rooted_parent(&rooted.root, &destination, options.creates_parent()) {
-                Ok(created) => created,
-                Err(error) => {
-                    let failure = self.persist_error(
-                        error.error,
-                        requested_target,
-                        Some(namespace_target),
-                        LocalPersistStage::PrepareParent,
-                        LocalPersistFailureState::NotPublished,
-                    );
-                    return Err(if error.created {
-                        failure
-                            .with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
-                    } else {
-                        failure
-                    });
-                }
-            };
+        let parent_created = match prepare_rooted_parent(&rooted.root, &destination, options.creates_parent()) {
+            Ok(created) => created,
+            Err(error) => {
+                let failure = self.persist_error(
+                    error.error,
+                    requested_target,
+                    Some(namespace_target),
+                    LocalPersistStage::PrepareParent,
+                    LocalPersistFailureState::NotPublished,
+                );
+                return Err(if error.created {
+                    failure.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
+                } else {
+                    failure
+                });
+            }
+        };
         let result = match super::internal::persist_install_fault() {
             Some(error) => Err(error),
             None if options.overwrites() => rooted.root.rename(&source, &destination),
@@ -1191,23 +1138,19 @@ impl LocalTempFile {
             });
         }
         self.core.state = LocalTempResourceState::SandboxPending;
-        let parent_durable = match synchronize_rooted_publication(
-            &rooted.root,
-            &source,
-            &destination,
-            options.durability(),
-        ) {
-            Ok(durable) => durable,
-            Err(error) => {
-                return Err(self.persist_error(
-                    error,
-                    requested_target,
-                    Some(namespace_target),
-                    LocalPersistStage::SynchronizeDestination,
-                    LocalPersistFailureState::Published,
-                ));
-            }
-        };
+        let parent_durable =
+            match synchronize_rooted_publication(&rooted.root, &source, &destination, options.durability()) {
+                Ok(durable) => durable,
+                Err(error) => {
+                    return Err(self.persist_error(
+                        error,
+                        requested_target,
+                        Some(namespace_target),
+                        LocalPersistStage::SynchronizeDestination,
+                        LocalPersistFailureState::Published,
+                    ));
+                }
+            };
         let cleanup_error = self.release_sandbox().err().map(|error| {
             self.contextualize_error(LocalFileError::from_io(
                 LocalFileOperation::Cleanup,
@@ -1265,11 +1208,11 @@ impl LocalTempFile {
             return Err(crate::local::test_fault_error());
         }
         let durability_supported = match &self.core.backend {
-            LocalTempResourceBackend::Host(_) => crate::LocalFileSystemCapabilities::detect_host()
-                .supports_durable_temp_file_persist(),
+            LocalTempResourceBackend::Host(_) => {
+                crate::LocalFileSystemCapabilities::detect_host().supports_durable_temp_file_persist()
+            }
             LocalTempResourceBackend::Rooted(_) => {
-                crate::LocalFileSystemCapabilities::detect_rooted()
-                    .supports_durable_temp_file_persist()
+                crate::LocalFileSystemCapabilities::detect_rooted().supports_durable_temp_file_persist()
             }
         };
         if !durability_supported {
@@ -1278,9 +1221,7 @@ impl LocalTempFile {
                     ErrorKind::Unsupported,
                     "required temporary-file persistence durability is unavailable on this platform",
                 )),
-                LocalDurabilityRequirement::Preferred | LocalDurabilityRequirement::NotRequired => {
-                    Ok(false)
-                }
+                LocalDurabilityRequirement::Preferred | LocalDurabilityRequirement::NotRequired => Ok(false),
             };
         }
         let mut before_reopen = Some(before_reopen);
@@ -1293,10 +1234,8 @@ impl LocalTempFile {
                 .expect("closed-source reopen action should run only once")();
             match &self.core.backend {
                 LocalTempResourceBackend::Host(_) => {
-                    let file = crate::local::open_native_reader_path(
-                        &self.core.path,
-                        &crate::read::OpenOptions::default(),
-                    )?;
+                    let file =
+                        crate::local::open_native_reader_path(&self.core.path, &crate::read::OpenOptions::default())?;
                     self.synchronize_open_file(&file, durability)
                 }
                 LocalTempResourceBackend::Rooted(rooted) => {
@@ -1307,13 +1246,9 @@ impl LocalTempFile {
             }
         };
         match durability {
-            LocalDurabilityRequirement::Required => synchronize().and_then(|synced| {
-                if synced {
-                    Ok(true)
-                } else {
-                    Err(sync_identity_error())
-                }
-            }),
+            LocalDurabilityRequirement::Required => {
+                synchronize().and_then(|synced| if synced { Ok(true) } else { Err(sync_identity_error()) })
+            }
             LocalDurabilityRequirement::Preferred => synchronize(),
             LocalDurabilityRequirement::NotRequired => Ok(false),
         }
@@ -1333,11 +1268,7 @@ impl LocalTempFile {
     /// # Errors
     /// Returns identity-inspection failures for both modes and required
     /// synchronization failures.
-    fn synchronize_open_file(
-        &self,
-        file: &File,
-        durability: LocalDurabilityRequirement,
-    ) -> Result<bool> {
+    fn synchronize_open_file(&self, file: &File, durability: LocalDurabilityRequirement) -> Result<bool> {
         #[cfg(all(test, unix))]
         if FAIL_NEXT_TEMP_SOURCE_IDENTITY_QUERY.with(|selected| selected.replace(false)) {
             return Err(Error::other("injected source identity query error"));
@@ -1391,9 +1322,7 @@ impl LocalTempFile {
                 let path = LocalRelativePath::new(&rooted.relative_path)
                     .expect("rooted temporary path was validated at creation");
                 #[cfg(windows)]
-                rooted
-                    .root
-                    .remove_owned_read_only_file(&path, &rooted.identity)?;
+                rooted.root.remove_owned_read_only_file(&path, &rooted.identity)?;
                 #[cfg(not(windows))]
                 rooted.root.remove_file(&path)?;
                 Ok(())
@@ -1440,9 +1369,9 @@ impl LocalTempFile {
     ) -> LocalPersistError<Self> {
         let requirement_not_met =
             stage == LocalPersistStage::SynchronizeSource && error.kind() == ErrorKind::Unsupported;
-        let error =
-            self.core
-                .persist_error(error, requested_target, resolved_target, stage, publication);
+        let error = self
+            .core
+            .persist_error(error, requested_target, resolved_target, stage, publication);
         let error = if requirement_not_met {
             error.with_kind(LocalFileErrorKind::RequirementNotMet)
         } else {
@@ -1610,8 +1539,7 @@ fn synchronize_destination(
     synchronize: impl FnOnce() -> Result<()>,
 ) -> Result<bool> {
     #[cfg(feature = "test-support")]
-    if durability != LocalDurabilityRequirement::NotRequired
-        && crate::local::take_test_support("temp-file-parent-sync")
+    if durability != LocalDurabilityRequirement::NotRequired && crate::local::take_test_support("temp-file-parent-sync")
     {
         return Err(crate::local::test_fault_error());
     }
@@ -1665,12 +1593,7 @@ impl Output for LocalTempFile {
     /// `index..index + count` must be a valid range inside `input`, and the
     /// addition must not overflow.
     #[inline]
-    unsafe fn write_unchecked(
-        &mut self,
-        input: &[u8],
-        index: usize,
-        count: usize,
-    ) -> Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> Result<usize> {
         Output::write(self.as_file_mut()?, &input[index..index + count])
     }
 
@@ -1787,11 +1710,7 @@ mod sync_identity_tests {
                 } else {
                     LocalFileSystem::host().expect("host authority should open")
                 };
-                let parent = if rooted {
-                    Path::new("/")
-                } else {
-                    directory.path()
-                };
+                let parent = if rooted { Path::new("/") } else { directory.path() };
                 let mut temporary = filesystem
                     .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(parent))
                     .expect("temporary source should be created");
@@ -1823,8 +1742,7 @@ mod sync_identity_tests {
                         None,
                         LocalPersistOptions::new().with_durability(durability),
                         || {
-                            fs::remove_file(&source)
-                                .expect("prechecked source should be removable");
+                            fs::remove_file(&source).expect("prechecked source should be removable");
                             fs::rename(&replacement, &source)
                                 .expect("replacement should take the prechecked source path");
                             seam_reached = true;
@@ -1863,21 +1781,15 @@ mod sync_identity_tests {
             } else {
                 LocalFileSystem::host().expect("host authority should open")
             };
-            let parent = if rooted {
-                Path::new("/")
-            } else {
-                directory.path()
-            };
+            let parent = if rooted { Path::new("/") } else { directory.path() };
             let mut temporary = filesystem
                 .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(parent))
                 .expect("temporary source should be created");
             let namespace_source = temporary.path().to_path_buf();
             let source = if rooted {
-                directory.path().join(
-                    namespace_source
-                        .strip_prefix(Path::new("/"))
-                        .expect("virtual source"),
-                )
+                directory
+                    .path()
+                    .join(namespace_source.strip_prefix(Path::new("/")).expect("virtual source"))
             } else {
                 namespace_source
             };
@@ -1893,25 +1805,15 @@ mod sync_identity_tests {
                 .persist_with_path_before_reopen(
                     namespace_target,
                     None,
-                    LocalPersistOptions::new()
-                        .with_durability(LocalDurabilityRequirement::Preferred),
-                    || {
-                        fs::rename(&source, &relocated)
-                            .expect("retain source under another fixture name")
-                    },
+                    LocalPersistOptions::new().with_durability(LocalDurabilityRequirement::Preferred),
+                    || fs::rename(&source, &relocated).expect("retain source under another fixture name"),
                 )
                 .expect_err("Preferred must propagate source reopen failure");
             assert_eq!(LocalPersistStage::SynchronizeSource, error.stage());
             assert_eq!(LocalPersistFailureState::NotPublished, error.state());
             assert_eq!(LocalTempSourceState::Owned, error.source_state());
-            assert!(
-                !target.exists(),
-                "reopen failure must prevent target installation"
-            );
-            assert!(
-                relocated.exists(),
-                "the fixture retains the original source entity"
-            );
+            assert!(!target.exists(), "reopen failure must prevent target installation");
+            assert!(relocated.exists(), "the fixture retains the original source entity");
         }
     }
 
@@ -1924,21 +1826,15 @@ mod sync_identity_tests {
             } else {
                 LocalFileSystem::host().expect("host authority should open")
             };
-            let parent = if rooted {
-                Path::new("/")
-            } else {
-                directory.path()
-            };
+            let parent = if rooted { Path::new("/") } else { directory.path() };
             let mut temporary = filesystem
                 .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(parent))
                 .expect("temporary source should be created");
             let namespace_source = temporary.path().to_path_buf();
             let source = if rooted {
-                directory.path().join(
-                    namespace_source
-                        .strip_prefix(Path::new("/"))
-                        .expect("virtual source"),
-                )
+                directory
+                    .path()
+                    .join(namespace_source.strip_prefix(Path::new("/")).expect("virtual source"))
             } else {
                 namespace_source
             };
@@ -1953,8 +1849,7 @@ mod sync_identity_tests {
                 .persist_with_path_before_reopen(
                     namespace_target,
                     None,
-                    LocalPersistOptions::new()
-                        .with_durability(LocalDurabilityRequirement::Preferred),
+                    LocalPersistOptions::new().with_durability(LocalDurabilityRequirement::Preferred),
                     super::inject_temp_source_identity_query_error,
                 )
                 .expect_err("Preferred must propagate source identity inspection failure");
@@ -1985,9 +1880,7 @@ mod sync_identity_tests {
             let directory = tempfile::tempdir().expect("private parent should be created");
             let mut temporary = LocalFileSystem::host()
                 .expect("host authority should open")
-                .create_temp_file_with_options(
-                    &LocalTempFileOptions::new().with_parent(directory.path()),
-                )
+                .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(directory.path()))
                 .expect("temporary source should be created");
             super::inject_temp_source_sync_error();
             let result = temporary.synchronize_source_before_reopen(durability, || {
@@ -2007,9 +1900,7 @@ mod sync_identity_tests {
                 }
                 LocalDurabilityRequirement::NotRequired => unreachable!(),
             }
-            temporary
-                .cleanup()
-                .expect("source cleanup remains available");
+            temporary.cleanup().expect("source cleanup remains available");
         }
     }
 
@@ -2038,8 +1929,7 @@ mod sync_identity_tests {
                     LocalPersistOptions::new().with_durability(durability),
                     || {
                         fs::remove_file(&source).expect("source path should be removable");
-                        let native = CString::new(source.as_os_str().as_bytes())
-                            .expect("fixture has no NUL");
+                        let native = CString::new(source.as_os_str().as_bytes()).expect("fixture has no NUL");
                         // SAFETY: native is a live NUL-terminated fixture path.
                         assert_eq!(unsafe { libc::mkfifo(native.as_ptr(), 0o600) }, 0);
                         seam_reached = true;
@@ -2086,8 +1976,7 @@ mod sync_identity_tests {
                     assert!(status.success(), "child failed: {status}");
                     let marker = format!("persist-child-completed-{durability:?}");
                     assert_eq!(
-                        fs::read(fixture.path().join(marker))
-                            .expect("child executed and wrote completion marker"),
+                        fs::read(fixture.path().join(marker)).expect("child executed and wrote completion marker"),
                         b"rejected",
                     );
                     break;

@@ -25,6 +25,9 @@ use qubit_local_files::operation::handoff::LocalStageFailure;
 use qubit_local_files::operation::handoff::LocalStageOptions;
 use qubit_local_files::operation::handoff::stage_bytes;
 use qubit_local_files::operation::handoff::stage_stream;
+use qubit_local_files::operation::temp::LocalCreateFailure;
+use qubit_local_files::options::LocalTempDirectoryOptions;
+use qubit_local_files::options::LocalTempFileOptions;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOptions;
@@ -76,6 +79,78 @@ fn setup() -> (OperationManager, LocalIoExecutor, LocalFileSystem) {
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
     let filesystem = LocalFileSystem::host().unwrap();
     (manager, executor, filesystem)
+}
+
+#[test]
+fn test_async_temp_directory_creation_completes_and_reports_native_failure() {
+    let (manager, executor, filesystem) = setup();
+    let parent = tempfile::tempdir().expect("temporary parent should be created");
+    let mut created = qubit_local_files::operation::temp::submit_temp_directory(
+        filesystem.clone(),
+        executor.clone(),
+        &manager.as_async(),
+        OperationOptions::default(),
+        LocalTempDirectoryOptions::new().with_parent(parent.path()),
+    )
+    .expect("directory creation should be admitted");
+    let access = match block_on(created.wait_outcome()).expect("creation outcome should arrive") {
+        OperationOutcome::Succeeded(access) => access,
+        _ => panic!("directory creation should succeed"),
+    };
+    assert_eq!(1, std::fs::read_dir(parent.path()).expect("read parent").count());
+    drop(access);
+    let settlement = block_on(created.wait_settlement());
+    assert_eq!(0, settlement.recovery_count);
+    assert!(settlement.cleanup_failures.is_empty());
+    assert_eq!(0, std::fs::read_dir(parent.path()).expect("read parent").count());
+
+    let missing_parent = parent.path().join("missing");
+    let mut failed = qubit_local_files::operation::temp::submit_temp_directory(
+        filesystem.clone(),
+        executor.clone(),
+        &manager.as_async(),
+        OperationOptions::default(),
+        LocalTempDirectoryOptions::new().with_parent(&missing_parent),
+    )
+    .expect("directory failure is reported after admission");
+    assert!(matches!(
+        block_on(failed.wait_outcome()).expect("failure outcome should arrive"),
+        OperationOutcome::Failed(LocalCreateFailure::Local(_))
+    ));
+    let settlement = block_on(failed.wait_settlement());
+    assert_eq!(0, settlement.recovery_count);
+    assert!(settlement.cleanup_failures.is_empty());
+    assert!(!missing_parent.exists());
+
+    let mut failed_file = qubit_local_files::operation::temp::submit_temp_file(
+        filesystem.clone(),
+        executor.clone(),
+        &manager.as_async(),
+        OperationOptions::default(),
+        LocalTempFileOptions::new().with_parent(&missing_parent),
+    )
+    .expect("file failure is reported after admission");
+    assert!(matches!(
+        block_on(failed_file.wait_outcome()).expect("failure outcome should arrive"),
+        OperationOutcome::Failed(LocalCreateFailure::Local(_))
+    ));
+    let settlement = block_on(failed_file.wait_settlement());
+    assert_eq!(0, settlement.recovery_count);
+    assert!(settlement.cleanup_failures.is_empty());
+
+    let (closed_manager, closed_executor, closed_filesystem) = setup();
+    closed_manager.close_admission();
+    let rejected_options = LocalTempDirectoryOptions::new().with_parent(parent.path());
+    let rejected = qubit_local_files::operation::temp::submit_temp_directory(
+        closed_filesystem,
+        closed_executor,
+        &closed_manager.as_async(),
+        OperationOptions::default(),
+        rejected_options.clone(),
+    )
+    .err()
+    .expect("closed manager rejects directory admission");
+    assert_eq!(rejected_options, rejected.into_request());
 }
 
 struct SliceInput {

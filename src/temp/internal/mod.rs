@@ -14,6 +14,7 @@ mod local_temp_resource_core;
 mod local_temp_resource_state;
 mod native_private_create_error;
 mod native_private_entry;
+mod parent_preparation_error;
 mod persist_target;
 #[cfg(unix)]
 pub(crate) mod privacy_unix;
@@ -32,6 +33,7 @@ pub(crate) use local_temp_resource_core::LocalTempResourceCore;
 pub(crate) use local_temp_resource_state::LocalTempResourceState;
 pub(crate) use native_private_create_error::NativePrivateCreateError;
 pub(crate) use native_private_entry::NativePrivateEntry;
+pub(crate) use parent_preparation_error::ParentPreparationError;
 pub(crate) use persist_target::prepare_persist_target;
 pub(crate) use persist_target::validate_persist_base;
 pub(crate) use recovery_resource::RecoveryResource;

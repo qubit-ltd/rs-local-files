@@ -13,16 +13,21 @@ use std::io::ErrorKind;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::time::Duration;
 
 use tempfile::tempdir;
 
+use crate::LocalCopyDirOptions;
+use crate::local::CopyBudget;
 use crate::local::absolute_path;
 use crate::local::add_path_context;
 use crate::local::canonicalize_existing_prefix;
 use crate::local::clean_dir_path;
 use crate::local::ensure_parent_path;
 use crate::local::ensure_parent_path_with_sync_dirs;
+use crate::local::internal::ensure_parent_path_with_budget;
 use crate::local::remove_any_path;
+use crate::tests::rooted::support::resolution_observation_tests::DeadlineClockGuard;
 
 /// Verifies lexical absolute paths are preserved and existing prefixes are
 /// canonicalized without requiring the missing tail to exist.
@@ -70,6 +75,28 @@ fn test_ensure_parent_path_reports_created_sync_directories() {
             .is_empty(),
     );
     ensure_parent_path(Path::new("payload")).expect("a leaf-only path has no parent to create");
+}
+
+/// Verifies deadline expiry at either parent-preflight checkpoint reports no
+/// created progress and leaves the native namespace unchanged.
+#[test]
+fn test_parent_path_budget_expiry_during_component_preflight_reports_no_progress() {
+    for allowed_checks in [0, 1] {
+        let directory = tempdir().expect("temporary directory should be created");
+        let first = directory.path().join("first");
+        let second = first.join("second");
+        let target = second.join("payload");
+        let budget = CopyBudget::new(LocalCopyDirOptions::new().with_deadline(Duration::from_secs(60)));
+        let _clock = DeadlineClockGuard::expire_after(allowed_checks);
+
+        let (error, created) = ensure_parent_path_with_budget(&target, &budget)
+            .expect_err("expired preflight deadline must stop before parent creation");
+
+        assert_eq!(ErrorKind::TimedOut, error.kind());
+        assert!(created.is_empty(), "preflight expiry must report no created paths");
+        assert!(!first.exists());
+        assert!(!second.exists());
+    }
 }
 
 /// Verifies added path context retains the native kind, source, operation,

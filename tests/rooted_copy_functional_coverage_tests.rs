@@ -163,6 +163,33 @@ fn test_rooted_tree_copy_rejects_followed_directory_cycle() {
 }
 
 #[test]
+fn test_rooted_directory_copy_reports_context_when_native_identity_is_unavailable() {
+    let directory = tempdir().expect("temporary root should be created");
+    fs::create_dir(directory.path().join("source")).expect("source directory should be created");
+    let rooted = LocalFileSystem::rooted(directory.path()).expect("root authority should open");
+    let _fault = install_test_fault("rooted-copy-directory-identity-unavailable")
+        .expect("identity failure selector should install");
+
+    let failure = rooted
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new().with_tree_source(),
+        )
+        .expect_err("copy should fail before mutation when directory identity is unavailable");
+
+    assert_eq!(LocalFileErrorKind::Unsupported, failure.error().kind());
+    assert_eq!(
+        qubit_local_files::error::LocalFileOperation::Copy,
+        failure.error().operation()
+    );
+    assert_eq!(Some(Path::new("/target")), failure.error().path());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert!(directory.path().join("source").is_dir());
+    assert!(!directory.path().join("target").exists());
+}
+
+#[test]
 fn test_rooted_directory_copy_reports_failed_file_removal() {
     let directory = tempdir().expect("temporary root should be created");
     fs::create_dir(directory.path().join("source")).expect("source directory should be created");

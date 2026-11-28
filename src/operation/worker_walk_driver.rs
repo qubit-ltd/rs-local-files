@@ -1878,10 +1878,7 @@ mod tests {
         ))
         .unwrap()
         .expect("first batch contains entries");
-        let first_encoded_bytes: usize = first
-            .iter()
-            .map(|path| path.as_os_str().as_encoded_bytes().len())
-            .sum();
+        let first_encoded_bytes: usize = first.iter().map(|path| path.as_os_str().as_encoded_bytes().len()).sum();
         let mut delivered_paths = first;
         let mut request_id = 94;
         while let Some(batch) = block_on(poll_batch(
@@ -1904,7 +1901,10 @@ mod tests {
             observation.batch_bytes, first_encoded_bytes,
             "reported batch bytes count encoded paths, not requests"
         );
-        assert!(observation.batch_bytes < byte_limit, "ordinary batch must fit the 4,096-byte request");
+        assert!(
+            observation.batch_bytes < byte_limit,
+            "ordinary batch must fit the 4,096-byte request"
+        );
         assert!(
             observation.batch_bytes <= crate::operation::stream::LOCAL_WALK_BATCH_BYTES,
             "returned batch has {} encoded bytes",

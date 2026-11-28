@@ -257,36 +257,37 @@ fn test_rooted_copy_destination_metadata_failures_preserve_both_operands_and_all
     let (fixture, filesystem) = rooted_fixture();
     let target = fixture.path().join("work/destination");
     let options = LocalCopyOptions::new().with_conflict(LocalCopyConflictPolicy::Overwrite);
-    for occurrence in [2, 3] {
-        fs::write(&target, b"previous destination").expect("old target");
-        let fault = NativeIoFaultGuard::fail_on(NativeIoPoint::EntryMetadata, occurrence);
-        let failure = filesystem
-            .copy_with_options(Path::new("item"), Path::new("destination"), &options)
-            .expect_err("destination inspection must fail before replacement");
-        assert!(fault.fired(), "entry observation {occurrence}");
-        assert_eq!(failure.state(), LocalCopyFailureState::Unchanged);
-        assert_eq!(failure.request_source_path(), Some(Path::new("/work/item")));
-        assert_eq!(failure.request_target_path(), Some(Path::new("/work/destination")));
-        assert_context(
-            failure.error(),
-            LocalFileOperation::Copy,
-            Some(Path::new("/work/destination")),
-            Some(Path::new("/work")),
-        );
-        assert_eq!(
-            fs::read(&target).expect("old destination retained"),
-            b"previous destination"
-        );
-        assert_eq!(
-            fs::read(fixture.path().join("work/item")).expect("source retained"),
-            CONTENT
-        );
-        drop(fault);
-        let _ = filesystem
-            .copy_with_options(Path::new("item"), Path::new("destination"), &options)
-            .expect("retry copy");
-        assert_eq!(fs::read(&target).expect("retry publication"), CONTENT);
-    }
+    // The target is observed once without following its final link; source
+    // re-observation happens later inside the copy pipeline.
+    let occurrence = 2;
+    fs::write(&target, b"previous destination").expect("old target");
+    let fault = NativeIoFaultGuard::fail_on(NativeIoPoint::EntryMetadata, occurrence);
+    let failure = filesystem
+        .copy_with_options(Path::new("item"), Path::new("destination"), &options)
+        .expect_err("destination inspection must fail before replacement");
+    assert!(fault.fired(), "entry observation {occurrence}");
+    assert_eq!(failure.state(), LocalCopyFailureState::Unchanged);
+    assert_eq!(failure.request_source_path(), Some(Path::new("/work/item")));
+    assert_eq!(failure.request_target_path(), Some(Path::new("/work/destination")));
+    assert_context(
+        failure.error(),
+        LocalFileOperation::Copy,
+        Some(Path::new("/work/destination")),
+        Some(Path::new("/work")),
+    );
+    assert_eq!(
+        fs::read(&target).expect("old destination retained"),
+        b"previous destination"
+    );
+    assert_eq!(
+        fs::read(fixture.path().join("work/item")).expect("source retained"),
+        CONTENT
+    );
+    drop(fault);
+    let _ = filesystem
+        .copy_with_options(Path::new("item"), Path::new("destination"), &options)
+        .expect("retry copy");
+    assert_eq!(fs::read(&target).expect("retry publication"), CONTENT);
 }
 
 #[test]

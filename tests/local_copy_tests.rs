@@ -8,6 +8,8 @@
 
 use std::fs;
 use std::path::PathBuf;
+#[cfg(all(unix, feature = "test-support"))]
+use std::time::Duration;
 
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::error::LocalFileErrorKind;
@@ -33,18 +35,12 @@ fn test_copy_tree_skips_nested_type_conflicts() {
     let directory = tempdir().expect("temporary directory should be created");
     let source = directory.path().join("source");
     let target = directory.path().join("target");
-    fs::create_dir_all(source.join("directory-to-file"))
-        .expect("source directories should be created");
-    fs::write(source.join("file-to-directory"), b"source-file")
-        .expect("source file should be written");
-    fs::write(source.join("directory-to-file/hidden"), b"hidden")
-        .expect("source subtree should be written");
-    fs::create_dir_all(target.join("file-to-directory"))
-        .expect("target directories should be created");
-    fs::write(target.join("file-to-directory/kept"), b"kept")
-        .expect("target child should be written");
-    fs::write(target.join("directory-to-file"), b"target-file")
-        .expect("target file should be written");
+    fs::create_dir_all(source.join("directory-to-file")).expect("source directories should be created");
+    fs::write(source.join("file-to-directory"), b"source-file").expect("source file should be written");
+    fs::write(source.join("directory-to-file/hidden"), b"hidden").expect("source subtree should be written");
+    fs::create_dir_all(target.join("file-to-directory")).expect("target directories should be created");
+    fs::write(target.join("file-to-directory/kept"), b"kept").expect("target child should be written");
+    fs::write(target.join("directory-to-file"), b"target-file").expect("target file should be written");
 
     let outcome = LocalFileSystem::host()
         .expect("Host filesystem should open")
@@ -74,12 +70,103 @@ fn test_copy_tree_skips_nested_type_conflicts() {
     );
 }
 
+/// Verifies Host parent preparation stops on either in-loop deadline check
+/// before creating any missing component.
+#[cfg(all(unix, feature = "test-support"))]
+#[test]
+fn test_host_parent_preflight_deadline_checkpoints_leave_target_unpublished() {
+    for selector in [
+        "host-copy-parent-preflight-before-inspection",
+        "host-copy-parent-preflight-after-inspection",
+        "host-copy-parent-before-create",
+    ] {
+        let directory = tempdir().expect("temporary directory should be created");
+        let source = directory.path().join("source");
+        let target = directory.path().join("new-parent/child/target");
+        fs::write(&source, b"source").expect("source should be written");
+        let _fault = install_test_fault(selector).expect("deadline checkpoint fault should install");
+
+        let failure = LocalFileSystem::host()
+            .expect("Host filesystem should open")
+            .copy_with_options(
+                &source,
+                &target,
+                &LocalCopyOptions::new()
+                    .with_create_parent()
+                    .with_deadline(Duration::from_secs(60)),
+            )
+            .expect_err("injected preflight deadline must stop copy");
+
+        assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+        assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+        assert_eq!(b"source", fs::read(&source).expect("source should remain").as_slice());
+        assert!(!target.parent().expect("target parent").exists());
+        assert!(!directory.path().join("new-parent").exists());
+    }
+}
+
+/// Verifies Host copy reports the first parent it created when the deadline
+/// expires immediately after that native mkdir succeeds.
+#[cfg(all(unix, feature = "test-support"))]
+#[test]
+fn test_host_parent_creation_deadline_reports_partial_progress() {
+    let directory = tempdir().expect("temporary directory should be created");
+    let source = directory.path().join("source");
+    let target = directory.path().join("new-parent/child/target");
+    let first_parent = directory.path().join("new-parent");
+    let second_parent = first_parent.join("child");
+    fs::write(&source, b"source").expect("source should be written");
+    let _fault = install_test_fault("host-copy-parent-after-first-create")
+        .expect("post-mkdir deadline checkpoint fault should install");
+
+    let failure = LocalFileSystem::host()
+        .expect("Host filesystem should open")
+        .copy_with_options(
+            &source,
+            &target,
+            &LocalCopyOptions::new()
+                .with_create_parent()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after first parent creation must stop copy");
+
+    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::PartiallyPublished, failure.state());
+    assert_eq!(b"source", fs::read(&source).expect("source should remain").as_slice());
+    assert!(first_parent.is_dir(), "first created parent should remain");
+    assert!(!second_parent.exists(), "later parent should not be created");
+    assert!(!target.exists(), "destination should remain unpublished");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_regular_file_copy_with_created_parent_reports_required_durability() {
+    let directory = tempdir().expect("temporary directory should be created");
+    let source = directory.path().join("source");
+    let target = directory.path().join("new-parent/nested/target");
+    fs::write(&source, b"durable payload").expect("source should be written");
+
+    let outcome = LocalFileSystem::host()
+        .expect("Host filesystem should open")
+        .copy_with_options(
+            &source,
+            &target,
+            &LocalCopyOptions::new()
+                .with_create_parent()
+                .with_durability(LocalDurabilityRequirement::Required),
+        )
+        .expect("regular file and created parent should meet required durability");
+
+    assert!(outcome.durable());
+    assert_eq!(
+        b"durable payload",
+        fs::read(&target).expect("target should be written").as_slice()
+    );
+}
+
 /// Builds a process-specific path for a test fixture.
 fn temp_path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!(
-        "qubit-local-files-copy-{name}-{}",
-        std::process::id()
-    ))
+    std::env::temp_dir().join(format!("qubit-local-files-copy-{name}-{}", std::process::id()))
 }
 
 /// Verifies copy preflight failures preserve an unchanged destination state.
@@ -234,9 +321,7 @@ fn test_copy_reports_non_atomic_preferred_directory_replacement() {
         assert!(!outcome.atomic());
         assert_eq!(
             b"payload",
-            fs::read(directory.path().join("target"))
-                .unwrap()
-                .as_slice()
+            fs::read(directory.path().join("target")).unwrap().as_slice()
         );
     }
 }
@@ -295,18 +380,15 @@ fn test_local_file_system_copy_type_conflict_precedence_matrix() {
                 let target = directory.path().join("target");
                 if source_is_directory {
                     fs::create_dir(&source).expect("source directory should be created");
-                    fs::write(source.join("payload"), b"source")
-                        .expect("source payload should be written");
+                    fs::write(source.join("payload"), b"source").expect("source payload should be written");
                     fs::write(&target, b"target").expect("file target should be written");
                 } else {
                     fs::write(&source, b"source").expect("source file should be written");
                     fs::create_dir(&target).expect("directory target should be created");
-                    fs::write(target.join("sentinel"), b"target")
-                        .expect("target sentinel should be written");
+                    fs::write(target.join("sentinel"), b"target").expect("target sentinel should be written");
                 }
                 let filesystem = if rooted {
-                    LocalFileSystem::rooted(directory.path())
-                        .expect("Rooted filesystem should open")
+                    LocalFileSystem::rooted(directory.path()).expect("Rooted filesystem should open")
                 } else {
                     LocalFileSystem::host().expect("Host filesystem should open")
                 };
@@ -342,10 +424,7 @@ fn test_local_file_system_copy_type_conflict_precedence_matrix() {
                         assert_eq!(1, outcome.stats().files());
                         assert_eq!(source_is_directory, target.is_dir());
                         if source_is_directory {
-                            assert_eq!(
-                                b"source",
-                                fs::read(target.join("payload")).unwrap().as_slice()
-                            );
+                            assert_eq!(b"source", fs::read(target.join("payload")).unwrap().as_slice());
                         } else {
                             assert_eq!(b"source", fs::read(&target).unwrap().as_slice());
                         }
@@ -358,10 +437,7 @@ fn test_local_file_system_copy_type_conflict_precedence_matrix() {
                         if source_is_directory {
                             assert_eq!(b"target", fs::read(&target).unwrap().as_slice());
                         } else {
-                            assert_eq!(
-                                b"target",
-                                fs::read(target.join("sentinel")).unwrap().as_slice()
-                            );
+                            assert_eq!(b"target", fs::read(target.join("sentinel")).unwrap().as_slice());
                         }
                     }
                     _ => unreachable!("all current type-conflict policies are covered above"),
@@ -389,10 +465,7 @@ fn test_local_file_system_copy_rejects_source_kind_mismatches() {
             &LocalCopyOptions::new().with_tree_source(),
         )
         .expect_err("tree mode must reject a regular file source");
-    assert_eq!(
-        LocalFileErrorKind::RequirementNotMet,
-        file_error.error().kind()
-    );
+    assert_eq!(LocalFileErrorKind::RequirementNotMet, file_error.error().kind());
 
     let directory_error = LocalFileSystem::host()
         .expect("Host filesystem should open")
@@ -402,10 +475,7 @@ fn test_local_file_system_copy_rejects_source_kind_mismatches() {
             &LocalCopyOptions::new().with_entry_source(),
         )
         .expect_err("file mode must reject a directory source");
-    assert_eq!(
-        LocalFileErrorKind::RequirementNotMet,
-        directory_error.error().kind()
-    );
+    assert_eq!(LocalFileErrorKind::RequirementNotMet, directory_error.error().kind());
 }
 
 /// Verifies final symbolic-link copies honor source, destination, type, parent,
@@ -429,10 +499,7 @@ fn test_local_file_system_copy_symlink_policy_matrix() {
             &LocalCopyOptions::new().with_tree_source(),
         )
         .expect_err("tree mode must reject a final symlink source");
-    assert_eq!(
-        LocalFileErrorKind::RequirementNotMet,
-        tree_error.error().kind()
-    );
+    assert_eq!(LocalFileErrorKind::RequirementNotMet, tree_error.error().kind());
 
     let skip_target = directory.path().join("skip-target");
     fs::write(&skip_target, b"existing").expect("skip target should be written");
@@ -497,8 +564,7 @@ fn test_local_file_system_copy_symlink_policy_matrix() {
     assert_eq!(1, replaced.stats().overwritten());
     assert_eq!(
         PathBuf::from("referent"),
-        fs::read_link(&directory_target)
-            .expect("replaced directory target should become a symlink")
+        fs::read_link(&directory_target).expect("replaced directory target should become a symlink")
     );
 
     for (name, durability) in [
@@ -511,9 +577,7 @@ fn test_local_file_system_copy_symlink_policy_matrix() {
             .copy_with_options(
                 &source,
                 &target,
-                &LocalCopyOptions::new()
-                    .with_create_parent()
-                    .with_durability(durability),
+                &LocalCopyOptions::new().with_create_parent().with_durability(durability),
             )
             .expect("symlink copy should satisfy the selected durability policy");
         assert!(outcome.durable());
@@ -649,17 +713,12 @@ fn test_recursive_copy_symlink_destination_policy_matrix() {
     fs::write(fail_target.join("link"), b"existing").expect("fail fixture should be written");
     LocalFileSystem::host()
         .expect("Host filesystem should open")
-        .copy_with_options(
-            &source,
-            &fail_target,
-            &LocalCopyOptions::new().with_tree_source(),
-        )
+        .copy_with_options(&source, &fail_target, &LocalCopyOptions::new().with_tree_source())
         .expect_err("fail policy should reject an existing nested entry");
 
     let overwrite_target = directory.path().join("overwrite-target");
     fs::create_dir(&overwrite_target).expect("overwrite target should be created");
-    fs::write(overwrite_target.join("link"), b"existing")
-        .expect("overwrite fixture should be written");
+    fs::write(overwrite_target.join("link"), b"existing").expect("overwrite fixture should be written");
     let overwritten = LocalFileSystem::host()
         .expect("Host filesystem should open")
         .copy_with_options(
@@ -674,13 +733,11 @@ fn test_recursive_copy_symlink_destination_policy_matrix() {
     assert_eq!(2, overwritten.stats().overwritten());
     assert_eq!(
         PathBuf::from("referent"),
-        fs::read_link(overwrite_target.join("link"))
-            .expect("overwritten nested target should be a symlink")
+        fs::read_link(overwrite_target.join("link")).expect("overwritten nested target should be a symlink")
     );
 
     let directory_target = directory.path().join("directory-target");
-    fs::create_dir_all(directory_target.join("link"))
-        .expect("nested directory target should be created");
+    fs::create_dir_all(directory_target.join("link")).expect("nested directory target should be created");
     LocalFileSystem::host()
         .expect("Host filesystem should open")
         .copy_with_options(
@@ -706,8 +763,7 @@ fn test_recursive_copy_symlink_destination_policy_matrix() {
     assert_eq!(2, replaced.stats().overwritten());
     assert_eq!(
         PathBuf::from("referent"),
-        fs::read_link(directory_target.join("link"))
-            .expect("replaced nested target should be a symlink")
+        fs::read_link(directory_target.join("link")).expect("replaced nested target should be a symlink")
     );
 }
 
@@ -722,8 +778,7 @@ fn test_recursive_copy_preserves_directory_permissions() {
     let target = directory.path().join("target");
     fs::create_dir(&source).expect("source directory should be created");
     fs::write(source.join("payload"), b"payload").expect("source payload should be written");
-    fs::set_permissions(&source, fs::Permissions::from_mode(0o750))
-        .expect("source permissions should be configured");
+    fs::set_permissions(&source, fs::Permissions::from_mode(0o750)).expect("source permissions should be configured");
 
     let outcome = LocalFileSystem::host()
         .expect("Host filesystem should open")
@@ -762,11 +817,7 @@ fn test_recursive_copy_preserves_nested_symlink_entry() {
 
     let _ = LocalFileSystem::host()
         .expect("Host filesystem should open")
-        .copy_with_options(
-            &source,
-            &target,
-            &LocalCopyOptions::new().with_tree_source(),
-        )
+        .copy_with_options(&source, &target, &LocalCopyOptions::new().with_tree_source())
         .expect("recursive copy should preserve the nested symlink");
 
     assert_eq!(
@@ -803,9 +854,7 @@ fn test_local_file_system_copy_rejects_hard_link_alias() {
     assert_eq!(LocalFileErrorKind::InvalidOptions, error.error().kind());
     assert_eq!(
         b"payload",
-        fs::read(&source)
-            .expect("source should remain intact")
-            .as_slice()
+        fs::read(&source).expect("source should remain intact").as_slice()
     );
 }
 
@@ -901,9 +950,7 @@ fn test_local_copy_preferred_durability_reports_downgrade() {
     assert!(!outcome.durable());
     assert_eq!(
         b"payload",
-        fs::read(&target)
-            .expect("copied target should remain")
-            .as_slice(),
+        fs::read(&target).expect("copied target should remain").as_slice(),
     );
 }
 
@@ -930,9 +977,7 @@ fn test_local_copy_required_durability_reports_published_parent_sync_failure() {
     assert_eq!(LocalCopyFailureState::Published, failure.state());
     assert_eq!(
         b"payload",
-        fs::read(&target)
-            .expect("target must remain published")
-            .as_slice()
+        fs::read(&target).expect("target must remain published").as_slice()
     );
 }
 
@@ -955,9 +1000,7 @@ fn test_local_copy_preferred_durability_handles_permission_denial_when_enforced(
     match OpenOptions::new().read(true).open(&parent) {
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {}
         Ok(_) => {
-            eprintln!(
-                "skipping permission case: current process can open the restricted directory"
-            );
+            eprintln!("skipping permission case: current process can open the restricted directory");
             return;
         }
         Err(error) => panic!("permission precondition probe failed: {error}"),
@@ -975,8 +1018,5 @@ fn test_local_copy_preferred_durability_handles_permission_denial_when_enforced(
     fs::set_permissions(&parent, fs::Permissions::from_mode(0o700))
         .expect("target parent permissions should be restored");
     assert!(!outcome.durable());
-    assert_eq!(
-        b"payload",
-        fs::read(&target).expect("target should remain").as_slice()
-    );
+    assert_eq!(b"payload", fs::read(&target).expect("target should remain").as_slice());
 }

@@ -60,9 +60,7 @@ fn test_host_copy_rejects_link_permissions_before_creating_parent() {
     let parent = directory.path().join("missing-parent");
     let target = parent.join("target-link");
     if !symlink_file(Path::new("retained-target"), &source) {
-        report_symlink_fixture_skip(
-            "test_host_copy_rejects_link_permissions_before_creating_parent",
-        );
+        report_symlink_fixture_skip("test_host_copy_rejects_link_permissions_before_creating_parent");
         return;
     }
 
@@ -93,9 +91,7 @@ fn test_rooted_copy_rejects_link_permissions_before_creating_parent() {
     let parent = directory.path().join("missing-parent");
     let target = parent.join("target-link");
     if !symlink_file(Path::new("retained-target"), &source) {
-        report_symlink_fixture_skip(
-            "test_rooted_copy_rejects_link_permissions_before_creating_parent",
-        );
+        report_symlink_fixture_skip("test_rooted_copy_rejects_link_permissions_before_creating_parent");
         return;
     }
 

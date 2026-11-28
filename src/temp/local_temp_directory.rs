@@ -122,10 +122,7 @@ impl std::fmt::Debug for LocalTempDirectory {
     /// * `f` — formatter receiving the debug representation.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LocalTempDirectory")
-            .field(
-                "path",
-                &crate::local_file_system::redacted_path(&self.core.path),
-            )
+            .field("path", &crate::local_file_system::redacted_path(&self.core.path))
             .field("source_state", &self.core.source_state())
             .field("cleanup_limits", &self.cleanup_limits)
             .finish()
@@ -159,20 +156,14 @@ impl LocalTempDirectory {
         cleanup_limits: LocalTempCleanupLimits,
     ) -> Result<Self> {
         let identity = TempEntryIdentity::from_path(&path)?;
-        let creation_parent = sandbox_path
-            .parent()
-            .unwrap_or_else(|| Path::new(""))
-            .to_path_buf();
+        let creation_parent = sandbox_path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
         Ok(Self {
             cleanup_limits,
             cleanup_on_drop: true,
             core: LocalTempResourceCore::new(
                 path,
                 creation_parent,
-                LocalTempResourceBackend::Host(super::internal::HostTempResourceBackend {
-                    sandbox_path,
-                    identity,
-                }),
+                LocalTempResourceBackend::Host(super::internal::HostTempResourceBackend { sandbox_path, identity }),
                 symlink_policy,
             ),
         })
@@ -204,13 +195,9 @@ impl LocalTempDirectory {
         symlink_policy: LocalSymlinkPolicy,
         cleanup_limits: LocalTempCleanupLimits,
     ) -> Result<Self> {
-        let relative =
-            LocalRelativePath::new(&path).expect("rooted temporary path was validated at creation");
+        let relative = LocalRelativePath::new(&path).expect("rooted temporary path was validated at creation");
         let identity = root.symlink_metadata(&relative)?;
-        let creation_parent = sandbox_path
-            .parent()
-            .unwrap_or_else(|| Path::new(""))
-            .to_path_buf();
+        let creation_parent = sandbox_path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
         Ok(Self {
             cleanup_limits,
             cleanup_on_drop: true,
@@ -258,10 +245,7 @@ impl LocalTempDirectory {
         cleanup_limits: LocalTempCleanupLimits,
     ) -> Result<Self> {
         let identity = crate::rooted::Metadata::from_open_file(file)?;
-        let creation_parent = sandbox_path
-            .parent()
-            .unwrap_or_else(|| Path::new(""))
-            .to_path_buf();
+        let creation_parent = sandbox_path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
         Ok(Self {
             cleanup_limits,
             cleanup_on_drop: true,
@@ -665,14 +649,9 @@ impl LocalTempDirectory {
             }
         };
         let namespace_target = resolved_target.namespace_absolute().to_path_buf();
-        if scope == LocalFileSystemScope::Rooted
-            && resolved_target.authority_relative().as_os_str().is_empty()
-        {
+        if scope == LocalFileSystemScope::Rooted && resolved_target.authority_relative().as_os_str().is_empty() {
             return Err(self.persist_error(
-                Error::new(
-                    ErrorKind::InvalidInput,
-                    "cannot replace the Rooted virtual root",
-                ),
+                Error::new(ErrorKind::InvalidInput, "cannot replace the Rooted virtual root"),
                 requested_target,
                 Some(namespace_target),
                 LocalPersistStage::ResolveTarget,
@@ -717,11 +696,7 @@ impl LocalTempDirectory {
         let authority_target = resolved_target.authority_relative().to_path_buf();
         match &self.core.backend {
             LocalTempResourceBackend::Host(_) => {
-                let target = match crate::local::resolve_host_path(
-                    &authority_target,
-                    self.core.symlink_policy,
-                    false,
-                ) {
+                let target = match crate::local::resolve_host_path(&authority_target, self.core.symlink_policy, false) {
                     Ok(target) => target,
                     Err(error) => {
                         return Err(self.persist_error(
@@ -733,32 +708,27 @@ impl LocalTempDirectory {
                         ));
                     }
                 };
-                let parent_dirs_to_sync =
-                    match prepare_host_parent(&target, options.creates_parent()) {
-                        Ok(parent_dirs) => parent_dirs,
-                        Err(error) => {
-                            let failure = self.persist_error(
-                                error.error,
-                                requested_target,
-                                Some(namespace_target),
-                                LocalPersistStage::PrepareParent,
-                                LocalPersistFailureState::NotPublished,
-                            );
-                            return Err(if error.created {
-                                failure.with_effect_state(
-                                    crate::error::LocalFileEffectState::PartiallyApplied,
-                                )
-                            } else {
-                                failure
-                            });
-                        }
-                    };
+                let parent_dirs_to_sync = match prepare_host_parent(&target, options.creates_parent()) {
+                    Ok(parent_dirs) => parent_dirs,
+                    Err(error) => {
+                        let failure = self.persist_error(
+                            error.error,
+                            requested_target,
+                            Some(namespace_target),
+                            LocalPersistStage::PrepareParent,
+                            LocalPersistFailureState::NotPublished,
+                        );
+                        return Err(if error.created {
+                            failure.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
+                        } else {
+                            failure
+                        });
+                    }
+                };
                 let result = match super::internal::persist_install_fault() {
                     Some(error) => Err(error),
                     None if options.overwrites() => std::fs::rename(&self.core.path, &target),
-                    None => {
-                        crate::local::move_directory_without_replacing(&self.core.path, &target)
-                    }
+                    None => crate::local::move_directory_without_replacing(&self.core.path, &target),
                 };
                 if let Err(error) = result {
                     let publication = self.record_native_persist_failure(&error);
@@ -772,8 +742,7 @@ impl LocalTempDirectory {
                     return Err(if parent_dirs_to_sync.is_empty() {
                         failure
                     } else {
-                        failure
-                            .with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
+                        failure.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
                     });
                 }
                 self.core.state = LocalTempResourceState::SandboxPending;
@@ -828,11 +797,7 @@ impl LocalTempDirectory {
                     }
                 };
                 let destination = resolved;
-                let parent_created = match prepare_rooted_parent(
-                    &rooted.root,
-                    &destination,
-                    options.creates_parent(),
-                ) {
+                let parent_created = match prepare_rooted_parent(&rooted.root, &destination, options.creates_parent()) {
                     Ok(created) => created,
                     Err(error) => {
                         let failure = self.persist_error(
@@ -843,9 +808,7 @@ impl LocalTempDirectory {
                             LocalPersistFailureState::NotPublished,
                         );
                         return Err(if error.created {
-                            failure.with_effect_state(
-                                crate::error::LocalFileEffectState::PartiallyApplied,
-                            )
+                            failure.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
                         } else {
                             failure
                         });
@@ -866,8 +829,7 @@ impl LocalTempDirectory {
                         publication,
                     );
                     return Err(if parent_created {
-                        failure
-                            .with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
+                        failure.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
                     } else {
                         failure
                     });
@@ -920,9 +882,7 @@ impl LocalTempDirectory {
         })?;
         let options = self.cleanup_limits.delete_options();
         let result = match &self.core.backend {
-            LocalTempResourceBackend::Host(host) => {
-                remove_directory_tree(host, &self.core.path, options, started_at)
-            }
+            LocalTempResourceBackend::Host(host) => remove_directory_tree(host, &self.core.path, options, started_at),
             LocalTempResourceBackend::Rooted(rooted) => {
                 let path = LocalRelativePath::new(&rooted.relative_path)
                     .expect("rooted temporary path was validated at creation");
@@ -943,9 +903,7 @@ impl LocalTempDirectory {
                 })
             }
         };
-        result.map_err(|error| {
-            self.contextualize_error(error.with_operation(LocalFileOperation::Cleanup))
-        })
+        result.map_err(|error| self.contextualize_error(error.with_operation(LocalFileOperation::Cleanup)))
     }
 
     /// Removes the now-empty private sandbox.
@@ -983,9 +941,9 @@ impl LocalTempDirectory {
         stage: LocalPersistStage,
         publication: LocalPersistFailureState,
     ) -> LocalPersistError<Self> {
-        let error =
-            self.core
-                .persist_error(error, requested_target, resolved_target, stage, publication);
+        let error = self
+            .core
+            .persist_error(error, requested_target, resolved_target, stage, publication);
         error.with_resource(self)
     }
 

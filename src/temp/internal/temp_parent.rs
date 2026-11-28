@@ -12,26 +12,7 @@ use std::io;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// Failure while preparing a persistence parent, including confirmed progress.
-pub(crate) struct ParentPreparationError {
-    pub(crate) error: io::Error,
-    pub(crate) created: bool,
-}
-
-impl ParentPreparationError {
-    fn unchanged(error: io::Error) -> Self {
-        Self {
-            error,
-            created: false,
-        }
-    }
-}
-
-impl From<io::Error> for ParentPreparationError {
-    fn from(error: io::Error) -> Self {
-        Self::unchanged(error)
-    }
-}
+use super::ParentPreparationError;
 
 /// Prepares a host target parent before any publication attempt.
 ///
@@ -46,15 +27,9 @@ impl From<io::Error> for ParentPreparationError {
 /// - `target`: Host path whose parent is prepared.
 /// - `create_parent`: Whether missing ancestors may be created.
 #[inline]
-pub(crate) fn host(
-    target: &Path,
-    create_parent: bool,
-) -> Result<Vec<PathBuf>, ParentPreparationError> {
+pub(crate) fn host(target: &Path, create_parent: bool) -> Result<Vec<PathBuf>, ParentPreparationError> {
     let parent = target.parent().ok_or_else(|| {
-        ParentPreparationError::unchanged(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "target has no parent",
-        ))
+        ParentPreparationError::unchanged(io::Error::new(io::ErrorKind::InvalidInput, "target has no parent"))
     })?;
     if parent.as_os_str().is_empty() {
         return Ok(Vec::new());
@@ -88,10 +63,25 @@ pub(crate) fn host(
                 Ok(()) => created.push(directory),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     if !fs::metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
-                        return Err(ParentPreparationError { error, created: !created.is_empty() });
+                        return Err(ParentPreparationError {
+                            error,
+                            created: !created.is_empty(),
+                        });
                     }
                 }
-                Err(error) => return Err(ParentPreparationError { error, created: !created.is_empty() }),
+                Err(error) => {
+                    return Err(ParentPreparationError {
+                        error,
+                        created: !created.is_empty(),
+                    });
+                }
+            }
+            #[cfg(feature = "test-support")]
+            if created.len() == 1 && crate::local::take_test_support("temp-persist-parent-after-first-create") {
+                return Err(ParentPreparationError {
+                    error: io::Error::other("injected parent preparation failure after first creation"),
+                    created: true,
+                });
             }
         }
         return Ok(created);
@@ -160,13 +150,21 @@ pub(crate) fn rooted(
             match root.create_dir(&relative) {
                 Ok(()) => created = true,
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    if !root.symlink_metadata(&relative).is_ok_and(|metadata| {
-                        metadata.kind() == crate::rooted::EntryKind::Directory
-                    }) {
+                    if !root
+                        .symlink_metadata(&relative)
+                        .is_ok_and(|metadata| metadata.kind() == crate::rooted::EntryKind::Directory)
+                    {
                         return Err(ParentPreparationError { error, created });
                     }
                 }
                 Err(error) => return Err(ParentPreparationError { error, created }),
+            }
+            #[cfg(feature = "test-support")]
+            if created && crate::local::take_test_support("temp-persist-parent-after-first-create") {
+                return Err(ParentPreparationError {
+                    error: io::Error::other("injected parent preparation failure after first creation"),
+                    created: true,
+                });
             }
         }
         Ok(created)
@@ -193,4 +191,56 @@ pub(crate) fn persist_install_fault() -> Option<io::Error> {
         ));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io;
+    use std::path::Path;
+
+    use super::host;
+    use super::rooted;
+
+    #[test]
+    fn test_host_parent_preparation_rejects_filesystem_root_target() {
+        let target = Path::new(std::path::MAIN_SEPARATOR_STR);
+        let error = host(target, false).expect_err("filesystem root has no persistence parent");
+        assert_eq!(io::ErrorKind::InvalidInput, error.error.kind());
+        assert!(!error.created);
+    }
+
+    #[test]
+    fn test_host_parent_creation_rejects_file_component() {
+        let root = tempfile::tempdir().expect("temporary root should be created");
+        let blocked = root.path().join("blocked");
+        fs::write(&blocked, b"file component").expect("blocked component should be written");
+
+        let error = host(&blocked.join("target"), true).expect_err("file component cannot be a parent");
+
+        assert_eq!(io::ErrorKind::AlreadyExists, error.error.kind());
+        assert!(!error.created);
+        assert_eq!(
+            b"file component".as_slice(),
+            fs::read(&blocked).expect("blocker remains").as_slice()
+        );
+    }
+
+    #[test]
+    fn test_rooted_parent_creation_rejects_file_component() {
+        let root_path = tempfile::tempdir().expect("temporary root should be created");
+        let blocked = root_path.path().join("blocked");
+        fs::write(&blocked, b"file component").expect("blocked component should be written");
+        let root = crate::rooted::Root::open(root_path.path()).expect("rooted authority should open");
+        let target = crate::LocalRelativePath::new(Path::new("blocked/target")).expect("relative target is valid");
+
+        let error = rooted(&root, &target, true).expect_err("file component cannot be a parent");
+
+        assert_eq!(io::ErrorKind::NotADirectory, error.error.kind());
+        assert!(!error.created);
+        assert_eq!(
+            b"file component".as_slice(),
+            fs::read(&blocked).expect("blocker remains").as_slice()
+        );
+    }
 }

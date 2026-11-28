@@ -178,10 +178,7 @@ pub(crate) fn ensure_parent_path(path: &Path) -> Result<()> {
 /// Returns an I/O error when a parent component cannot be inspected or
 /// created, or an existing component is not a directory.
 pub(crate) fn ensure_parent_path_with_sync_dirs(path: &Path) -> Result<Vec<PathBuf>> {
-    let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    else {
+    let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) else {
         return Ok(Vec::new());
     };
     let mut missing = Vec::new();
@@ -192,10 +189,7 @@ pub(crate) fn ensure_parent_path_with_sync_dirs(path: &Path) -> Result<Vec<PathB
             Ok(_) => {
                 return Err(Error::new(
                     ErrorKind::AlreadyExists,
-                    format!(
-                        "parent path component is not a directory: {}",
-                        current.display()
-                    ),
+                    format!("parent path component is not a directory: {}", current.display()),
                 ));
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {
@@ -239,36 +233,28 @@ pub(crate) fn ensure_parent_path_with_budget(
     path: &Path,
     budget: &crate::local::CopyBudget,
 ) -> std::result::Result<Vec<PathBuf>, (Error, Vec<PathBuf>)> {
-    let Some(parent) = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-    else {
+    let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) else {
         return Ok(Vec::new());
     };
     let mut missing = Vec::new();
     let mut current = parent;
     loop {
         budget
-            .check_deadline()
+            .check_deadline_with_test_fault("host-copy-parent-preflight-before-inspection")
             .map_err(|error| (error, Vec::new()))?;
         match fs::metadata(current) {
             Ok(metadata) if metadata.is_dir() => break,
             Ok(_) => {
                 return Err((
-                    Error::new(
-                        ErrorKind::AlreadyExists,
-                        "copy parent component is not a directory",
-                    ),
+                    Error::new(ErrorKind::AlreadyExists, "copy parent component is not a directory"),
                     Vec::new(),
                 ));
             }
-            Err(error) if error.kind() == ErrorKind::NotFound => {
-                missing.push(current.to_path_buf())
-            }
+            Err(error) if error.kind() == ErrorKind::NotFound => missing.push(current.to_path_buf()),
             Err(error) => return Err((error, Vec::new())),
         }
         budget
-            .check_deadline()
+            .check_deadline_with_test_fault("host-copy-parent-preflight-after-inspection")
             .map_err(|error| (error, Vec::new()))?;
         let Some(next) = current.parent().filter(|next| !next.as_os_str().is_empty()) else {
             break;
@@ -280,20 +266,16 @@ pub(crate) fn ensure_parent_path_with_budget(
         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyParentPreflightComplete,
     );
     budget
-        .check_deadline()
+        .check_deadline_with_test_fault("host-copy-parent-before-create")
         .map_err(|error| (error, Vec::new()))?;
     missing.reverse();
     let mut created = Vec::new();
     for directory in &missing {
-        budget
-            .check_deadline()
-            .map_err(|error| (error, created.clone()))?;
+        budget.check_deadline().map_err(|error| (error, created.clone()))?;
         match fs::create_dir(directory) {
             Ok(()) => created.push(directory.clone()),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                budget
-                    .check_deadline()
-                    .map_err(|error| (error, created.clone()))?;
+                budget.check_deadline().map_err(|error| (error, created.clone()))?;
                 if !fs::metadata(directory).is_ok_and(|metadata| metadata.is_dir()) {
                     return Err((error, created));
                 }
@@ -301,16 +283,13 @@ pub(crate) fn ensure_parent_path_with_budget(
             Err(error) => return Err((error, created)),
         }
         #[cfg(test)]
-        if created
-            .last()
-            .is_some_and(|created_path| created_path == directory)
-        {
+        if created.last().is_some_and(|created_path| created_path == directory) {
             crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
                 crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyParentCreated,
             );
         }
         budget
-            .check_deadline()
+            .check_deadline_with_test_fault("host-copy-parent-after-first-create")
             .map_err(|error| (error, created.clone()))?;
     }
     Ok(created)

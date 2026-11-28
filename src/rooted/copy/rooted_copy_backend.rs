@@ -14,6 +14,7 @@ use super::EntryKind;
 use super::Metadata;
 use super::Path;
 use super::Root;
+use super::active_source::ActiveSource;
 use super::copy_file;
 use super::copy_frame::CopyFrame;
 use super::copy_symlink;
@@ -124,14 +125,6 @@ struct RootedCopyBackend<'a> {
     active_sources: Vec<ActiveSource>,
 }
 
-/// An active source directory paired with identity from its retained reader.
-struct ActiveSource {
-    /// Diagnostic and cycle-detection coordinate.
-    path: Path,
-    /// Native identity captured from the directory reader's open handle.
-    metadata: Metadata,
-}
-
 impl CopyTreeBackend for RootedCopyBackend<'_> {
     /// Owns the active directory reader and its managed-resource permit.
     type Frame = CopyFrame;
@@ -171,11 +164,7 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
     ///
     /// Preserves current statistics and directory coordinates on reader
     /// failure.
-    fn next_entry(
-        &mut self,
-        frame: &mut Self::Frame,
-        stats: &Statistics,
-    ) -> Result<Option<Self::Entry>, Error> {
+    fn next_entry(&mut self, frame: &mut Self::Frame, stats: &Statistics) -> Result<Option<Self::Entry>, Error> {
         match frame.reader.next_entry() {
             Ok(entry) => Ok(entry),
             Err(source_error) => Err(error(
@@ -199,11 +188,7 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
     ///
     /// The child's source and destination coordinates and logical depth.
     #[inline]
-    fn child_context(
-        &self,
-        frame: &CopyTreeFrameContext,
-        entry: &Self::Entry,
-    ) -> CopyTreeFrameContext {
+    fn child_context(&self, frame: &CopyTreeFrameContext, entry: &Self::Entry) -> CopyTreeFrameContext {
         CopyTreeFrameContext {
             source: frame.source.join(entry.name()),
             destination: frame.destination.join(entry.name()),
@@ -243,10 +228,8 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
         stats: &mut Statistics,
         budget: &mut CopyBudget,
     ) -> Result<Option<Self::Frame>, Error> {
-        let source_child =
-            Path::new(&frame.source).expect("scheduler preserves rooted source paths");
-        let destination_child =
-            Path::new(&frame.destination).expect("scheduler preserves rooted destination paths");
+        let source_child = Path::new(&frame.source).expect("scheduler preserves rooted source paths");
+        let destination_child = Path::new(&frame.destination).expect("scheduler preserves rooted destination paths");
         let mut child_frame = None;
         match entry.metadata().kind() {
             EntryKind::File => {
@@ -303,39 +286,36 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                             source_error,
                         )
                     })?;
-                    let resolved =
-                        match crate::rooted_local_file_system::resolve_rooted_path_with_deadline(
-                            self.root,
-                            source_child.as_path(),
-                            crate::LocalSymlinkPolicy::FollowWithinScope,
-                            true,
-                            crate::LocalFileOperation::Copy,
-                            deadline,
-                        ) {
-                            Ok(resolved) => resolved,
-                            Err(copy_error)
-                                if copy_error.kind() == crate::LocalFileErrorKind::NotFound =>
-                            {
-                                *stats = copy_symlink(
-                                    self.root,
-                                    &source_child,
-                                    &destination_child,
-                                    self.options,
-                                    *stats,
-                                    budget,
-                                )?;
-                                return Ok(None);
-                            }
-                            Err(copy_error) => {
-                                return Err(error(
-                                    Stage::InspectSourceEntry,
-                                    &source_child,
-                                    &destination_child,
-                                    *stats,
-                                    copy_error.into_io_error(),
-                                ));
-                            }
-                        };
+                    let resolved = match crate::rooted_local_file_system::resolve_rooted_path_with_deadline(
+                        self.root,
+                        source_child.as_path(),
+                        crate::LocalSymlinkPolicy::FollowWithinScope,
+                        true,
+                        crate::LocalFileOperation::Copy,
+                        deadline,
+                    ) {
+                        Ok(resolved) => resolved,
+                        Err(copy_error) if copy_error.kind() == crate::LocalFileErrorKind::NotFound => {
+                            *stats = copy_symlink(
+                                self.root,
+                                &source_child,
+                                &destination_child,
+                                self.options,
+                                *stats,
+                                budget,
+                            )?;
+                            return Ok(None);
+                        }
+                        Err(copy_error) => {
+                            return Err(error(
+                                Stage::InspectSourceEntry,
+                                &source_child,
+                                &destination_child,
+                                *stats,
+                                copy_error.into_io_error(),
+                            ));
+                        }
+                    };
                     #[cfg(test)]
                     crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
                         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::FollowedLinkResolved,
@@ -384,14 +364,7 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                             *stats,
                         )?;
                         let directories_before = stats.directories;
-                        if prepare_directory(
-                            self.root,
-                            &resolved,
-                            &destination_child,
-                            self.options,
-                            stats,
-                            budget,
-                        )? {
+                        if prepare_directory(self.root, &resolved, &destination_child, self.options, stats, budget)? {
                             let current = *stats;
                             child_frame = Some(enter_directory(
                                 self.root,
@@ -436,10 +409,7 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                 ));
             }
             #[cfg(unix)]
-            EntryKind::Fifo
-            | EntryKind::Socket
-            | EntryKind::BlockDevice
-            | EntryKind::CharDevice => {
+            EntryKind::Fifo | EntryKind::Socket | EntryKind::BlockDevice | EntryKind::CharDevice => {
                 return Err(error(
                     Stage::InspectSourceEntry,
                     &source_child,
@@ -506,8 +476,7 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
         source_error: io::Error,
     ) -> Error {
         let source = Path::new(&context.source).expect("scheduler preserves rooted source paths");
-        let destination =
-            Path::new(&context.destination).expect("scheduler preserves rooted destination paths");
+        let destination = Path::new(&context.destination).expect("scheduler preserves rooted destination paths");
         error(stage, &source, &destination, *stats, source_error)
     }
 }
@@ -692,25 +661,10 @@ fn validate_source_directory(
             ),
         ));
     }
-    let source_metadata = directory_metadata(root, source).map_err(|source_error| {
-        error(
-            Stage::InspectSource,
-            source,
-            destination,
-            statistics,
-            source_error,
-        )
-    })?;
-    let destination_ancestors =
-        directory_ancestor_metadata(root, destination_root).map_err(|source_error| {
-            error(
-                Stage::InspectSource,
-                source,
-                destination,
-                statistics,
-                source_error,
-            )
-        })?;
+    let source_metadata = directory_metadata(root, source)
+        .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
+    let destination_ancestors = directory_ancestor_metadata(root, destination_root)
+        .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
     let identity_overlap = destination_ancestors
         .iter()
         .any(|ancestor| source_metadata.is_same_file(ancestor))
@@ -740,16 +694,22 @@ fn validate_source_directory(
             source,
             destination,
             statistics,
-            io::Error::new(
-                ErrorKind::InvalidInput,
-                "rooted copy source directory cycle detected",
-            ),
+            io::Error::new(ErrorKind::InvalidInput, "rooted copy source directory cycle detected"),
         ));
     }
     Ok(())
 }
 
 /// Reads directory identity through the handle retained by an active reader.
+///
+/// # Parameters
+///
+/// - `reader`: Active directory reader whose retained handle supplies identity.
+///
+/// # Errors
+///
+/// Returns an I/O error when the handle cannot be cloned or has no native
+/// identity.
 fn directory_reader_metadata(reader: &DirectoryReader) -> io::Result<Metadata> {
     let handle = reader.try_clone_directory()?;
     let metadata = Metadata::from_open_file(&handle)?;
@@ -763,6 +723,16 @@ fn directory_reader_metadata(reader: &DirectoryReader) -> io::Result<Metadata> {
 }
 
 /// Opens one directory and returns metadata from that handle.
+///
+/// # Parameters
+///
+/// - `root`: Open authority used to access the directory.
+/// - `path`: Validated path of the directory beneath the authority.
+///
+/// # Errors
+///
+/// Returns an I/O error when opening the directory or reading native identity
+/// fails.
 fn directory_metadata(root: &Root, path: &Path) -> io::Result<Metadata> {
     if path.as_path().as_os_str().is_empty() {
         let metadata = root.metadata()?;
@@ -787,6 +757,15 @@ fn directory_metadata(root: &Root, path: &Path) -> io::Result<Metadata> {
 }
 
 /// Opens each existing destination ancestor and reads identity from its handle.
+///
+/// # Parameters
+///
+/// - `root`: Open authority used to inspect destination ancestors.
+/// - `path`: Destination root whose existing ancestors are inspected.
+///
+/// # Errors
+///
+/// Returns an I/O error when an ancestor cannot be inspected or opened.
 fn directory_ancestor_metadata(root: &Root, path: &Path) -> io::Result<Vec<Metadata>> {
     let mut result = Vec::new();
     for ancestor in path.as_path().ancestors() {
@@ -801,9 +780,7 @@ fn directory_ancestor_metadata(root: &Root, path: &Path) -> io::Result<Vec<Metad
         let metadata = match relative.as_ref() {
             None => root.metadata()?,
             Some(relative) => match root.symlink_metadata(relative) {
-                Ok(metadata) if metadata.kind() == EntryKind::Directory => {
-                    directory_metadata(root, relative)?
-                }
+                Ok(metadata) if metadata.kind() == EntryKind::Directory => directory_metadata(root, relative)?,
                 Ok(_) => continue,
                 Err(source_error) if source_error.kind() == ErrorKind::NotFound => continue,
                 Err(source_error) => return Err(source_error),

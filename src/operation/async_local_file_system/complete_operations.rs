@@ -689,11 +689,12 @@ impl AsyncLocalFileSystem {
     /// [`LocalSubmitRejection::CapacityExceeded`]. The rejected request remains
     /// available from the returned error. Once admitted, a nested tree can
     /// still exhaust its directory-reader limit during traversal. That produces
-    /// a typed partial copy failure; inspect the failure state, operation facts,
-    /// and destination tree to determine what changed. Set the copy reader limit
-    /// to cover its active directory depth and provide the corresponding
-    /// per-operation handle limit. Shared-pool admission failures instead occur
-    /// before traversal; retry after other operations release their handles.
+    /// a typed partial copy failure; inspect the failure state, operation
+    /// facts, and destination tree to determine what changed. Set the copy
+    /// reader limit to cover its active directory depth and provide the
+    /// corresponding per-operation handle limit. Shared-pool admission
+    /// failures instead occur before traversal; retry after other
+    /// operations release their handles.
     ///
     /// # Parameters
     /// - `manager` — operation manager that owns the admission scope.
@@ -735,9 +736,7 @@ impl AsyncLocalFileSystem {
                 if let Some(stopped) = stop_outcome(scope) {
                     return stopped;
                 }
-                let options = request
-                    .options
-                    .with_max_open_directories(effective_directory_readers);
+                let options = request.options.with_max_open_directories(effective_directory_readers);
                 match filesystem.copy_with_options(&source, &destination, &options) {
                     Ok(outcome) => {
                         let stats = outcome.stats();

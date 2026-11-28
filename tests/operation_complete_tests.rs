@@ -1205,7 +1205,11 @@ fn test_async_nested_copy_uses_one_directory_reader_budget_for_admission_and_wal
             block_on(AsyncLocalFileSystem::host(executor)).unwrap()
         };
         let path = |absolute: &Path, relative: &str| {
-            if rooted { PathBuf::from(relative) } else { absolute.to_path_buf() }
+            if rooted {
+                PathBuf::from(relative)
+            } else {
+                absolute.to_path_buf()
+            }
         };
         let request = |options| LocalCopyRequest {
             source: path(&source, "source"),
@@ -1214,7 +1218,12 @@ fn test_async_nested_copy_uses_one_directory_reader_budget_for_admission_and_wal
         };
 
         let (mut default_copy, default_facts) = filesystem
-            .submit_copy(&manager, Default::default(), request(LocalCopyOptions::new().with_tree_source()), Default::default())
+            .submit_copy(
+                &manager,
+                Default::default(),
+                request(LocalCopyOptions::new().with_tree_source()),
+                Default::default(),
+            )
             .unwrap();
         let failure = match default_copy.wait_outcome().unwrap() {
             qubit_operation::OperationOutcome::Failed(failure) => failure,
@@ -1224,8 +1233,14 @@ fn test_async_nested_copy_uses_one_directory_reader_budget_for_admission_and_wal
         let limit = failure.error().resource_limit_error().expect("typed reader limit");
         assert_eq!(LocalResourceKind::OpenDirectory, limit.resource());
         let snapshot = default_facts.snapshot();
-        assert!(snapshot.modified_count > 0, "partial tree must be reported: {snapshot:?}");
-        assert_eq!(qubit_local_files::LocalPublicationState::Published, snapshot.publication);
+        assert!(
+            snapshot.modified_count > 0,
+            "partial tree must be reported: {snapshot:?}"
+        );
+        assert_eq!(
+            qubit_local_files::LocalPublicationState::Published,
+            snapshot.publication
+        );
         assert!(target.join("one").is_dir(), "reported partial target must exist");
 
         std::fs::remove_dir_all(&target).unwrap();
@@ -1234,25 +1249,46 @@ fn test_async_nested_copy_uses_one_directory_reader_budget_for_admission_and_wal
                 &manager,
                 Default::default(),
                 request(LocalCopyOptions::new().with_tree_source().with_max_open_directories(5)),
-                qubit_local_files::LocalOperationOptions { max_open_handles: Some(7), ..Default::default() },
+                qubit_local_files::LocalOperationOptions {
+                    max_open_handles: Some(7),
+                    ..Default::default()
+                },
             )
             .unwrap();
-        assert!(matches!(enough.wait_outcome().unwrap(), qubit_operation::OperationOutcome::Succeeded(_)));
-        assert_eq!(b"nested", std::fs::read(target.join("one/two/three/leaf")).unwrap().as_slice());
-        assert_eq!(qubit_local_files::LocalPublicationState::Published, enough_facts.snapshot().publication);
+        assert!(matches!(
+            enough.wait_outcome().unwrap(),
+            qubit_operation::OperationOutcome::Succeeded(_)
+        ));
+        assert_eq!(
+            b"nested",
+            std::fs::read(target.join("one/two/three/leaf")).unwrap().as_slice()
+        );
+        assert_eq!(
+            qubit_local_files::LocalPublicationState::Published,
+            enough_facts.snapshot().publication
+        );
 
         std::fs::remove_dir_all(&target).unwrap();
         let rejected = match filesystem.submit_copy(
             &manager,
             Default::default(),
             request(LocalCopyOptions::new().with_tree_source().with_max_open_directories(5)),
-            qubit_local_files::LocalOperationOptions { max_open_handles: Some(6), ..Default::default() },
+            qubit_local_files::LocalOperationOptions {
+                max_open_handles: Some(6),
+                ..Default::default()
+            },
         ) {
             Ok(_) => panic!("six handles cannot admit two endpoints plus five readers"),
             Err(error) => error,
         };
-        assert_eq!(qubit_local_files::operation::LocalSubmitRejection::CapacityExceeded, rejected.rejection());
-        assert!(!target.exists(), "admission rejection must happen before target mutation");
+        assert_eq!(
+            qubit_local_files::operation::LocalSubmitRejection::CapacityExceeded,
+            rejected.rejection()
+        );
+        assert!(
+            !target.exists(),
+            "admission rejection must happen before target mutation"
+        );
     }
 }
 

@@ -109,6 +109,7 @@ pub use internal::decide_copy_destination;
 pub(crate) use internal::directory_mutation_error;
 #[cfg(test)]
 pub(crate) use internal::ensure_parent_path;
+#[cfg(test)]
 pub(crate) use internal::ensure_parent_path_with_sync_dirs;
 pub(crate) use internal::ensure_required_directory_durability;
 pub(crate) use internal::internal_copy_options;

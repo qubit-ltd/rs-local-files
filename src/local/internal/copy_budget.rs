@@ -103,6 +103,31 @@ impl CopyBudget {
         Ok(())
     }
 
+    /// Checks a deadline with a named test-support failure at one selected
+    /// caller checkpoint.
+    ///
+    /// The selector is consulted only when the `test-support` feature is
+    /// enabled. Production callers receive the ordinary deadline result.
+    ///
+    /// # Parameters
+    ///
+    /// - `selector`: Test-support fault name associated with the caller's
+    ///   selected deadline checkpoint.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`io::ErrorKind::TimedOut`] when the selected fault is active
+    /// or the configured deadline has expired.
+    pub(crate) fn check_deadline_with_test_fault(&self, selector: &str) -> io::Result<()> {
+        #[cfg(feature = "test-support")]
+        if crate::local::take_test_support(selector) {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "local copy deadline exceeded"));
+        }
+        #[cfg(not(feature = "test-support"))]
+        let _ = selector;
+        self.check_deadline()
+    }
+
     /// Checks whether a descendant entry is within the configured depth.
     ///
     /// # Parameters

@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 //! Descriptor-relative file and directory copying.
+mod active_source;
 mod copy_frame;
 mod destination;
 mod file;

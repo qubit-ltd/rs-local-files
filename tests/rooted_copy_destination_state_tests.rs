@@ -21,15 +21,11 @@ use qubit_local_files::policy::LocalAtomicityRequirement;
 use qubit_local_files::test_support::install_test_fault;
 use tempfile::tempdir;
 
-fn copy_file_over_replaced_tree(
-    directory: &Path,
-    fault: &str,
-) -> qubit_local_files::outcome::LocalCopyFailure {
+fn copy_file_over_replaced_tree(directory: &Path, fault: &str) -> qubit_local_files::outcome::LocalCopyFailure {
     let directory = fs::canonicalize(directory).expect("temporary root should canonicalize");
     fs::write(directory.join("source"), b"replacement").expect("source file should be written");
     fs::create_dir_all(directory.join("target/first")).expect("target subtree should be created");
-    fs::write(directory.join("target/first/entry"), b"first")
-        .expect("first target should be written");
+    fs::write(directory.join("target/first/entry"), b"first").expect("first target should be written");
     fs::write(directory.join("target/second"), b"second").expect("second target should be written");
     let rooted = LocalFileSystem::rooted(&directory).expect("root authority should open");
     let _fault = install_test_fault(fault).expect("copy fault should install");
@@ -78,8 +74,7 @@ fn test_required_atomicity_rechecks_raced_directory_destination_before_removal()
     fs::write(directory.path().join("source"), b"source").unwrap();
     fs::write(directory.path().join("target"), b"old target").unwrap();
     let rooted = LocalFileSystem::rooted(directory.path()).expect("rooted filesystem should open");
-    let _fault = install_test_fault("rooted-copy-target-becomes-directory")
-        .expect("race injection installs");
+    let _fault = install_test_fault("rooted-copy-target-becomes-directory").expect("race injection installs");
 
     let failure = rooted
         .copy_with_options(
@@ -92,18 +87,10 @@ fn test_required_atomicity_rechecks_raced_directory_destination_before_removal()
         )
         .expect_err("the backend must reject a raced non-atomic replacement");
 
-    assert_eq!(
-        LocalFileErrorKind::RequirementNotMet,
-        failure.error().kind()
-    );
+    assert_eq!(LocalFileErrorKind::RequirementNotMet, failure.error().kind());
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
     assert!(directory.path().join("target").is_dir());
-    assert_eq!(
-        0,
-        fs::read_dir(directory.path().join("target"))
-            .unwrap()
-            .count()
-    );
+    assert_eq!(0, fs::read_dir(directory.path().join("target")).unwrap().count());
 }
 
 #[test]
@@ -111,8 +98,7 @@ fn test_required_atomicity_rechecks_actual_rooted_source_kind() {
     let directory = tempdir().expect("temporary root should be created");
     fs::write(directory.path().join("source"), b"source").unwrap();
     let rooted = LocalFileSystem::rooted(directory.path()).expect("rooted filesystem should open");
-    let _fault =
-        install_test_fault("rooted-copy-source-becomes-symlink").expect("race injection installs");
+    let _fault = install_test_fault("rooted-copy-source-becomes-symlink").expect("race injection installs");
 
     let failure = rooted
         .copy_with_options(
@@ -124,10 +110,7 @@ fn test_required_atomicity_rechecks_actual_rooted_source_kind() {
         )
         .expect_err("the selected symlink source cannot satisfy required atomicity");
 
-    assert_eq!(
-        LocalFileErrorKind::RequirementNotMet,
-        failure.error().kind()
-    );
+    assert_eq!(LocalFileErrorKind::RequirementNotMet, failure.error().kind());
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
     assert!(
         fs::symlink_metadata(directory.path().join("source"))
@@ -143,8 +126,7 @@ fn test_rooted_copy_rechecks_link_permission_requirement_after_source_kind_chang
     let directory = tempdir().expect("temporary root should be created");
     fs::write(directory.path().join("source"), b"source").unwrap();
     let rooted = LocalFileSystem::rooted(directory.path()).expect("rooted filesystem should open");
-    let _fault =
-        install_test_fault("rooted-copy-source-becomes-symlink").expect("race injection installs");
+    let _fault = install_test_fault("rooted-copy-source-becomes-symlink").expect("race injection installs");
 
     let failure = rooted
         .copy_with_options(
@@ -156,10 +138,7 @@ fn test_rooted_copy_rechecks_link_permission_requirement_after_source_kind_chang
         )
         .expect_err("backend must reject permissions for the re-observed link source");
 
-    assert_eq!(
-        LocalFileErrorKind::RequirementNotMet,
-        failure.error().kind()
-    );
+    assert_eq!(LocalFileErrorKind::RequirementNotMet, failure.error().kind());
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
     assert!(
         fs::symlink_metadata(directory.path().join("source"))
@@ -175,21 +154,13 @@ fn test_rooted_copy_reports_method_for_backend_selected_source_kind() {
     let directory = tempdir().expect("temporary root should be created");
     fs::write(directory.path().join("source"), b"preflight file").unwrap();
     let rooted = LocalFileSystem::rooted(directory.path()).expect("rooted filesystem should open");
-    let _fault = install_test_fault("rooted-copy-source-becomes-directory")
-        .expect("race injection installs");
+    let _fault = install_test_fault("rooted-copy-source-becomes-directory").expect("race injection installs");
 
     let outcome = rooted
-        .copy_with_options(
-            Path::new("source"),
-            Path::new("target"),
-            &LocalCopyOptions::new(),
-        )
+        .copy_with_options(Path::new("source"), Path::new("target"), &LocalCopyOptions::new())
         .expect("Auto mode should copy the actual directory source");
 
-    assert_eq!(
-        qubit_local_files::outcome::LocalCopyMethod::Recursive,
-        outcome.method()
-    );
+    assert_eq!(qubit_local_files::outcome::LocalCopyMethod::Recursive, outcome.method());
     assert_eq!(1, outcome.stats().directories());
     assert!(directory.path().join("target").is_dir());
 }
@@ -203,13 +174,10 @@ fn test_rooted_copy_race_rewrite_rejects_directory_entries_without_mutation() {
     ] {
         let directory = tempdir().expect("temporary root should be created");
         if directory_entry {
-            fs::create_dir(directory.path().join("source"))
-                .expect("source directory should be created");
+            fs::create_dir(directory.path().join("source")).expect("source directory should be created");
         } else {
-            fs::write(directory.path().join("source"), b"source")
-                .expect("source should be written");
-            fs::create_dir(directory.path().join("target"))
-                .expect("target directory should be created");
+            fs::write(directory.path().join("source"), b"source").expect("source should be written");
+            fs::create_dir(directory.path().join("target")).expect("target directory should be created");
         }
         let rooted = LocalFileSystem::rooted(directory.path()).expect("root authority should open");
         let _fault = install_test_fault(fault).expect("race injection installs");
@@ -230,26 +198,18 @@ fn test_rooted_copy_race_rewrite_rejects_directory_entries_without_mutation() {
             assert!(directory.path().join("source").is_dir());
             assert!(!directory.path().join("target").exists());
         } else {
-            assert_eq!(
-                b"source",
-                fs::read(directory.path().join("source"))
-                    .unwrap()
-                    .as_slice()
-            );
+            assert_eq!(b"source", fs::read(directory.path().join("source")).unwrap().as_slice());
             assert!(directory.path().join("target").is_dir());
         }
     }
 }
 
 #[test]
-fn test_create_parent_effect_is_reported_after_source_open_failure_without_destination_publication()
-{
+fn test_create_parent_effect_is_reported_after_source_open_failure_without_destination_publication() {
     let directory = tempdir().expect("temporary root should be created");
-    fs::write(directory.path().join("source"), b"replacement")
-        .expect("source file should be written");
+    fs::write(directory.path().join("source"), b"replacement").expect("source file should be written");
     let rooted = LocalFileSystem::rooted(directory.path()).expect("root authority should open");
-    let _fault =
-        install_test_fault("rooted-copy-source-open").expect("source-open fault should install");
+    let _fault = install_test_fault("rooted-copy-source-open").expect("source-open fault should install");
 
     let failure = rooted
         .copy_with_options(
@@ -269,8 +229,7 @@ fn test_create_parent_effect_is_reported_after_source_open_failure_without_desti
 fn test_host_regular_file_copy_failure_reports_created_parent_effect() {
     let directory = tempdir().expect("temporary root should be created");
     fs::write(directory.path().join("source"), b"payload").expect("source should be written");
-    let _fault =
-        install_test_fault("copy-staging-copy").expect("staging copy fault should install");
+    let _fault = install_test_fault("copy-staging-copy").expect("staging copy fault should install");
 
     let failure = LocalFileSystem::host()
         .expect("host filesystem should open")
@@ -292,19 +251,15 @@ fn test_host_regular_file_copy_failure_reports_created_parent_effect() {
 fn test_host_tree_copy_failure_reports_created_parent_effect() {
     let directory = tempdir().expect("temporary root should be created");
     fs::create_dir(directory.path().join("source-tree")).expect("source tree should be created");
-    fs::write(directory.path().join("source-tree/entry"), b"payload")
-        .expect("entry should be written");
-    let _fault =
-        install_test_fault("copy-staging-copy").expect("staging copy fault should install");
+    fs::write(directory.path().join("source-tree/entry"), b"payload").expect("entry should be written");
+    let _fault = install_test_fault("copy-staging-copy").expect("staging copy fault should install");
 
     let failure = LocalFileSystem::host()
         .expect("host filesystem should open")
         .copy_with_options(
             &directory.path().join("source-tree"),
             &directory.path().join("new-parent/target"),
-            &LocalCopyOptions::new()
-                .with_tree_source()
-                .with_create_parent(),
+            &LocalCopyOptions::new().with_tree_source().with_create_parent(),
         )
         .expect_err("injected tree child copy fault should fail");
 
@@ -318,16 +273,13 @@ fn test_rooted_tree_copy_failure_reports_created_parent_effect() {
     let directory = tempdir().expect("temporary root should be created");
     fs::create_dir(directory.path().join("source-tree")).expect("source tree should be created");
     let rooted = LocalFileSystem::rooted(directory.path()).expect("root authority should open");
-    let _fault =
-        install_test_fault("rooted-copy-directory-create").expect("directory fault should install");
+    let _fault = install_test_fault("rooted-copy-directory-create").expect("directory fault should install");
 
     let failure = rooted
         .copy_with_options(
             Path::new("source-tree"),
             Path::new("new-parent/target"),
-            &LocalCopyOptions::new()
-                .with_tree_source()
-                .with_create_parent(),
+            &LocalCopyOptions::new().with_tree_source().with_create_parent(),
         )
         .expect_err("injected tree destination create fault should fail");
 
@@ -343,8 +295,7 @@ fn test_rooted_link_copy_failure_reports_created_parent_effect() {
     let directory = tempdir().expect("temporary root should be created");
     symlink("missing", directory.path().join("source")).expect("source link should be created");
     let rooted = LocalFileSystem::rooted(directory.path()).expect("root authority should open");
-    let _fault =
-        install_test_fault("rooted-copy-symlink-create").expect("link fault should install");
+    let _fault = install_test_fault("rooted-copy-symlink-create").expect("link fault should install");
 
     let failure = rooted
         .copy_with_options(
@@ -366,8 +317,7 @@ fn test_host_link_copy_failure_reports_created_parent_without_publication() {
 
     let directory = tempdir().expect("temporary root should be created");
     symlink("referent", directory.path().join("source")).expect("source link should be created");
-    let _fault =
-        install_test_fault("local-fs-copy-symlink-create").expect("link fault should install");
+    let _fault = install_test_fault("local-fs-copy-symlink-create").expect("link fault should install");
 
     let failure = LocalFileSystem::host()
         .expect("host filesystem should open")
@@ -407,8 +357,7 @@ fn test_writer_open_failure_preserves_conflicting_tree() {
 #[test]
 fn test_copy_contents_failure_preserves_conflicting_tree() {
     let directory = tempdir().expect("temporary root should be created");
-    let _failure =
-        copy_file_over_replaced_tree(directory.path(), "rooted-copy-file-contents-native");
+    let _failure = copy_file_over_replaced_tree(directory.path(), "rooted-copy-file-contents-native");
 
     assert_eq!(
         b"first",
@@ -427,15 +376,12 @@ fn test_copy_contents_failure_preserves_conflicting_tree() {
 #[test]
 fn test_copy_failure_retains_staging_cleanup_error_context() {
     let directory = tempdir().expect("temporary root should be created");
-    fs::write(directory.path().join("source"), b"replacement")
-        .expect("source file should be written");
-    fs::create_dir_all(directory.path().join("target/first"))
-        .expect("target subtree should be created");
-    fs::write(directory.path().join("target/first/entry"), b"first")
-        .expect("first target should be written");
+    fs::write(directory.path().join("source"), b"replacement").expect("source file should be written");
+    fs::create_dir_all(directory.path().join("target/first")).expect("target subtree should be created");
+    fs::write(directory.path().join("target/first/entry"), b"first").expect("first target should be written");
     let rooted = LocalFileSystem::rooted(directory.path()).expect("root authority should open");
-    let _fault = install_test_fault("rooted-copy-file-contents-cleanup")
-        .expect("copy and cleanup fault should install");
+    let _fault =
+        install_test_fault("rooted-copy-file-contents-cleanup").expect("copy and cleanup fault should install");
 
     let failure = rooted
         .copy_with_options(
@@ -465,8 +411,7 @@ fn test_copy_failure_retains_staging_cleanup_error_context() {
 #[test]
 fn test_destination_replaced_after_staging_is_preserved() {
     let directory = tempdir().expect("temporary root should be created");
-    let failure =
-        copy_file_over_replaced_tree(directory.path(), "rooted-copy-replacement-before-remove");
+    let failure = copy_file_over_replaced_tree(directory.path(), "rooted-copy-replacement-before-remove");
 
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
     assert_eq!(
@@ -477,13 +422,9 @@ fn test_destination_replaced_after_staging_is_preserved() {
     );
     assert_eq!(
         b"first",
-        fs::read(
-            directory
-                .path()
-                .join("rooted-copy-displaced-target/first/entry")
-        )
-        .expect("displaced first target should remain readable")
-        .as_slice()
+        fs::read(directory.path().join("rooted-copy-displaced-target/first/entry"))
+            .expect("displaced first target should remain readable")
+            .as_slice()
     );
     assert_eq!(
         b"second",
@@ -496,8 +437,7 @@ fn test_destination_replaced_after_staging_is_preserved() {
 #[test]
 fn test_competitor_created_after_tree_removal_is_not_overwritten() {
     let directory = tempdir().expect("temporary root should be created");
-    let failure =
-        copy_file_over_replaced_tree(directory.path(), "rooted-copy-race-before-writer-commit");
+    let failure = copy_file_over_replaced_tree(directory.path(), "rooted-copy-race-before-writer-commit");
 
     assert_eq!(LocalCopyFailureState::PartiallyPublished, failure.state());
     assert_eq!(
@@ -514,8 +454,7 @@ fn test_directory_create_failure_after_file_removal_is_partial() {
     fs::create_dir(directory.path().join("source")).expect("source directory should be created");
     fs::write(directory.path().join("target"), b"old").expect("old target should be written");
     let rooted = LocalFileSystem::rooted(directory.path()).expect("root authority should open");
-    let _fault = install_test_fault("rooted-copy-replacement-directory-create")
-        .expect("copy fault should install");
+    let _fault = install_test_fault("rooted-copy-replacement-directory-create").expect("copy fault should install");
 
     let failure = rooted
         .copy_with_options(
