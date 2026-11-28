@@ -132,9 +132,14 @@ impl LocalStagedDirectory {
     }
 
     /// Validates the complete tree against an expected entry set and optional
-    /// constraints. Exact paths in either input set must be unique; repeated
-    /// input paths return `InvalidOptions`. If traversal observes an entry
-    /// path more than once, validation returns `RequirementNotMet`. Directory
+    /// constraints. Explicit expected entries, configured exact entries, and
+    /// an async publisher's generated manifest are matched by relative path
+    /// and entry kind. If multiple supplied manifests are present, they must
+    /// describe the same paths and kinds; conflicting inputs return
+    /// `InvalidOptions`. Exact paths in either input set must be unique;
+    /// repeated input paths also return `InvalidOptions`. If traversal
+    /// observes an entry path more than once, validation returns
+    /// `RequirementNotMet`. Directory
     /// and dangling symbolic links are checked as entries without following
     /// their targets. Finite depth limits fail when an actual entry exceeds
     /// the limit instead of silently truncating validation.
@@ -169,7 +174,8 @@ impl LocalStagedDirectory {
     ///
     /// Returns `InvalidOptions` for repeated input paths, `ResourceLimit` when
     /// configured budgets are exceeded, or `RequirementNotMet` when a rule,
-    /// expected entry set, or observed duplicate path is violated.
+    /// expected entry set, or observed duplicate path is violated. Conflicting
+    /// explicit, configured, and generated manifests return `InvalidOptions`.
     pub fn verify_entries(&self, expected: &[LocalTreeEntry], options: &LocalTreeValidationOptions) -> LocalResult<()> {
         super::super::internal::tree_verification::verify_tree(self, Some(expected), options)
     }

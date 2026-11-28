@@ -303,11 +303,12 @@ impl LocalCopyOptions {
         self.with_source_mode(LocalCopySourceMode::Tree)
     }
 
-    /// Creates missing target parent directories before copying.
+    /// Creates missing target parent directories before opening the source and
+    /// copying. This is a namespace side effect even when the requested target
+    /// is still absent.
     ///
     /// A later copy failure does not automatically remove directories created
-    /// by this option. If this operation created a parent directory, its
-    /// failure state records that side effect as
+    /// by this option. The failure state records a created parent as
     /// [`crate::outcome::LocalCopyFailureState::PartiallyPublished`], even
     /// when the requested target remains missing.
     #[must_use = "use the configured copy options"]

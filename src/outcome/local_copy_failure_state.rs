@@ -21,6 +21,9 @@
 /// destination effects: a confirmed change makes a later failure at least
 /// [`PartiallyPublished`](Self::PartiallyPublished), while an uncertain native
 /// permission result is reported as [`Indeterminate`](Self::Indeterminate).
+/// Observer counts describe completed copy entries; they do not count helper
+/// parent creation, so a partial state can accompany zero copied files or
+/// directories.
 ///
 /// # Examples
 ///

@@ -970,6 +970,40 @@ mod missing_path_tests {
     }
 
     #[test]
+    fn test_tree_validation_enforces_limits_on_observer_results() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let mut stage = staged_directory(fixture.path());
+        stage
+            .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
+            .expect("write staged file");
+        let observed = stage
+            .directory()
+            .observe_entry(Path::new("payload"))
+            .expect("observe file");
+        for (limits, resource) in [
+            (LocalListOptions::new().with_max_depth(0), LocalResourceKind::Depth),
+            (LocalListOptions::new().with_max_entries(0), LocalResourceKind::Entry),
+        ] {
+            let item = LocalTreeEntryObservation::new(PathBuf::from("payload"), observed.clone());
+            let error = super::verify_tree_with_observer(
+                &stage,
+                None,
+                &LocalTreeValidationOptions::new().with_limits(limits),
+                move |_, _, _, _, _| Ok(std::iter::once(Ok(item))),
+            )
+            .expect_err("observer returned a file beyond the limit");
+            let facts = error.resource_limit_error().expect("limit details");
+            assert_eq!(resource, facts.resource());
+            assert_eq!(Some(1), facts.observed());
+            assert_eq!(
+                Some(stage.directory().diagnostic_path().join("payload").as_path()),
+                error.path()
+            );
+        }
+        stage.cleanup().expect("cleanup stage");
+    }
+
+    #[test]
     fn test_tree_validation_enforces_expected_and_observed_resource_limits() {
         let fixture = tempfile::tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());

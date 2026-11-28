@@ -386,8 +386,14 @@ impl AsyncLocalFileSystem {
 }
 
 impl AsyncLocalFileSystem {
-    /// Creates files beneath a private stage, verifies the exact tree, then
-    /// publishes it. Its handle reservation covers the parent and stage roots,
+    /// Creates files beneath a private stage, verifies the generated manifest
+    /// against the observed paths and entry kinds, then publishes it. A
+    /// configured exact manifest must describe the same entries or the
+    /// operation fails with `InvalidOptions`; a mismatch with the actual tree
+    /// fails with `RequirementNotMet`. With default options publication checks
+    /// the stage root without a recursive tree walk; the generated manifest
+    /// remains the exact publication set. Its handle reservation covers the
+    /// parent and stage roots,
     /// one transient tree-validation handle, retained entry handles needed by
     /// access mutation, and the additional Windows root handle. Validation's
     /// transient check handle is included in the peak reservation even though

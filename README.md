@@ -341,7 +341,9 @@ Copy modes distinguish one `Entry` (a regular file or final link), a directory
 Tree copies reject equal or ancestor-related source and destination directories
 before mutation; stage into an unrelated sibling path when replacing a tree.
 Directory permission changes also count as copy effects even when leaf entries
-are skipped.
+are skipped. With `with_create_parent()`, a failure after creating a helper
+parent is `PartiallyPublished` even if the requested target is still absent;
+see the [copy failure contract](doc/user_guide.md#copy-failure-effects).
 Host directory-copy preflight may follow an existing final destination link
 while checking overlap. For example, with `container/source` and `alias ->
 container`, copying `container/source` to `alias` is rejected as
@@ -410,6 +412,9 @@ path conversion intentionally does not support UNC paths.
 ## Learn More
 
 - [User guide](doc/user_guide.md)
+- [Staged tree validation](doc/user_guide.md#staged-tree-validation)
+- [Metadata and path queries](doc/user_guide.md#metadata-and-path-queries)
+- [Copy failure effects](doc/user_guide.md#copy-failure-effects)
 - [FreeBSD compatibility status](doc/freebsd-compatibility.md)
 - [Synchronize and publish a complete staged tree](doc/user_guide.md#sync-a-complete-tree-before-durable-publication)
 - [Observation requirements and accumulated counters](doc/user_guide.md#observation-requirements-and-counters)

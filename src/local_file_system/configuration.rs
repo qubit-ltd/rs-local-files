@@ -167,7 +167,7 @@ impl LocalFileSystem {
     ///
     /// `Some` for a Rooted filesystem and `None` for Host. The path is not an
     /// authority and may become stale after a native rename or replacement.
-    #[must_use = "inspect the default options"]
+    #[must_use = "use the diagnostic root for display or diagnostics"]
     #[inline]
     pub fn diagnostic_root(&self) -> Option<&Path> {
         match &self.core.namespace {

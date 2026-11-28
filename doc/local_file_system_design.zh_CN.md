@@ -794,6 +794,8 @@ entry 坐标和 native identity，因此另一条路径上的硬链接符号链�
 | 操作 | 最终 symlink/reparse point |
 | --- | --- |
 | `metadata` | 查看链接 entry 本身，不跟随 |
+| `target_metadata` | 仅在策略允许时跟随最终链接；否则返回结构化错误 |
+| `canonicalize` | 解析已存在路径并按策略跟随链接；Host 返回原生路径，Rooted 返回虚拟路径 |
 | `list` 返回 entry | 返回链接 entry metadata；递归进入由策略决定 |
 | `open_reader` | 按策略跟随内容目标；`Reject` 时失败 |
 | writer `CreateNew` | 把链接视为已存在 entry，不跟随创建 |
@@ -808,6 +810,13 @@ entry 坐标和 native identity，因此另一条路径上的硬链接符号链�
 
 某个平台无法可靠实现相同语义时必须返回 `Unsupported` 或 `RequirementNotMet`，不能静默
 采用不同结果。
+
+### Metadata 与 canonicalize 坐标
+
+`metadata()` 查看最终条目，不跟随最终符号链接；`target_metadata()` 请求目标元数据，只有链接策略允许时才跟随。
+`canonicalize()` 解析已存在的路径，并按策略跟随链接。策略拒绝、目标缺失、解析失败和原生 I/O 错误都会作为结构化错误返回。
+Host 返回原生规范路径；Rooted 只返回虚拟绝对坐标，不暴露 Host 根目录。这两种结果都不是后续操作的权限凭据；
+Rooted 的权限仍由保留的目录句柄和作用域约束。
 
 ## 10. Authority 与平台安全模型
 
@@ -965,6 +974,9 @@ Path 泄漏。
 - `LocalFilePermissions`；
 - 平台可可靠获取的时间信息；
 - 操作需要的 identity/device 信息通过私有或明确扩展字段保留。
+
+`target_metadata(path)` 查询最终目标；只有当前策略允许时才跟随最终链接。`canonicalize(path)` 按同一策略解析已存在路径。
+Host 返回原生规范路径，Rooted 返回虚拟绝对路径并继续受保留 root authority 限制。它们都不是后续原生操作的授权令牌。
 
 不存在以 `Option` 表示“没找到”的隐式查询；NotFound 使用结构化错误。应用需要 exists 时
 可以依据 `LocalFileErrorKind::NotFound` 明确处理。
@@ -1261,9 +1273,9 @@ pub enum LocalCopyFailureState {
 - `Published`：完整内容已发布，随后 metadata/durability/cleanup 步骤失败；
 - `Indeterminate`：native failure 无法证明最终状态。
 
-失败状态记录的是请求目标条目和内容的发布事实，不包含
-`with_create_parent()` 创建的辅助父目录。父目录创建后、目标内容发布前发生错误时，状态可以是
-`Unchanged`，而新父目录仍会保留。库不回滚这些目录，以免影响可能已开始使用它们的并发操作。
+失败状态也包括 `with_create_parent()` 创建父目录产生的命名空间副作用。若本次操作创建了父目录后才失败，
+状态为 `PartiallyPublished`，即使目标仍不存在、复制条目统计为零。部分统计不计入这些辅助目录；库不会回滚它们，
+以免影响可能已开始使用它们的并发操作。若失败前没有创建父目录或更改目标条目，可以报告 `Unchanged`。
 
 ### 16.2 Failure 内容
 
@@ -2229,6 +2241,9 @@ backend 负责原生 I/O、发布操作、经 `CopyBudget` 扣减实际字节，
 有限深度下发现超深条目会失败，不会静默截断。链接只按链接条目观测，不跟随目标，
 也不展开通过 alias 可见的子项；特殊条目默认允许，只有显式拒绝规则才会失败。观测可检测已检查条目
 的 identity 变化，但不是抵御并发修改的原子快照。
+显式 expected entries、配置的 exact entries 和异步发布器生成的 manifest 按相对路径与条目类型匹配；
+多个输入集合冲突时返回 `InvalidOptions`，实际观测树不匹配时返回 `RequirementNotMet`。
+默认发布只检查 stage 根目录；显式传给 `verify_entries()` 的 expected slice 仍执行精确比较。
 
 ## 26. 验证策略
 
@@ -2486,4 +2501,4 @@ Snapshot builder 从 `LocalReadOptions::new()` 开始，不继承 filesystem def
 
 RLF2-Q02 已证实并修复：通过保留父目录执行 no-follow identity 验证。Windows 暂存清理及所选 sealed cleanup 测试已有 Windows Server 2025 NTFS 历史原生结果，revision 为 [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2)：两种 feature 配置下暂存各 3 项通过；sealed cleanup 在默认配置下 7/7、在 `--all-features` 配置下 11/11。该结果没有证明实施基线 `c5639417080648da263216f698893c3a6c3c7f2d` 的原生覆盖，详见 [Windows 暂存与清理证据](review-rlf4-windows-staging-cleanup-evidence.md)。RLF2-Q03/RLF3-Q01 遵循当前 Windows 枚举 fail-closed 合同：无法重新打开独立目录句柄时，枚举返回 `Unsupported`。独立历史记录称源码版本 `daa0e0282a575885c904182cc1c456ba2e28329f` 的原生 Windows 精确测试在两种 feature 配置下各执行 1 项并通过；日志未记录卷类型或相关账户权限，也未取得当前版本原生日志，因此不能外推。详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。既有 FreeBSD 暂不支持及 Windows Rooted Content 不支持状态保持不变。
 
-RLF3-001 将同一个复制开始时间贯穿固定句柄路径验证与复制后端；源、目标解析使用复制 deadline 与 binding deadline 中较紧的期限。RLF3-002 将本地 path dependency 固定在 `.infra/ci/local-path-dependencies.tsv`；Python CI 回归对照该表检查 FreeBSD fetch 与 HEAD 断言的 revision，准备入口 `.infra/bin/prepare-local-path-dependencies.sh` 根据该表准备同级 checkout。旧 conditional-write workflow 及其重复 pin 已在 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。更新基线时修改 TSV，并核对准备后 checkout 的 revision。RLF3-003 为指定的三个 options 类型补充可执行类型级示例。RLF3-Q01 延续 RLF2-Q03 的当前 fail-closed 合同；历史记录称指定源码版本的两种 feature 配置均有原生 Windows 测试通过，但当前版本尚无原生证据，且卷类型和相关账户权限未知，详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。
+RLF3-001 将同一个复制开始时间贯穿固定句柄路径验证与复制后端；源、目标解析使用复制 deadline 与 binding deadline 中较紧的期限。RLF3-002 当前 TSV 只有表头：FreeBSD 使用 `cargo fetch --locked` 获取锁定的 registry 依赖，不准备同级 checkout。Python CI 会阻止遗留的同级 checkout 准备逻辑，并在今后 TSV 加入 pin 时校验 workflow 的 fetch 与 HEAD 断言。历史 pin 指引只适用于 workflow 确实使用这些 path dependency 的 revision。旧 conditional-write workflow 及其重复 pin 已在 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。RLF3-003 为指定的三个 options 类型补充可执行类型级示例。RLF3-Q01 延续 RLF2-Q03 的当前 fail-closed 合同；历史记录称指定源码版本的两种 feature 配置均有原生 Windows 测试通过，但当前版本尚无原生证据，且卷类型和相关账户权限未知，详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。

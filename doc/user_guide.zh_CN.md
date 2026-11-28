@@ -594,6 +594,8 @@ Host 没有更窄的 root 边界。Rooted 仅支持 `Reject` 和 `FollowWithinSc
 | 操作 | 最终符号链接 |
 | --- | --- |
 | `metadata` | 查看链接条目本身。 |
+| `target_metadata` | 仅在链接策略允许时跟随最终链接；目标缺失及其他失败会作为错误返回。 |
+| `canonicalize` | 解析已存在路径并跟随允许的链接；Host 返回原生路径，Rooted 返回虚拟路径。 |
 | `open_reader` | 有效策略允许时跟随内容目标；使用 `Reject` 时返回错误。 |
 | `CreateNew` writer | 将已有链接视为已存在条目。 |
 | `Append` writer | 跟随链接追加到目标。 |
@@ -611,6 +613,16 @@ Reader 和 writer 最终只接受普通文件内容。即使策略允许跟随�
 目录遍历在有效策略允许时跟随目录链接。返回路径保持逻辑路径，例如 `link/child`，而不
 是规范化后的目标路径；递归遍历按底层目录对象身份检测循环。深度限制按逻辑路径条目计算，
 穿过链接不会额外增加一层。
+
+### Metadata 与路径查询
+
+用 `metadata(path)` 查看最终路径条目本身；它不会跟随最终符号链接。需要目标元数据时使用
+`target_metadata(path)`。只有 filesystem 的链接策略允许跟随时，它才会解析最终链接；策略拒绝、
+目标不存在、路径解析失败或原生 I/O 出错都会返回结构化错误。`canonicalize(path)` 同样要求路径
+已存在，并按链接策略解析路径；找不到目标或解析、原生操作失败时会返回错误，不使用 `Option` 表示。
+
+Host 的 `canonicalize()` 返回原生规范路径。Rooted 返回已打开根目录内的虚拟绝对路径，不会暴露 Host 根目录，
+也不授权调用方把结果交给独立的原生 API。路径查询只是一次观察，不会保留授权句柄；后续操作仍应通过同一个 filesystem authority 完成。
 
 ## 快照、固定目录与私有临时数据
 
@@ -742,6 +754,8 @@ fn inspect_access(root: &std::path::Path) -> Result<(), Box<dyn std::error::Erro
 
 创建 stage 时会记录新目录的 identity，并在接管前再次核对。Linux/Unix 竞态测试确认：若创建期间随机名称被替换，操作会拒绝接管替换目录。若其他参与者仍能修改父目录，后续按名称操作依然可能发生竞态。
 
+### 暂存目录树验证
+
 `verify_entries()` 会把观测到的条目与配置的 exact set 精确比较；两边都必须路径唯一，且按路径和条目类型
 比较，不受顺序影响。expected 集合应包含链接条目本身，不要把通过 alias 可见的后代也加入集合。
 输入集合中重复路径属于参数错误，返回 `InvalidOptions`；若遍历时实际观察到同一路径多次，则返回
@@ -749,6 +763,12 @@ fn inspect_access(root: &std::path::Path) -> Result<(), Box<dyn std::error::Erro
 验证仍覆盖整棵树；发现超出深度的条目会报错，不会静默截断。expected path 字节在建立索引前计入预算，
 验证与遍历共同受条目数、深度、路径字节、打开目录数和 deadline 限制。特殊条目默认允许，只有显式
 启用拒绝规则才会失败。观测能发现已访问条目的变化，但不构成原子快照。
+
+发布时使用默认 validation options，只会检查 stage 根目录，不会递归检查其中的条目。
+即使 options 保持默认值，显式传给 `verify_entries()` 的 expected slice 仍会触发精确集合比较。
+配置的 exact set 和异步发布器生成的 manifest 也都是精确集合；多个集合同时提供时，必须按相对路径
+和条目类型完全一致，否则返回 `InvalidOptions`。这些输入彼此一致、但实际观测到的树不同，则返回
+`RequirementNotMet`。
 `publish_new()` 只有在默认设置下（无验证、`file_sync = NotRequired`、保留访问策略且不配置 owner policy）才不会递归扫描。
 配置验证会遍历完整树；`file_sync` 设为 `Preferred` 或 `Required` 时会按所选限制遍历普通文件，`NotRequired` 跳过此阶段。
 `sync_tree_with_options()` 会单独遍历完整目录树，同步文件、目录、stage 根目录和创建它的 parent。访问策略也会遍历待修改条目；
@@ -931,7 +951,7 @@ Windows 不支持 Rooted `Content` 和 Host `Content` 配合 `UseStaging`。Host
 `LocalDirectoryHandle::conditional_support`，但仍须处理打开和提交错误。Linux CI 会交叉检查 Android
 `armv7-linux-androideabi` 目标，这是 Linux 主机上的编译检查。具备原生 Android shell 和可写临时目录时，有限套件还可运行结构化错误测试以及
 `error_tests` 和 `io_reader_contract_tests`；这些测试不声明 Android 通用运行时或协议支持。FreeBSD 暂不支持；其 CI 只检查编译和少量兼容性合同，
-不再运行完整行为测试套件。各 API 的失败用例和观察到的原因见[FreeBSD 兼容性说明](freebsd-compatibility.zh_CN.md)。FreeBSD 同级 checkout revision 固定于 `.infra/ci/local-path-dependencies.tsv`；Python CI 回归会对照该表检查原生 fetch 与 HEAD 断言。
+不再运行完整行为测试套件。各 API 的失败用例和观察到的原因见[FreeBSD 兼容性说明](freebsd-compatibility.zh_CN.md)。当前 TSV 只有表头，没有 FreeBSD 同级 path dependency pin；原生 job 用 `cargo fetch --locked` 获取锁定的 registry 依赖。pin 检查器会阻止遗留的同级 checkout 准备逻辑，并在今后 TSV 加入 pin 时核对 workflow 中的 fetch 和 HEAD 断言。旧版 pin 指引只适用于实际使用这些同级依赖的历史 revision。
 
 当应用读取文档 A、基于它准备新内容 B，并且不能覆盖其他人后来保存的版本时，使用
 条件写入。Content 成功与竞态测试仅在 Linux 和 macOS 启用，符合当前实现的平台范围；其他 Unix 的 Content
@@ -1100,6 +1120,8 @@ match filesystem.copy_with_options(
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+### 复制失败副作用
+
 重命名也会通过类型化失败状态报告 `Unchanged`、`Renamed` 或 `Indeterminate`；出错并不等于
 “什么都没发生”。
 
@@ -1112,9 +1134,10 @@ deadline 是协作式的，不能中断已经开始的原生操作。
 `PartiallyPublished` 也会保留目标已被删除的事实。不能只凭 `Err` 推断目标未改变。
 
 使用 `with_create_parent()` 时，复制会先创建缺失的目标父目录，再打开源并发布目标内容。
-如果后续步骤失败，这些辅助目录会保留；它们不代表目标内容已经发布。因此，只要请求的目标
-本身没有改变，`LocalCopyFailureState::Unchanged` 仍然准确。库不会自动删除这些目录，因为其他
-并发操作可能已经开始使用它们。
+如果后续步骤失败，这些辅助目录会保留；它们不代表目标内容已经发布。若本次复制创建了父目录后才失败，
+状态为 `PartiallyPublished`，即使目标仍不存在、复制条目计数为零。创建父目录属于命名空间副作用，
+`partial_stats()` 不会统计它。若没有创建父目录且目标条目未变化，`Unchanged` 才仍可能准确。库不会自动删除
+这些目录，因为其他并发操作可能已经开始使用它们。
 
 ### 复制源模式
 
@@ -2014,10 +2037,11 @@ FreeBSD 暂不支持；原生 workflow 只做编译和少量合同检查，不�
 Linux CI 会交叉检查 Android `armv7-linux-androideabi` 目标。具备原生 Android shell 和可写 `TMPDIR` 时，有限套件运行结构化错误测试以及
 `error_tests` 和 `io_reader_contract_tests`；这些检查不构成 Android 通用运行时或协议支持声明。暂存清理及 LF-10 sealed 清理已有 Windows Server 2025 NTFS 历史原生结果，revision 为
 [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2)：默认与 `--all-features` 下各 3 项暂存测试通过；所选 sealed cleanup 测试在默认配置下 7/7、在 `--all-features` 配置下 11/11。该结果不证明实施基线 `c5639417080648da263216f698893c3a6c3c7f2d` 的覆盖；T3/T4 恢复、条件打开及 LF-09 私有资源行为不在记录范围内。详见 [Windows 暂存与清理证据](review-rlf4-windows-staging-cleanup-evidence.md)。Linux 筛选执行 0 个 Windows 测试、Windows GNU `cargo check --lib` 均不构成运行证据。
-Linux ARMv7 只做编译检查；具备原生 shell 和可写临时目录时，Android 原生套件也仅运行配置的结构化错误与 reader I/O 用例。FreeBSD checkout revision 固定于 `.infra/ci/local-path-dependencies.tsv`；Python CI 对照该表检查 FreeBSD fetch 与 HEAD 断言。
+Linux ARMv7 只做编译检查；具备原生 shell 和可写临时目录时，Android 原生套件也仅运行配置的结构化错误与 reader I/O 用例。当前 `.infra/ci/local-path-dependencies.tsv` 只有表头；FreeBSD job 获取锁定的 registry 依赖，不准备同级 checkout。CI pin 检查器会阻止遗留的同级依赖准备逻辑，并在将来有 pin 时核对 workflow 的 fetch 和 HEAD 断言。旧版 pin 指引只适用于确实使用这些依赖的历史 revision。
 本 crate CI 仅验证本 crate；下游 adapter 的兼容性和集成由 adapter 仓库或独立集成负责。
-`.infra/ci/local-path-dependencies.tsv` 是同级 path dependency revision 的权威清单；CI 检查 pin，
-`.infra/bin/prepare-local-path-dependencies.sh` 根据该表准备同级 checkout。旧 conditional-write workflow 及其重复 pin 已在
+当前 `.infra/ci/local-path-dependencies.tsv` 只有表头，FreeBSD job 获取锁定的 registry 依赖，不准备同级 checkout。
+CI pin 检查器会阻止遗留的同级依赖准备逻辑，并在将来有 pin 时核对 workflow 的 fetch 和 HEAD 断言。
+旧版 pin 指引只适用于确实使用这些依赖的历史 revision。旧 conditional-write workflow 及其重复 pin 已在
 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。package validation 仅由
 [`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行，触发方式为 `workflow_dispatch`。更新基线时修改 TSV，并核对准备后的 checkout revision。
 `capabilities()` 返回所选 authority 的 build capability 快照；Rooted 实例在打开

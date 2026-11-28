@@ -250,6 +250,8 @@ Windows 上，Rooted 的链接读取、链接类型判断和链接创建都相�
 复制模式明确区分单个 `Entry`（普通文件或最终链接）、目录树 `Tree` 和自动判断 `Auto`。
 详见[源模式契约](doc/user_guide.zh_CN.md#复制源模式)。目录树复制会在修改前拒绝相同或互为祖先的源、目标目录；
 替换目录树时应先复制到无祖先重叠的兄弟路径。即使叶子条目被跳过，目录权限变更仍属于复制副作用。
+使用 `with_create_parent()` 时，若创建辅助父目录后复制失败，即使目标仍不存在，状态也会是
+`PartiallyPublished`；双语操作细节见[用户手册](doc/user_guide.zh_CN.md)。
 Host 目录复制预检可能跟随已有的最终目标链接来判断重叠。例如，`container/source` 与
 `alias -> container` 并存时，将前者复制到 `alias` 会在修改前以 `InvalidPath`/`Unchanged` 拒绝。
 这是保守的预检行为，不表示发布会跟随链接并写入 referent。
@@ -302,6 +304,9 @@ Linux 上的 CI 会交叉编译 Android `armv7-linux-androideabi`，不运行 An
 - [同步并发布完整暂存目录树](doc/user_guide.zh_CN.md#完整树同步后再耐久发布)
 - [观测要求与累计计数](doc/user_guide.zh_CN.md#观测要求与累计计数)
 - [用户手册](doc/user_guide.zh_CN.md)
+- [暂存目录树验证](doc/user_guide.zh_CN.md#暂存目录树验证)
+- [Metadata 与路径查询](doc/user_guide.zh_CN.md#metadata-与路径查询)
+- [复制失败副作用](doc/user_guide.zh_CN.md#复制失败副作用)
 - [API 文档](https://docs.rs/qubit-local-files)
 - [English design document](doc/local_file_system_design.md)
 - [本地文件系统设计文档](doc/local_file_system_design.zh_CN.md)

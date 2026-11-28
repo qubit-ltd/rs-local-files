@@ -633,6 +633,8 @@ return `Unsupported` or `RequirementNotMet`.
 | Operation | Final symbolic link or reparse point |
 | --- | --- |
 | `metadata` | Observe the link entry itself |
+| `target_metadata` | Follow the final link only when policy allows; return structured errors otherwise |
+| `canonicalize` | Resolve an existing path and follow allowed links; return Host-native or Rooted-virtual coordinates |
 | listed entry | Return link metadata; recursion follows policy |
 | `open_reader` | Follow the content target when policy allows |
 | writer `CreateNew` | Treat the link as an occupied entry |
@@ -648,6 +650,17 @@ return `Unsupported` or `RequirementNotMet`.
 Windows Rooted link inspection, kind detection, and creation remain
 handle-relative; copying a dangling or out-of-authority link never opens its target.
 Walkers retain logical paths and detect directory-identity cycles.
+
+### Metadata and canonical path coordinates
+
+`metadata()` observes the final entry without following a final symbolic link;
+`target_metadata()` requests target metadata and follows only when link policy
+allows it. `canonicalize()` resolves an existing path and follows allowed
+links. Rejected links, missing targets, resolution failures, and native I/O
+failures are structured errors. Host returns a native canonical path. Rooted
+returns only its virtual absolute coordinate, never the host root. Neither
+result is an authority for a later operation; Rooted permission remains bound
+to the retained directory handles and scope.
 
 ## 10. Authority and Platform Security Model
 
@@ -737,6 +750,12 @@ representation.
 Metadata observes the final entry itself and returns kind, length, permissions,
 reliable platform timestamps, and needed identity information. Absence is a
 structured `NotFound`, not `Option`.
+
+`target_metadata(path)` observes the final target and follows a final link only
+when the active policy permits it. `canonicalize(path)` resolves an existing
+operand under that policy. Host returns the native canonical path; Rooted
+returns a virtual absolute path and keeps authority within its retained root.
+Neither query returns an authorization token for a later native operation.
 
 ### 13.2 Readers
 
@@ -1076,11 +1095,13 @@ and does not claim preservation on skipped entries. `LocalCopyFailure` retains
 the underlying structured error plus `Unchanged`, `PartiallyPublished`,
 `Published`, or `Indeterminate` state and partial statistics.
 
-The failure state tracks publication facts for requested destination entries
-and content. It excludes auxiliary parent directories created by
-`with_create_parent()`: a failure after parent creation but before destination
-publication may report `Unchanged` while leaving those directories in place.
-They are not rolled back because concurrent operations may already use them.
+The failure state includes namespace effects from `with_create_parent()`. If
+the operation created a parent and later fails, it reports
+`PartiallyPublished`, even when the requested target is absent and copied-entry
+statistics are zero. Those helper directories are not counted by partial
+statistics and are not rolled back because concurrent operations may already
+use them. A failure before any parent or destination entry changes can report
+`Unchanged`.
 
 Tree-copy preparation can remove an incompatible destination before installing
 replacement entries. A later failure reports `PartiallyPublished` when that
@@ -1945,7 +1966,13 @@ rather than silently truncating validation.
 Links are observed as entries and their targets are not followed or expanded
 into alias children. Special entries are allowed unless explicitly rejected.
 Tree observations detect identity changes at checked entries, but are not an
-atomic snapshot against concurrent mutation.
+atomic snapshot against concurrent mutation. Explicit expected entries,
+configured exact entries, and an async publisher's generated manifest match by
+relative path and entry kind. Conflicting supplied manifests return
+`InvalidOptions`; a mismatch with the observed tree returns
+`RequirementNotMet`. Default publication checks only the stage root, while an
+explicit expected slice passed to `verify_entries()` still performs exact
+comparison.
 
 ### Temporary failure adaptation
 
@@ -2419,4 +2446,4 @@ Snapshot builders start from `LocalReadOptions::new()` rather than filesystem de
 
 RLF2-Q02 was confirmed and fixed using no-follow identity validation through the retained parent. Windows staging cleanup and selected sealed-cleanup tests have historical Windows Server 2025 NTFS results at [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2): three staging tests passed in each feature configuration; sealed cleanup passed 7/7 in the default configuration and 11/11 with `--all-features`. Target-revision native coverage is not established by this historical result; see [the detailed Windows staging and cleanup evidence](review-rlf4-windows-staging-cleanup-evidence.md). RLF2-Q03/RLF3-Q01 follow the current fail-closed Windows enumeration contract: if an independent directory handle cannot be reopened, enumeration returns `Unsupported`. A separate historical record reports the exact test passing natively on Windows at source revision `daa0e0282a575885c904182cc1c456ba2e28329f` in both feature configurations (one test each). The job did not record volume type or relevant account permissions, and no current-revision native run was obtained; see [the detailed Windows enumeration evidence](review-rlf3-windows-evidence.md). The historical six-fallback cursor test is not required by the current contract. The existing FreeBSD temporary unsupported status and Windows Rooted Content unsupported status remain unchanged.
 
-RLF3-001 carries one copy start time through fixed-handle path validation and the copy backend; source and destination resolution use the tighter copy or binding deadline. RLF3-002 keeps local path dependencies pinned in `.infra/ci/local-path-dependencies.tsv`; the Python CI regression checks the FreeBSD fetch and HEAD assertion revisions against that table, and the preparation wrapper `.infra/bin/prepare-local-path-dependencies.sh` uses it to prepare sibling checkouts. The former conditional-write workflow and its separate pin copy were removed at `600c02062ec5b561f1520f8b9e711306c76f48c1`; do not update or cite that retired workflow. When refreshing a baseline, update the TSV and verify the prepared checkout revision. RLF3-003 adds executable type-level examples to the three named options types. RLF3-Q01 continues RLF2-Q03 under the current fail-closed contract; the exact test is reported as passing at the historical source revision in both feature configurations. No current-revision native evidence was obtained, and volume type and relevant account permissions were unrecorded. See [Windows enumeration evidence](review-rlf3-windows-evidence.md) for the distinction and limits. The historical six-fallback cursor test is not required.
+RLF3-001 carries one copy start time through fixed-handle path validation and the copy backend; source and destination resolution use the tighter copy or binding deadline. RLF3-002's current TSV contains only its header: FreeBSD fetches locked registry dependencies with `cargo fetch --locked` and prepares no sibling checkout. The Python CI check rejects stale sibling preparation and validates workflow fetch and HEAD assertions for any future TSV pins. Historical pin guidance applies only to revisions whose workflows used those path dependencies. The former conditional-write workflow and its separate pin copy were removed at `600c02062ec5b561f1520f8b9e711306c76f48c1`; do not update or cite that retired workflow. RLF3-003 adds executable type-level examples to the three named options types. RLF3-Q01 continues RLF2-Q03 under the current fail-closed contract; the exact test is reported as passing at the historical source revision in both feature configurations. No current-revision native evidence was obtained, and volume type and relevant account permissions were unrecorded. See [Windows enumeration evidence](review-rlf3-windows-evidence.md) for the distinction and limits. The historical six-fallback cursor test is not required.

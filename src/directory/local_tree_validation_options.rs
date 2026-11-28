@@ -13,9 +13,13 @@ use crate::policy::LocalPrivacyRequirement;
 /// Constraints applied while validating a staged tree.
 ///
 /// An omitted exact-entry set does not request an exact-set check during
-/// publication. Passing an explicit expected slice to `verify_entries` still
-/// checks both missing and unexpected entries. Traversal limits bound observed
-/// paths and entries; they are not a total memory limit.
+/// publication unless an async publisher supplies its generated manifest.
+/// Explicit expected entries, configured entries, and a generated manifest
+/// are compared by relative path and entry kind; when more than one is
+/// supplied, they must match or validation returns `InvalidOptions`. Passing
+/// an explicit expected slice to `verify_entries` still checks both missing
+/// and unexpected entries. Traversal limits bound observed paths and entries;
+/// they are not a total memory limit.
 ///
 /// # Examples
 ///
@@ -37,9 +41,11 @@ use crate::policy::LocalPrivacyRequirement;
 #[must_use = "tree validation options have no effect unless they are used"]
 #[derive(Clone, Debug)]
 pub struct LocalTreeValidationOptions {
-    /// Exact expected entries, when configured.
+    /// Exact expected entries, when configured; must match any generated
+    /// publication manifest by relative path and entry kind.
     exact_entries: Option<Vec<LocalTreeEntry>>,
-    /// Generated staged manifest used as the primary publication set.
+    /// Generated staged manifest used as the primary publication set; must
+    /// match configured exact entries by relative path and entry kind.
     generated_entries: Option<Vec<LocalTreeEntry>>,
     /// Whether symbolic links invalidate validation.
     reject_symlinks: bool,

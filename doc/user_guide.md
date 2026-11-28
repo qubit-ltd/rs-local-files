@@ -699,6 +699,8 @@ Final components retain native operation semantics:
 | Operation | Final symbolic link |
 | --- | --- |
 | `metadata` | Inspects the link entry itself. |
+| `target_metadata` | Follows the final link only when policy permits; reports missing targets and other failures as errors. |
+| `canonicalize` | Resolves an existing path and follows allowed links; Host returns a native path, Rooted a virtual path. |
 | `open_reader` | Follows the content target when the effective policy permits it; `Reject` returns an error. |
 | `CreateNew` writer | Treats an existing link as an existing entry. |
 | `Append` writer | Follows the link and appends to its target. |
@@ -723,6 +725,22 @@ non-recursive Host listing. Recursive follow attempts can report dangling or
 out-of-scope links. With `Continue`, a local child-open error is yielded and
 other safe siblings remain available; global budget or deadline exhaustion
 still terminates the walk.
+
+### Metadata and path queries
+
+Use `metadata(path)` to inspect the final entry itself; it does not follow the
+final symbolic link. Use `target_metadata(path)` when the target's metadata is
+needed. It follows a final link only when the filesystem's link policy permits
+following; rejection, a missing target, or resolution/native I/O failure is a
+structured error. `canonicalize(path)` also resolves an existing operand and
+follows links under that policy. It reports missing paths and resolution or
+native failures instead of returning an `Option`.
+
+Host `canonicalize()` returns the native canonical path. Rooted returns a
+virtual absolute path within the opened root; it does not reveal the host root
+or grant permission to use the result through a separate native API. A path
+query is an observation, not a retained authorization handle; perform later
+operations through the same filesystem authority.
 
 ## Snapshots, fixed directories, and private temporary data
 
@@ -898,6 +916,8 @@ generated name during creation is rejected rather than adopted. This does not
 remove races in later name-based operations when another actor can mutate the
 parent directory.
 
+### Staged tree validation
+
 `verify_entries()` compares the observed entries with the configured exact set;
 include each link entry, but do not add descendants reachable through an alias.
 Both input lists must have unique paths, and matching is order independent by
@@ -910,6 +930,15 @@ before indexing, and verification shares the configured entry, depth,
 path-byte, open-directory, and deadline budgets. Special entries are accepted
 by default and rejected only when that rule is enabled. Observations detect
 changes at visited entries but are not an atomic snapshot.
+
+With default validation options, publication checks the stage root without
+recursively walking its entries. An explicit expected slice passed to
+`verify_entries()` always requests exact comparison, including when options
+use defaults. A configured exact set and an async publisher's generated
+manifest are also exact sets. When multiple sets are supplied, their relative
+paths and entry kinds must match; conflicting inputs return `InvalidOptions`.
+If the inputs agree but the observed tree differs, validation returns
+`RequirementNotMet`.
 
 `publish_new()` avoids a recursive scan with its defaults: no validation,
 `file_sync = NotRequired`, preserved access, and no owner policy. Validation
@@ -1139,9 +1168,12 @@ failing APIs, test names, and observed causes. Linux CI cross-checks Android's
 `armv7-linux-androideabi` target; this is a Linux-hosted compile check. With a
 native Android shell and writable `TMPDIR`, the configured limited suite runs
 structured-error tests and `error_tests` plus `io_reader_contract_tests`; this
-does not establish general Android runtime or protocol support. FreeBSD sibling
-checkout revisions are pinned in `.infra/ci/local-path-dependencies.tsv`; the
-Python CI regression checks both native fetch and HEAD assertion pins against it.
+does not establish general Android runtime or protocol support. FreeBSD
+currently has no sibling path-dependency pin: the TSV has only its header, and
+the native job fetches locked registry dependencies with `cargo fetch --locked`.
+The pin checker rejects stale sibling preparation and validates any future TSV
+row against its workflow fetch and HEAD assertion. Older pin instructions apply
+only to revisions whose workflow actually used those sibling dependencies.
 
 Use a conditional write when an application reads document A, prepares an edit B,
 and must avoid replacing a newer version written by someone else. Add the
@@ -1359,6 +1391,8 @@ match filesystem.copy_with_options(
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
+### Copy failure effects
+
 Rename reports `Unchanged`, `Renamed`, or `Indeterminate` through its typed
 failure state for the same reason: an error is not necessarily “nothing
 happened”.
@@ -1371,10 +1405,12 @@ unchanged.
 
 With `with_create_parent()`, a copy creates missing parent directories before
 opening the source and publishing the requested destination. If a later step
-fails, those helper directories remain; they are not destination content
-publication, and `LocalCopyFailureState::Unchanged` can still be correct when
-the requested target was not changed. The library leaves them in place because
-another operation may already be using them.
+fails, those helper directories remain. The library leaves them in place
+because another operation may already be using them. If this copy created a
+parent before failing, its state is `PartiallyPublished` even when the target
+is missing and copied-entry counts are zero. Parent creation is a namespace
+side effect and is not counted by `partial_stats()`; if no parent was created
+and no destination entry changed, `Unchanged` can still be correct.
 
 A configured copy deadline starts when the public copy call begins. For a
 fixed directory handle, it also bounds source and destination path resolution
@@ -2492,19 +2528,24 @@ the failed native APIs and tests. Linux CI cross-checks Android's
 `armv7-linux-androideabi` target. With a native Android shell and writable
 `TMPDIR`, its limited suite runs structured-error tests and `error_tests` plus
 `io_reader_contract_tests`; these checks do not establish general Android
-runtime or protocol support. FreeBSD checkout revisions are pinned in
-`.infra/ci/local-path-dependencies.tsv`; Python CI checks the FreeBSD fetch and
-HEAD assertion against those pins.
+runtime or protocol support. The current
+`.infra/ci/local-path-dependencies.tsv` contains only its header; the FreeBSD
+job fetches locked registry dependencies and does not prepare a sibling
+checkout. The CI pin checker rejects stale sibling preparation and checks any
+future pin against the workflow's fetch and HEAD assertion. Earlier pin
+guidance applies only to historical revisions that used those dependencies.
 LF-10 sealed cleanup and the staging cleanup tests have historical Windows Server 2025 NTFS
 results at [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2): selected sealed-cleanup tests passed 7/7 in the default configuration and 11/11 with `--all-features`, and the three staging tests passed in each. Those results do not establish coverage at implementation baseline `c5639417080648da263216f698893c3a6c3c7f2d`; T3/T4 recovery, conditional-open, and LF-09 private-resource behavior remain outside that record. See the [Windows staging and cleanup evidence](review-rlf4-windows-staging-cleanup-evidence.md). Linux filters executing zero Windows tests and Windows GNU `cargo check --lib` are not runtime evidence.
-Sibling path-dependency revisions are fixed in
-`.infra/ci/local-path-dependencies.tsv`, the authoritative list. CI checks the
-pins, and `.infra/bin/prepare-local-path-dependencies.sh` prepares sibling
-checkouts from that table. The former conditional-write workflow and its
-separate repeated pin were removed at `600c02062ec5b561f1520f8b9e711306c76f48c1`; do not update or cite that
-retired workflow. Package validation runs only from the
-[`release-package.yml` workflow](../.github/workflows/release-package.yml), triggered by `workflow_dispatch`. When changing a baseline, update the TSV and verify the
-prepared checkout revision.
+The current `.infra/ci/local-path-dependencies.tsv` contains only its header;
+the FreeBSD job fetches locked registry dependencies and does not prepare a
+sibling checkout. The CI pin checker rejects stale sibling preparation and
+checks any future pin against the workflow's fetch and HEAD assertion. Earlier
+pin guidance applies only to historical revisions that used those dependencies.
+The former conditional-write workflow and its separate repeated pin were
+removed at `600c02062ec5b561f1520f8b9e711306c76f48c1`; do not update or cite
+that retired workflow. Package validation runs only from the
+[`release-package.yml` workflow](../.github/workflows/release-package.yml), triggered by `workflow_dispatch`. When a future pin is added, update the TSV and verify the prepared checkout
+revision; prior pin procedures apply only to their historical revisions.
 `capabilities()` reports the selected authority's build
 capability snapshot; a Rooted instance caches it when opening the authority.
 `scope()` lets integration code distinguish the two namespaces, and
