@@ -3,13 +3,14 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import nullcontext, redirect_stderr
 from unittest import mock
 from pathlib import Path
 
@@ -79,7 +80,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         )
 
     def run_inline(self, *, replace_side_effect=None, collector_side_effect=None,
-                   rmtree_side_effect=None, capture_source_side_effect=None, process_factory=None):
+                   rmtree_side_effect=None, capture_source_side_effect=None, process_factory=None,
+                   killpg_side_effect=None):
         module = load_script()
         real_rmtree = shutil.rmtree
         stderr = io.StringIO()
@@ -89,7 +91,10 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 return process_factory(command, cwd=cwd, **kwargs)
             completed = collector_side_effect(command, cwd=cwd, **kwargs) if callable(collector_side_effect) else None
             class Process:
+                pid = 987654321
                 returncode = completed.returncode if completed else 0
+                def poll(self):
+                    return self.returncode
                 def wait(self):
                     return self.returncode
                 def terminate(self):
@@ -115,6 +120,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
               mock.patch.object(module.shutil, "move", side_effect=replace_side_effect),
               mock.patch.object(module.shutil, "rmtree", side_effect=rmtree_side_effect or real_rmtree),
               mock.patch.object(module.subprocess, "Popen", side_effect=fake_popen),
+              mock.patch.object(module.os, "killpg", side_effect=killpg_side_effect) if killpg_side_effect else nullcontext(),
               redirect_stderr(stderr)):
             try:
                 return module.main(), stderr.getvalue()
@@ -468,29 +474,192 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     def test_two_stage_collector_interrupt_terminates_kills_and_waits(self):
         outputs = self.write_old_outputs()
         calls = []
-        waits = 0
         def process_factory(command, **kwargs):
             class Process:
-                def wait(self):
-                    nonlocal waits
-                    waits += 1
-                    calls.append("wait")
-                    if waits < 3:
+                pid = 987654321
+                polls = 0
+                returncode = -9
+                def poll(self):
+                    self.polls += 1
+                    calls.append("poll")
+                    if self.polls < 3:
                         raise KeyboardInterrupt()
-                    return -9
-                def terminate(self):
-                    calls.append("terminate")
-                def kill(self):
-                    calls.append("kill")
+                    return self.returncode
+                def wait(self):
+                    return self.returncode
             return Process()
-        result, stderr = self.run_inline(process_factory=process_factory, replace_side_effect=os.replace)
+        def fake_killpg(pid, sig):
+            calls.append(f"signal:{sig}")
+            if sig == 0:
+                raise ProcessLookupError()
+        result, stderr = self.run_inline(process_factory=process_factory, replace_side_effect=os.replace,
+                                         killpg_side_effect=fake_killpg)
         self.assertEqual(result, 130, stderr)
-        self.assertEqual(calls, ["wait", "terminate", "wait", "kill", "wait"])
+        self.assertEqual(calls, ["poll", "signal:15", "poll", "signal:9", "poll", "signal:0"])
         self.assertFalse((self.root / "coverage-metadata.json").exists())
         for relative, content in outputs.items():
             if relative != "coverage-metadata.json":
                 self.assertEqual((self.root / relative).read_bytes(), content)
         self.assert_old_metadata_recovery_backup(stderr)
+
+    def test_collector_spawn_failure_restores_old_reports(self):
+        outputs = self.write_old_outputs()
+
+        def fail_spawn(command, cwd, **kwargs):
+            raise OSError("injected collector spawn failure")
+
+        result, stderr = self.run_inline(process_factory=fail_spawn, replace_side_effect=os.replace)
+        self.assertEqual(result, 1, stderr)
+        self.assertIn("injected collector spawn failure", stderr)
+        for relative, content in outputs.items():
+            if relative == "coverage-metadata.json":
+                self.assertFalse((self.root / relative).exists())
+            else:
+                self.assertEqual((self.root / relative).read_bytes(), content, relative)
+        self.assert_old_metadata_recovery_backup(stderr)
+
+    @unittest.skipIf(os.name == "nt", "POSIX process-group behavior")
+    def test_interrupt_waits_for_grandchild_before_rollback_and_unlock(self):
+        outputs = self.write_old_outputs()
+        started = self.root.with_suffix(".grandchild-started")
+        stop_seen = self.root.with_suffix(".grandchild-stop-seen")
+        fifo = self.root.with_suffix(".grandchild-gate")
+        os.mkfifo(fifo)
+        self.coverage.write_text(
+            """import os, pathlib, signal, subprocess, sys, time
+root = pathlib.Path.cwd()
+started = pathlib.Path(os.environ['FAKE_GRANDCHILD_STARTED'])
+stop_seen = pathlib.Path(os.environ['FAKE_GRANDCHILD_STOP'])
+fifo = os.environ['FAKE_GRANDCHILD_FIFO']
+child = (\"import os,pathlib,signal,sys\\n\"
+         \"signal.signal(signal.SIGTERM, lambda *args: pathlib.Path(os.environ['FAKE_GRANDCHILD_STOP']).touch())\\n\"
+         \"with open(os.environ['FAKE_GRANDCHILD_FIFO'], 'rb') as gate: gate.readline()\\n\"
+         \"pathlib.Path('coverage-summary.md').write_bytes(b'late child overwrite\\\\n')\\n\")
+subprocess.Popen([sys.executable, '-c', child], cwd=root, env=os.environ.copy())
+started.write_text(str(os.getpid()))
+while True:
+    time.sleep(1)
+""",
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
+        env["RLF_COVERAGE_TEST_MODE"] = "1"
+        env["FAKE_GRANDCHILD_STARTED"] = str(started)
+        env["FAKE_GRANDCHILD_STOP"] = str(stop_seen)
+        env["FAKE_GRANDCHILD_FIFO"] = str(fifo)
+        wrapper = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            start_new_session=True,
+        )
+        gate = None
+        try:
+            self._wait_for_path(started, wrapper)
+            # Opening the FIFO is a rendezvous with the real child reader.
+            gate = os.open(fifo, os.O_WRONLY)
+            wrapper.send_signal(signal.SIGINT)
+            self._wait_for_path(stop_seen, wrapper)
+            concurrent = self.run_provenance()
+            self.assertNotEqual(concurrent.returncode, 0)
+            self.assertIn("another coverage provenance run is active", concurrent.stderr)
+            wrapper.send_signal(signal.SIGINT)
+            stdout, stderr = wrapper.communicate(timeout=10)
+            self.assertEqual(wrapper.returncode, 130, stdout + stderr)
+            self.assertEqual((self.root / "coverage-summary.md").read_bytes(), outputs["coverage-summary.md"])
+            with load_script().output_root_lock(self.root):
+                pass
+        finally:
+            if started.exists():
+                try:
+                    os.killpg(int(started.read_text()), signal.SIGKILL)
+                except (ProcessLookupError, ValueError):
+                    pass
+            if wrapper.poll() is None:
+                try:
+                    os.killpg(wrapper.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                wrapper.communicate(timeout=10)
+            if gate is not None:
+                os.close(gate)
+            fifo.unlink(missing_ok=True)
+
+    @unittest.skipIf(os.name == "nt", "POSIX baseline process behavior")
+    def test_baseline_interrupt_can_leave_a_late_report_writer(self):
+        self.write_old_outputs()
+        baseline = subprocess.run(
+            ["git", "show", "9c78c831686a22023cc3e67b126a9dedf94efe6:scripts/coverage-provenance.py"],
+            cwd=SCRIPT.parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        )
+        if baseline.returncode:
+            self.skipTest("task baseline source is unavailable for comparison")
+        baseline_script = self.root.parent / (self.root.name + "-baseline-coverage-provenance.py")
+        baseline_script.write_bytes(baseline.stdout)
+        started = self.root.with_suffix(".baseline-child-started")
+        done = self.root.with_suffix(".baseline-child-done")
+        fifo = self.root.with_suffix(".baseline-child-gate")
+        os.mkfifo(fifo)
+        self.coverage.write_text(
+            """import os, pathlib, subprocess, sys, time
+root = pathlib.Path.cwd()
+child = ("import os,pathlib,sys\\n"
+         "with open(os.environ['FAKE_BASELINE_FIFO'], 'rb') as gate: gate.readline()\\n"
+         "pathlib.Path('coverage-summary.md').write_bytes(b'late child overwrite\\\\n')\\n"
+         "pathlib.Path(os.environ['FAKE_BASELINE_DONE']).touch()\\n")
+subprocess.Popen([sys.executable, '-c', child], cwd=root, env=os.environ.copy())
+pathlib.Path(os.environ['FAKE_BASELINE_STARTED']).touch()
+while True:
+    time.sleep(1)
+""",
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
+        env["RLF_COVERAGE_TEST_MODE"] = "1"
+        env["FAKE_BASELINE_STARTED"] = str(started)
+        env["FAKE_BASELINE_DONE"] = str(done)
+        env["FAKE_BASELINE_FIFO"] = str(fifo)
+        wrapper = subprocess.Popen(
+            [sys.executable, str(baseline_script), "--project-root", str(self.root)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            start_new_session=True,
+        )
+        gate = None
+        try:
+            self._wait_for_path(started, wrapper)
+            gate = os.open(fifo, os.O_WRONLY)
+            wrapper.send_signal(signal.SIGINT)
+            stdout, stderr = wrapper.communicate(timeout=10)
+            self.assertEqual(wrapper.returncode, 130, stdout + stderr)
+            os.write(gate, b"write\n")
+            deadline = time.monotonic() + 10
+            while not done.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(done.exists(), "baseline grandchild did not complete its synchronized write")
+            self.assertEqual((self.root / "coverage-summary.md").read_bytes(), b"late child overwrite\n")
+        finally:
+            try:
+                os.killpg(wrapper.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            if wrapper.poll() is None:
+                wrapper.communicate(timeout=10)
+            if gate is not None:
+                os.close(gate)
+            fifo.unlink(missing_ok=True)
+            baseline_script.unlink(missing_ok=True)
+
+    def _wait_for_path(self, path, process, timeout=10):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if path.exists():
+                return
+            if process.poll() is not None:
+                stdout, stderr = process.communicate()
+                self.fail(f"collector exited before {path.name}: {stdout}{stderr}")
+            time.sleep(0.01)
+        self.fail(f"timed out waiting for synchronization signal {path.name}")
 
     def test_coverage_failure_does_not_publish_success_summary(self):
         result = self.run_provenance({"FAKE_COVERAGE_FAIL": "1"})
