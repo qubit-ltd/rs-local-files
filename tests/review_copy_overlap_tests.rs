@@ -16,11 +16,32 @@ use qubit_local_files::options::LocalCopyTypeConflictPolicy;
 use qubit_local_files::outcome::LocalCopyFailureState;
 use tempfile::tempdir;
 
+#[cfg(windows)]
+mod support;
+
 fn overlap_options() -> LocalCopyOptions {
     LocalCopyOptions::new()
         .with_tree_source()
         .with_type_conflict(LocalCopyTypeConflictPolicy::Replace)
         .with_conflict(LocalCopyConflictPolicy::Overwrite)
+}
+
+fn create_directory_link(target: &std::path::Path, link: &std::path::Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link)
+            .expect("directory symlink fixture should be created");
+        true
+    }
+    #[cfg(windows)]
+    {
+        support::windows_symlink::create_directory_link(target, link)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, link);
+        false
+    }
 }
 
 #[test]
@@ -53,7 +74,10 @@ fn test_ancestor_target_preserves_source_for_host_and_rooted() {
         assert_eq!(error.error().kind(), LocalFileErrorKind::InvalidPath);
         assert!(source.is_dir());
         assert_eq!(std::fs::read(source.join("source")).unwrap(), b"candidate");
-        assert_eq!(std::fs::read(source.join("unrelated")).unwrap(), b"must survive");
+        assert_eq!(
+            std::fs::read(source.join("unrelated")).unwrap(),
+            b"must survive"
+        );
     }
 }
 
@@ -63,7 +87,8 @@ fn test_empty_directory_cannot_merge_into_its_ancestor() {
         let fixture = tempdir().expect("fixture");
         let source = fixture.path().join("container/source");
         std::fs::create_dir_all(&source).expect("empty source directory");
-        std::fs::write(fixture.path().join("container/sentinel"), b"keep").expect("target sentinel");
+        std::fs::write(fixture.path().join("container/sentinel"), b"keep")
+            .expect("target sentinel");
         let filesystem = if rooted {
             LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem")
         } else {
@@ -163,7 +188,10 @@ fn test_entry_mode_directory_source_keeps_its_source_mode_error() {
             .expect_err("entry mode rejects a directory source before tree overlap checks");
         assert_eq!(LocalCopyFailureState::Unchanged, error.state());
         assert_eq!(LocalFileErrorKind::RequirementNotMet, error.error().kind());
-        assert_eq!(b"keep", std::fs::read(source.join("payload")).unwrap().as_slice());
+        assert_eq!(
+            b"keep",
+            std::fs::read(source.join("payload")).unwrap().as_slice()
+        );
     }
 }
 
@@ -179,7 +207,11 @@ fn test_sibling_tree_copy_still_succeeds_for_host_and_rooted() {
         } else {
             LocalFileSystem::host().expect("host filesystem")
         };
-        let input = if rooted { PathBuf::from("source") } else { source };
+        let input = if rooted {
+            PathBuf::from("source")
+        } else {
+            source
+        };
         let target = if rooted {
             PathBuf::from("sibling")
         } else {
@@ -188,8 +220,213 @@ fn test_sibling_tree_copy_still_succeeds_for_host_and_rooted() {
         let _outcome = filesystem
             .copy_with_options(&input, &target, &overlap_options())
             .expect("unrelated sibling copy");
-        assert_eq!(std::fs::read(fixture.path().join("sibling/payload")).unwrap(), b"copy");
+        assert_eq!(
+            std::fs::read(fixture.path().join("sibling/payload")).unwrap(),
+            b"copy"
+        );
     }
+}
+
+#[test]
+fn test_rooted_copy_rejects_existing_source_ancestor_before_missing_target_components() {
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("source");
+    std::fs::create_dir(&source).expect("source");
+    std::fs::write(source.join("payload"), b"keep").expect("source child");
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+
+    let failure = rooted
+        .copy_with_options(
+            std::path::Path::new("source"),
+            std::path::Path::new("source/missing/deeper/target"),
+            &overlap_options().with_create_parent(),
+        )
+        .expect_err("an existing source ancestor must reject the target before parent creation");
+
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(
+        b"keep",
+        std::fs::read(source.join("payload")).unwrap().as_slice()
+    );
+    assert!(
+        !source.join("missing").exists(),
+        "overlap preflight must precede parent creation"
+    );
+}
+
+#[test]
+fn test_rooted_copy_distinct_case_paths_succeed_on_case_sensitive_volumes() {
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("CaseSource");
+    let target = fixture.path().join("casesource");
+    std::fs::create_dir(&source).expect("source");
+    std::fs::write(source.join("payload"), b"copy").expect("source child");
+    if let Err(error) = std::fs::create_dir(&target) {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            eprintln!(
+                "SKIP test_rooted_copy_distinct_case_paths_succeed_on_case_sensitive_volumes on {}: fixture volume treats case variants as the same path",
+                std::env::consts::OS,
+            );
+            return;
+        }
+        panic!("case-variant target directory should be creatable: {error}");
+    }
+    assert_ne!(
+        std::fs::canonicalize(&source).unwrap(),
+        std::fs::canonicalize(&target).unwrap(),
+        "fixture candidates must resolve to distinct directories",
+    );
+    eprintln!(
+        "CASE-SENSITIVE volume confirmed for test_rooted_copy_distinct_case_paths_succeed_on_case_sensitive_volumes on {}",
+        std::env::consts::OS,
+    );
+    std::fs::write(target.join("sentinel"), b"keep").expect("target child");
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+
+    let outcome = rooted
+        .copy_with_options(
+            std::path::Path::new("CaseSource"),
+            std::path::Path::new("casesource"),
+            &overlap_options(),
+        )
+        .expect("distinct case-sensitive directories must not be treated as overlapping");
+    assert_eq!(1, outcome.stats().files());
+
+    assert_eq!(
+        b"copy",
+        std::fs::read(target.join("payload")).unwrap().as_slice()
+    );
+    assert_eq!(
+        b"keep",
+        std::fs::read(target.join("sentinel")).unwrap().as_slice()
+    );
+}
+
+#[test]
+fn test_rooted_copy_rejects_case_alias_of_same_directory_identity() {
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("CaseSource");
+    let target_alias = fixture.path().join("casesource");
+    std::fs::create_dir(&source).expect("source");
+    std::fs::write(source.join("payload"), b"keep").expect("source child");
+    let Ok(alias_canonical) = std::fs::canonicalize(&target_alias) else {
+        eprintln!(
+            "SKIP test_rooted_copy_rejects_case_alias_of_same_directory_identity on {}: fixture volume is case-sensitive",
+            std::env::consts::OS,
+        );
+        return;
+    };
+    assert_eq!(std::fs::canonicalize(&source).unwrap(), alias_canonical);
+    eprintln!(
+        "CASE-INSENSITIVE directory alias confirmed for test_rooted_copy_rejects_case_alias_of_same_directory_identity on {}",
+        std::env::consts::OS,
+    );
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+
+    let failure = rooted
+        .copy_with_options(
+            std::path::Path::new("CaseSource"),
+            std::path::Path::new("casesource"),
+            &overlap_options(),
+        )
+        .expect_err("native identity must reject two spellings of the same directory");
+
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(
+        b"keep",
+        std::fs::read(source.join("payload")).unwrap().as_slice()
+    );
+}
+
+#[test]
+fn test_rooted_copy_rejects_symlink_alias_of_same_directory_identity() {
+    let fixture = tempdir().expect("fixture");
+    let container = fixture.path().join("container");
+    let source = container.join("source");
+    std::fs::create_dir_all(&source).expect("source");
+    std::fs::write(source.join("payload"), b"keep").expect("source child");
+    if !create_directory_link(
+        std::path::Path::new("container"),
+        &fixture.path().join("alias"),
+    ) {
+        eprintln!(
+            "SKIP test_rooted_copy_rejects_symlink_alias_of_same_directory_identity on {}: directory-symlink fixture unavailable",
+            std::env::consts::OS,
+        );
+        return;
+    }
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+
+    let failure = rooted
+        .copy_with_options(
+            std::path::Path::new("container/source"),
+            std::path::Path::new("alias/source"),
+            &overlap_options().with_symlink_policy(
+                qubit_local_files::policy::LocalSymlinkPolicy::FollowWithinScope,
+            ),
+        )
+        .expect_err("two rooted path spellings for one directory must be rejected");
+
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(
+        b"keep",
+        std::fs::read(source.join("payload")).unwrap().as_slice()
+    );
+}
+
+#[test]
+fn test_rooted_tree_rejects_active_source_directory_alias_before_child_creation() {
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("source");
+    let alias_target = fixture.path().join("SOURCE");
+    std::fs::create_dir(&source).expect("source");
+    std::fs::write(source.join("payload"), b"keep").expect("source child");
+    let case_alias_available = std::fs::canonicalize(&alias_target).ok().as_ref()
+        == Some(&std::fs::canonicalize(&source).unwrap());
+    if !case_alias_available {
+        eprintln!(
+            "SKIP case-variant portion of test_rooted_tree_rejects_active_source_directory_alias_before_child_creation on {}: fixture volume does not resolve case variants to the same directory; exercising same-spelling active-source cycle",
+            std::env::consts::OS,
+        );
+    } else {
+        eprintln!(
+            "CASE-INSENSITIVE active-source alias confirmed for test_rooted_tree_rejects_active_source_directory_alias_before_child_creation on {}",
+            std::env::consts::OS,
+        );
+    }
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+    let alias_path = if case_alias_available {
+        std::path::Path::new("../SOURCE")
+    } else {
+        std::path::Path::new(".")
+    };
+    if !create_directory_link(alias_path, &source.join("cycle-alias")) {
+        eprintln!(
+            "SKIP test_rooted_tree_rejects_active_source_directory_alias_before_child_creation on {}: directory-symlink fixture unavailable",
+            std::env::consts::OS,
+        );
+        return;
+    }
+    std::fs::create_dir(fixture.path().join("target")).expect("existing target root");
+    let failure = rooted
+        .copy_with_options(
+            std::path::Path::new("source"),
+            std::path::Path::new("target"),
+            &overlap_options().with_symlink_policy(
+                qubit_local_files::policy::LocalSymlinkPolicy::FollowWithinScope,
+            ),
+        )
+        .expect_err("traversal must reject an active source identity alias");
+
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert!(!fixture.path().join("target/cycle-alias").exists());
+    assert_eq!(
+        b"keep",
+        std::fs::read(source.join("payload")).unwrap().as_slice()
+    );
 }
 
 #[cfg(unix)]
@@ -201,7 +438,11 @@ fn test_host_ancestor_symlink_alias_is_rejected_before_mutation() {
     let source = fixture.path().join("container/source");
     std::fs::create_dir_all(&source).expect("source");
     std::fs::write(source.join("payload"), b"keep").expect("payload");
-    symlink(fixture.path().join("container"), fixture.path().join("alias")).expect("ancestor alias");
+    symlink(
+        fixture.path().join("container"),
+        fixture.path().join("alias"),
+    )
+    .expect("ancestor alias");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let failure = filesystem
         .copy_with_options(&source, &fixture.path().join("alias"), &overlap_options())
