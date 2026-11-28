@@ -24,15 +24,15 @@ jobs:
       - name: Collect coverage and provenance
         run: ./scripts/run-coverage-with-provenance.sh
       - name: Upload coverage reports and provenance
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v7
         with:
           name: coverage-provenance-${{ github.run_id }}-${{ github.run_attempt }}
-          if-no-files-found: warn
+          if-no-files-found: error
           path: |
             coverage-summary.md
             coverage-metadata.json
-            coverage-provenance.log
+            coverage-provenance-failures/${{ github.run_id }}-${{ github.run_attempt }}/coverage-provenance.log
             coverage.json
             ci-summary.json
             coverage.txt
@@ -40,3 +40,10 @@ jobs:
             lcov.info
             target/llvm-cov/cobertura.xml
             target/llvm-cov/html/
+      - name: Upload this run's failure log
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-provenance-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          path: coverage-provenance-failures/${{ github.run_id }}-${{ github.run_attempt }}/coverage-provenance.log

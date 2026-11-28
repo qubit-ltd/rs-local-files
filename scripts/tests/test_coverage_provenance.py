@@ -79,11 +79,24 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         )
 
     def run_inline(self, *, replace_side_effect=None, collector_side_effect=None,
-                   rmtree_side_effect=None, capture_source_side_effect=None):
+                   rmtree_side_effect=None, capture_source_side_effect=None, process_factory=None):
         module = load_script()
         real_rmtree = shutil.rmtree
         stderr = io.StringIO()
-        env = {"RLF_COVERAGE_TEST_MODE": "1"}
+        env = {"RLF_COVERAGE_TEST_MODE": "1", "RLF_COVERAGE_COMMAND": "fake-collector"}
+        def fake_popen(command, *, cwd, **kwargs):
+            if process_factory:
+                return process_factory(command, cwd=cwd, **kwargs)
+            completed = collector_side_effect(command, cwd=cwd, **kwargs) if callable(collector_side_effect) else None
+            class Process:
+                returncode = completed.returncode if completed else 0
+                def wait(self):
+                    return self.returncode
+                def terminate(self):
+                    self.returncode = -15
+                def kill(self):
+                    self.returncode = -9
+            return Process()
         with (mock.patch.dict(os.environ, env, clear=False),
               mock.patch.object(sys, "argv", [str(SCRIPT), "--project-root", str(self.root)]),
               mock.patch.object(module, "load_configuration", return_value=({}, {})),
@@ -101,7 +114,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
               mock.patch.object(module.os, "replace", side_effect=replace_side_effect),
               mock.patch.object(module.shutil, "move", side_effect=replace_side_effect),
               mock.patch.object(module.shutil, "rmtree", side_effect=rmtree_side_effect or real_rmtree),
-              mock.patch.object(module.subprocess, "run", side_effect=collector_side_effect),
+              mock.patch.object(module.subprocess, "Popen", side_effect=fake_popen),
               redirect_stderr(stderr)):
             try:
                 return module.main(), stderr.getvalue()
@@ -153,6 +166,12 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     def backup_directories(self):
         return list(self.root.glob(".coverage-provenance-backup-*"))
 
+    def assert_old_metadata_recovery_backup(self, stderr):
+        backups = self.backup_directories()
+        self.assertEqual(len(backups), 1)
+        self.assertTrue((backups[0] / "coverage-metadata.json").is_file())
+        self.assertIn(str(backups[0] / "coverage-metadata.json"), stderr)
+
     def test_first_backup_move_failure_keeps_old_outputs_and_skips_collection(self):
         outputs = self.write_old_outputs()
         collector = mock.Mock()
@@ -195,7 +214,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertNotIn("coverage-provenance.log", stderr)
         self.assertEqual(self.backup_directories(), [])
 
-    def test_collection_failure_restores_old_html_tree_without_old_metadata(self):
+    def test_collection_failure_restores_old_reports_and_retains_old_metadata_backup(self):
         outputs = self.write_old_outputs()
         result, stderr = self.run_inline(
             replace_side_effect=os.replace,
@@ -203,13 +222,15 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         )
 
         self.assertEqual(result, 17, stderr)
-        self.assertIn("see ", stderr)
+        self.assertIn("failure log: coverage-provenance-failures/local-1/coverage-provenance.log", stderr)
         self.assertFalse((self.root / "coverage-metadata.json").exists())
         for relative, content in outputs.items():
             if relative == "coverage-metadata.json":
                 continue
             self.assertEqual((self.root / relative).read_bytes(), content, relative)
-        self.assertEqual(self.backup_directories(), [])
+        self.assert_old_metadata_recovery_backup(stderr)
+        backups = self.backup_directories()
+        self.assertEqual((backups[0] / "coverage-metadata.json").read_bytes(), outputs["coverage-metadata.json"])
 
     def test_concurrent_collection_is_rejected_while_first_run_rolls_back(self):
         outputs = self.write_old_outputs()
@@ -270,7 +291,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 self.assertFalse((self.root / relative).exists())
             else:
                 self.assertEqual((self.root / relative).read_bytes(), content, relative)
-        self.assertEqual(self.backup_directories(), [])
+        self.assert_old_metadata_recovery_backup(stdout + stderr)
         subsequent = self.run_provenance()
         self.assertEqual(subsequent.returncode, 0, subsequent.stderr)
         self.assertTrue((self.root / "coverage-metadata.json").is_file())
@@ -351,7 +372,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertIn("## New coverage\n", (self.root / "coverage-summary.md").read_text())
         hashes = metadata["artifact_sha256"]
         self.assertIn("coverage-summary.md", hashes)
-        self.assertIn("coverage-provenance.log", hashes)
+        log_relative = metadata["log"]
+        self.assertIn(log_relative, hashes)
         self.assertIn("coverage.json", hashes)
         self.assertIn("target/llvm-cov/html/index.html", hashes)
         self.assertNotIn("coverage-metadata.json", hashes)
@@ -362,6 +384,113 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 expected,
                 relative,
             )
+
+    def test_artifact_validator_rejects_hash_and_workflow_identity_mismatch(self):
+        module = load_script()
+        required = ["coverage.json"]
+        report = self.root / "coverage.json"
+        report.write_text("same-run", encoding="utf-8")
+        metadata = {"git": {"head": "abc"}, "run": {"kind": "github-actions", "id": "12", "attempt": "2"},
+                    "artifacts": ["coverage.json"],
+                    "artifact_sha256": {"coverage.json": hashlib.sha256(b"same-run").hexdigest()}}
+        module.validate_artifacts(self.root, required, metadata, "abc", {"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "2"})
+        with self.assertRaisesRegex(RuntimeError, "run ID"):
+            module.validate_artifacts(self.root, required, metadata, "abc", {"GITHUB_RUN_ID": "13", "GITHUB_RUN_ATTEMPT": "2"})
+        with self.assertRaisesRegex(RuntimeError, "commit SHA"):
+            module.validate_artifacts(self.root, required, metadata, "different", {"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "2"})
+        report.write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(RuntimeError, "hash mismatch"):
+            module.validate_artifacts(self.root, required, metadata, "abc", {"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "2"})
+
+    def test_backup_move_interrupt_restores_original_reports(self):
+        outputs = self.write_old_outputs()
+        interrupted = False
+        def interrupt_once(source, destination):
+            nonlocal interrupted
+            if not interrupted:
+                interrupted = True
+                raise KeyboardInterrupt()
+            os.replace(source, destination)
+        result, stderr = self.run_inline(replace_side_effect=interrupt_once)
+        self.assertEqual(result, 130, stderr)
+        self.assert_outputs_equal(outputs)
+        self.assertEqual(self.backup_directories(), [])
+
+    def test_backup_move_interrupt_after_rename_keeps_moved_item_in_ledger(self):
+        outputs = self.write_old_outputs()
+        real_replace = os.replace
+        interrupted = False
+        def move_then_interrupt(source, destination):
+            nonlocal interrupted
+            real_replace(source, destination)
+            if not interrupted:
+                interrupted = True
+                raise KeyboardInterrupt()
+        result, stderr = self.run_inline(replace_side_effect=move_then_interrupt)
+        self.assertEqual(result, 130, stderr)
+        self.assert_outputs_equal(outputs)
+        self.assertEqual(self.backup_directories(), [])
+
+    def test_backup_move_error_after_rename_restores_moved_item(self):
+        outputs = self.write_old_outputs()
+        real_replace = os.replace
+        failed = False
+        def move_then_fail(source, destination):
+            nonlocal failed
+            real_replace(source, destination)
+            if not failed:
+                failed = True
+                raise OSError("injected post-rename backup error")
+        result, stderr = self.run_inline(replace_side_effect=move_then_fail)
+        self.assertEqual(result, 1, stderr)
+        self.assert_outputs_equal(outputs)
+        self.assertEqual(self.backup_directories(), [])
+
+    def test_second_interrupt_during_rollback_preserves_recovery_backup(self):
+        self.write_old_outputs()
+        real_replace = os.replace
+        interrupted = False
+        def interrupt_restore(source, destination):
+            nonlocal interrupted
+            source = Path(source)
+            if source.parent.name.startswith(".coverage-provenance-backup-") and not interrupted:
+                interrupted = True
+                raise KeyboardInterrupt()
+            real_replace(source, destination)
+        result, stderr = self.run_inline(
+            replace_side_effect=interrupt_restore,
+            collector_side_effect=self.fake_collection(returncode=17),
+        )
+        self.assertEqual(result, 17, stderr)
+        self.assertIn("rollback was interrupted", stderr)
+        self.assert_old_metadata_recovery_backup(stderr)
+
+    def test_two_stage_collector_interrupt_terminates_kills_and_waits(self):
+        outputs = self.write_old_outputs()
+        calls = []
+        waits = 0
+        def process_factory(command, **kwargs):
+            class Process:
+                def wait(self):
+                    nonlocal waits
+                    waits += 1
+                    calls.append("wait")
+                    if waits < 3:
+                        raise KeyboardInterrupt()
+                    return -9
+                def terminate(self):
+                    calls.append("terminate")
+                def kill(self):
+                    calls.append("kill")
+            return Process()
+        result, stderr = self.run_inline(process_factory=process_factory, replace_side_effect=os.replace)
+        self.assertEqual(result, 130, stderr)
+        self.assertEqual(calls, ["wait", "terminate", "wait", "kill", "wait"])
+        self.assertFalse((self.root / "coverage-metadata.json").exists())
+        for relative, content in outputs.items():
+            if relative != "coverage-metadata.json":
+                self.assertEqual((self.root / relative).read_bytes(), content)
+        self.assert_old_metadata_recovery_backup(stderr)
 
     def test_coverage_failure_does_not_publish_success_summary(self):
         result = self.run_provenance({"FAKE_COVERAGE_FAIL": "1"})
@@ -427,7 +556,9 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     def test_capture_source_state_excludes_generated_outputs_and_root_backups(self):
         module = load_script()
         before = module.capture_source_state(self.root)
-        (self.root / "coverage-provenance.log").write_text("log", encoding="utf-8")
+        log_path = self.root / "coverage-provenance-failures/local-1/coverage-provenance.log"
+        log_path.parent.mkdir(parents=True)
+        log_path.write_text("log", encoding="utf-8")
         (self.root / "coverage-summary.md").write_text("report", encoding="utf-8")
         backup = self.root / ".coverage-provenance-backup-test"
         backup.mkdir()
@@ -625,7 +756,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         for relative, content in old_outputs.items():
             if relative != "coverage-metadata.json":
                 self.assertEqual((self.root / relative).read_bytes(), content, relative)
-        self.assertEqual(self.backup_directories(), [])
+        self.assert_old_metadata_recovery_backup(stderr)
 
     def test_tracked_rename_during_collection_is_rejected_and_kept(self):
         input_file = self.root / "rename-before.txt"
@@ -661,7 +792,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
                          old_outputs["coverage-summary.md"])
         self.assertEqual((self.root / "coverage.json").read_bytes(), old_outputs["coverage.json"])
-        self.assertEqual(self.backup_directories(), [])
+        self.assert_old_metadata_recovery_backup(result.stderr)
 
     def test_tracked_input_deleted_during_collection_is_rejected_and_kept(self):
         tracked = self.root / "deleted-input.txt"
@@ -684,7 +815,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
                          old_outputs["coverage-summary.md"])
         self.assertEqual((self.root / "coverage.json").read_bytes(), old_outputs["coverage.json"])
-        self.assertEqual(self.backup_directories(), [])
+        self.assert_old_metadata_recovery_backup(result.stderr)
 
     def test_dirty_inputs_can_succeed_unchanged_and_record_matching_fingerprint(self):
         (self.root / "stable dirty input").write_text("unchanged", encoding="utf-8")

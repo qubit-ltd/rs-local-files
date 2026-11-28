@@ -80,7 +80,7 @@ def _excluded_source_path(relative: str) -> bool:
         output_parts = output_path.split("/")
         if parts[:len(output_parts)] == output_parts:
             return True
-    return relative == "coverage-provenance.log" or (
+    return relative == "coverage-provenance.log" or relative.startswith("coverage-provenance-failures/") or (
         len(parts) > 1 and parts[0].startswith(".coverage-provenance-backup-")
     )
 
@@ -329,7 +329,10 @@ def load_configuration(root: Path, *, test_mode: bool,
 
 
 def artifact_hashes(root: Path, required: list[str], log_path: Path) -> dict[str, str]:
-    paths = {relative for relative in required if (root / relative).is_file()}
+    missing = [relative for relative in required if not (root / relative).is_file()]
+    if missing:
+        raise RuntimeError("coverage reports missing: " + ", ".join(missing))
+    paths = set(required)
     html_root = root / "target/llvm-cov/html"
     paths.update(path.relative_to(root).as_posix() for path in html_root.rglob("*") if path.is_file())
     paths.add(log_path.relative_to(root).as_posix())
@@ -341,6 +344,34 @@ def artifact_hashes(root: Path, required: list[str], log_path: Path) -> dict[str
                 digest.update(chunk)
         digests[relative] = digest.hexdigest()
     return digests
+
+
+def validate_artifacts(root: Path, required: list[str], metadata: dict[str, Any],
+                       expected_head: str, env: dict[str, str]) -> None:
+    """Check the written manifest against this run and every current report byte."""
+    run = metadata.get("run", {})
+    git = metadata.get("git")
+    if not isinstance(git, dict) or git.get("head") != expected_head:
+        raise RuntimeError("coverage metadata commit SHA does not match the collected commit")
+    if env.get("GITHUB_RUN_ID"):
+        if run.get("kind") != "github-actions" or run.get("id") != env["GITHUB_RUN_ID"]:
+            raise RuntimeError("coverage metadata run ID does not match this workflow run")
+        if run.get("attempt") != env.get("GITHUB_RUN_ATTEMPT", "1"):
+            raise RuntimeError("coverage metadata run attempt does not match this workflow attempt")
+    elif run.get("kind") != "local":
+        raise RuntimeError("coverage metadata run identity does not match this local run")
+    hashes = metadata.get("artifact_sha256")
+    if not isinstance(hashes, dict) or not set(required).issubset(hashes):
+        raise RuntimeError("coverage metadata is missing required artifact hashes")
+    if metadata.get("artifacts") != sorted(hashes):
+        raise RuntimeError("coverage metadata artifact manifest does not match its hashes")
+    for relative, expected in hashes.items():
+        path = root / relative
+        if not path.is_file():
+            raise RuntimeError(f"coverage artifact listed in metadata is missing: {relative}")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if digest != expected:
+            raise RuntimeError(f"coverage artifact hash mismatch: {relative}")
 
 
 def configured_build_toolchain(root: Path) -> str:
@@ -364,7 +395,8 @@ def run_url(env: dict[str, str]) -> dict[str, str]:
         url = f"{server.rstrip('/')}/{repo}/actions/runs/{run_id}"
         if env.get("GITHUB_RUN_ATTEMPT"):
             url += f"/attempts/{env['GITHUB_RUN_ATTEMPT']}"
-        return {"kind": "github-actions", "url": url}
+        return {"kind": "github-actions", "url": url, "id": run_id,
+                "attempt": env.get("GITHUB_RUN_ATTEMPT", "1")}
     return {"kind": "local", "url": "local"}
 
 
@@ -377,7 +409,10 @@ def main() -> int:
     try:
         with output_root_lock(root):
             return _run_locked(options, root)
-    except RuntimeError as error:
+    except (RuntimeError, KeyboardInterrupt) as error:
+        if isinstance(error, KeyboardInterrupt):
+            print("coverage provenance: interrupted before collection setup completed", file=sys.stderr)
+            return 130
         print(f"coverage provenance: {error}", file=sys.stderr)
         return 2
 
@@ -389,7 +424,8 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
     coverage_command = os.environ.get("RLF_COVERAGE_COMMAND") if test_mode else None
     command = ([sys.executable, coverage_command] if coverage_command else
                [str(root / ".infra/bin/coverage.sh")]) + options.coverage_args
-    log_path = root / "coverage-provenance.log"
+    run_component = f"{os.environ.get('GITHUB_RUN_ID', 'local')}-{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
+    log_path = root / "coverage-provenance-failures" / run_component / "coverage-provenance.log"
     try:
         initial_source = capture_source_state(root)
         effective, config_digests = load_configuration(
@@ -401,6 +437,9 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
                 initial_source["config_sha256"] != config_digests or
                 git["head"] != initial_source["head"]):
             raise RuntimeError("coverage source changed during initial verification")
+    except KeyboardInterrupt:
+        print("coverage provenance: interrupted during setup", file=sys.stderr)
+        return 130
     except (OSError, RuntimeError) as error:
         print(f"coverage provenance: {error}", file=sys.stderr)
         return 2
@@ -422,7 +461,12 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
             if original.exists():
                 destination = backup / relative
                 destination.parent.mkdir(parents=True, exist_ok=True)
-                os.replace(original, destination)
+                try:
+                    os.replace(original, destination)
+                except (OSError, KeyboardInterrupt):
+                    if destination.exists() and not original.exists():
+                        existing.append(relative)
+                    raise
                 existing.append(relative)
         backup_complete = True
 
@@ -438,18 +482,35 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         env = os.environ.copy()
         if test_mode:
             env.pop("GITHUB_STEP_SUMMARY", None)
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("w", encoding="utf-8") as log:
             collection_started = True
-            result = subprocess.run(command, cwd=root, env=env, text=True,
-                                    stdout=log, stderr=subprocess.STDOUT, check=False)
+            collector = subprocess.Popen(command, cwd=root, env=env, text=True,
+                                          stdout=log, stderr=subprocess.STDOUT)
+            try:
+                result = subprocess.CompletedProcess(command, collector.wait())
+            except KeyboardInterrupt:
+                try:
+                    collector.terminate()
+                except KeyboardInterrupt:
+                    collector.kill()
+                while True:
+                    try:
+                        collector.wait()
+                        break
+                    except KeyboardInterrupt:
+                        collector.kill()
+                raise
         if result.returncode:
             raise RuntimeError(f"coverage command failed with exit code {result.returncode}")
         required = ["coverage-summary.md", "coverage.json", "lcov.info", "coverage.txt",
                     "coverage-badge.json", "ci-summary.json", "target/llvm-cov/html/index.html",
                     "target/llvm-cov/cobertura.xml"]
-        missing = [path for path in required if not (root / path).is_file()]
-        if missing:
-            raise RuntimeError("coverage reports missing: " + ", ".join(missing))
+        if os.environ.get("GITHUB_RUN_ID"):
+            run = {"kind": "github-actions", "id": os.environ["GITHUB_RUN_ID"],
+                   "attempt": os.environ.get("GITHUB_RUN_ATTEMPT", "1")}
+        else:
+            run = {"kind": "local"}
         host = next((line.removeprefix("host: ") for line in (rustc or "").splitlines()
                      if line.startswith("host: ")), platform.machine())
         with (root / "coverage-summary.md").open("a", encoding="utf-8") as summary:
@@ -473,10 +534,10 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
             "coverage": effective,
             "config_sha256": config_digests,
             "entrypoint": {"argv": command, "path": ".infra/bin/coverage.sh"},
-            "run": run_url(env),
+            "run": {**run, **run_url(env)},
             "artifacts": sorted(hashes),
             "artifact_sha256": hashes,
-            "log": "coverage-provenance.log",
+            "log": log_path.relative_to(root).as_posix(),
         }
         final_source = capture_source_state(root)
         changes = _source_difference(initial_source, final_source)
@@ -486,9 +547,12 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
             raise RuntimeError("coverage source changed during collection: " + ", ".join(changes))
         if final_source["fingerprint_sha256"] != metadata["source_verification"]["fingerprint_sha256"]:
             raise RuntimeError("coverage source changed during collection")
-        (root / "coverage-metadata.json").write_text(
-            json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    except (OSError, RuntimeError) as error:
+        metadata_path = root / "coverage-metadata.json"
+        metadata_path.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        written_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        validate_artifacts(root, required, written_metadata, git["head"], env)
+    except (OSError, RuntimeError, KeyboardInterrupt) as caught:
+        error = caught
         cleanup_errors: list[str] = []
         if collection_started:
             for relative in OUTPUTS:
@@ -500,17 +564,25 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
                         path.unlink()
                 except OSError as cleanup_error:
                     cleanup_errors.append(f"remove {path}: {cleanup_error}")
+                except KeyboardInterrupt:
+                    cleanup_errors.append(f"cleanup interrupted for {path}")
 
         restore_errors: list[str] = []
         restore_paths = existing if not collection_started else [
             relative for relative in existing if relative != "coverage-metadata.json"
         ]
+        rollback_interrupted = False
         for relative in restore_paths:
             source = backup / relative
             destination = root / relative
             try:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 os.replace(source, destination)
+            except KeyboardInterrupt:
+                rollback_interrupted = True
+                # A signal can arrive immediately after a successful rename.
+                if source.exists() and not destination.exists():
+                    restore_errors.append(f"restore interrupted for {source} to {destination}")
             except OSError as restore_error:
                 restore_errors.append(f"restore {source} to {destination}: {restore_error}")
 
@@ -518,7 +590,12 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         details = [f"coverage provenance: {phase} failed: {error}"]
         details.extend(cleanup_errors)
         details.extend(restore_errors)
-        if restore_errors:
+        if rollback_interrupted:
+            details.append("rollback was interrupted; inspect retained recovery files")
+        preserve_old_metadata = collection_started and "coverage-metadata.json" in existing
+        if preserve_old_metadata:
+            details.append(f"previous metadata retained in {backup / 'coverage-metadata.json'}")
+        if restore_errors or rollback_interrupted or preserve_old_metadata:
             details.append(f"recovery files retained in {backup}")
         else:
             try:
@@ -526,9 +603,11 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
             except OSError as cleanup_error:
                 details.append(f"remove backup directory {backup}: {cleanup_error}")
                 details.append(f"recovery files retained in {backup}")
-        if collection_started:
-            details.append("see coverage-provenance.log")
+        if collection_started and log_path.is_file():
+            details.append(f"failure log: {log_path.relative_to(root).as_posix()}")
         print("; ".join(details), file=sys.stderr)
+        if isinstance(error, KeyboardInterrupt):
+            return 130
         return result.returncode if result is not None and result.returncode else 1
 
     try:
