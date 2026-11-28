@@ -33,6 +33,13 @@ fn symlink_file(target: &Path, link: &Path) -> bool {
     }
 }
 
+fn report_symlink_fixture_skip(test_name: &str) {
+    eprintln!(
+        "SKIP {test_name} on {}: Windows file-symlink fixture could not be created",
+        std::env::consts::OS,
+    );
+}
+
 fn options(tree: bool, preserve_permissions: bool) -> LocalCopyOptions {
     let options = LocalCopyOptions::new();
     let options = if preserve_permissions {
@@ -98,6 +105,9 @@ fn test_native_host_copy_does_not_use_single_symlink_referent_permissions() {
     fs::write(&referent, b"referent").expect("referent should be written");
     set_readonly(&referent, true);
     if !symlink_file(Path::new("referent"), &source) {
+        report_symlink_fixture_skip(
+            "test_native_host_copy_does_not_use_single_symlink_referent_permissions",
+        );
         return;
     }
 
@@ -126,6 +136,9 @@ fn test_native_rooted_copy_does_not_use_single_symlink_referent_permissions() {
     fs::write(&referent, b"referent").expect("referent should be written");
     set_readonly(&referent, true);
     if !symlink_file(Path::new("referent"), &source) {
+        report_symlink_fixture_skip(
+            "test_native_rooted_copy_does_not_use_single_symlink_referent_permissions",
+        );
         return;
     }
 
@@ -159,6 +172,9 @@ fn test_native_host_copy_does_not_use_mixed_tree_symlink_referent_permissions() 
     fs::write(&source_referent, b"referent").expect("referent should be written");
     set_readonly(&source_referent, true);
     if !symlink_file(Path::new("referent"), &source_root.join("link")) {
+        report_symlink_fixture_skip(
+            "test_native_host_copy_does_not_use_mixed_tree_symlink_referent_permissions",
+        );
         return;
     }
 
@@ -200,6 +216,9 @@ fn test_native_rooted_copy_does_not_use_mixed_tree_symlink_referent_permissions(
     fs::write(&source_referent, b"referent").expect("referent should be written");
     set_readonly(&source_referent, true);
     if !symlink_file(Path::new("referent"), &source_root.join("link")) {
+        report_symlink_fixture_skip(
+            "test_native_rooted_copy_does_not_use_mixed_tree_symlink_referent_permissions",
+        );
         return;
     }
 

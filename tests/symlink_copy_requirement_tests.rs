@@ -38,6 +38,13 @@ fn symlink_file(target: &Path, link: &Path) -> bool {
     }
 }
 
+fn report_symlink_fixture_skip(test_name: &str) {
+    eprintln!(
+        "SKIP {test_name} on {}: Windows file-symlink fixture could not be created",
+        std::env::consts::OS,
+    );
+}
+
 fn assert_unsupported_link_permissions(error: &qubit_local_files::outcome::LocalCopyFailure) {
     assert_eq!(LocalFileErrorKind::RequirementNotMet, error.error().kind());
     assert_eq!(
@@ -53,6 +60,9 @@ fn test_host_copy_rejects_link_permissions_before_creating_parent() {
     let parent = directory.path().join("missing-parent");
     let target = parent.join("target-link");
     if !symlink_file(Path::new("retained-target"), &source) {
+        report_symlink_fixture_skip(
+            "test_host_copy_rejects_link_permissions_before_creating_parent",
+        );
         return;
     }
 
@@ -83,6 +93,9 @@ fn test_rooted_copy_rejects_link_permissions_before_creating_parent() {
     let parent = directory.path().join("missing-parent");
     let target = parent.join("target-link");
     if !symlink_file(Path::new("retained-target"), &source) {
+        report_symlink_fixture_skip(
+            "test_rooted_copy_rejects_link_permissions_before_creating_parent",
+        );
         return;
     }
 
