@@ -97,7 +97,8 @@ jobs:
   rust-ci:
     uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
     with:
-      # The shared verify jobs prepare sibling path dependencies; its other Cargo jobs do not.
+      # The reusable workflow's --only=verify command is routed by ci-check.sh
+      # to the four source suites; its other Cargo jobs remain separate.
       verify-os: '["ubuntu-latest", "windows-latest", "macos-latest"]'
       feature-test-os: '[]'
       cross-targets: '[]'
