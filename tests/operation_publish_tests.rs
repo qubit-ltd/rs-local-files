@@ -1921,6 +1921,107 @@ fn test_staged_tree_publish_rejects_handle_limit_before_admission() {
     assert!(!directory.path().join("insufficient-handles").exists());
 }
 
+#[test]
+fn test_staged_publish_rejects_below_private_handle_peak_before_stage_creation() {
+    use qubit_local_files::operation::LocalSubmitRejection;
+    use qubit_local_files::operation::publish::LocalStagedTreeFile;
+    use qubit_local_files::operation::publish::LocalStagedTreePublishRequest;
+    use qubit_local_files::options::LocalTempDirectoryOptions;
+    use qubit_local_files::options::LocalTreePublishOptions;
+
+    let directory = tempfile::tempdir().unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let executor = LocalIoExecutor::new(
+        manager.clone(),
+        LocalExecutionConfig {
+            max_open_handles: 4,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let filesystem = block_on(AsyncLocalFileSystem::host(executor)).unwrap();
+    let request = LocalStagedTreePublishRequest {
+        parent: directory.path().into(),
+        name: "below-handle-peak".into(),
+        stage_options: LocalTempDirectoryOptions::new(),
+        files: vec![LocalStagedTreeFile {
+            path: PathBuf::from("payload"),
+            bytes: b"payload".to_vec(),
+        }],
+        publish_options: LocalTreePublishOptions::new(),
+    };
+    let rejected = match filesystem
+        .submit_staged_tree_publish(
+            &manager,
+            Default::default(),
+            request,
+            LocalOperationOptions::default(),
+        ) {
+        Err(error) => error,
+        Ok(_) => panic!("private stage creation requires a five-handle peak reservation"),
+    };
+    assert_eq!(rejected.rejection(), LocalSubmitRejection::CapacityExceeded);
+    assert_eq!(rejected.into_request().files[0].bytes, b"payload");
+    assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn test_staged_publish_charges_caller_manifest_bytes_before_stage_creation() {
+    use qubit_local_files::directory::{LocalTreeEntry, LocalTreeValidationOptions};
+    use qubit_local_files::operation::LocalSubmitRejection;
+    use qubit_local_files::operation::publish::LocalStagedTreeFile;
+    use qubit_local_files::operation::publish::LocalStagedTreePublishRequest;
+    use qubit_local_files::options::LocalTempDirectoryOptions;
+    use qubit_local_files::options::LocalTreePublishOptions;
+
+    let directory = tempfile::tempdir().unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let filesystem = facade(&manager);
+    let make_request = |files| {
+        let mut exact = Vec::with_capacity(128);
+        exact.push(
+            LocalTreeEntry::new(
+                PathBuf::from("caller-manifest-entry-with-reserved-path-capacity"),
+                qubit_local_files::outcome::LocalFileKind::File,
+            )
+            .unwrap(),
+        );
+        LocalStagedTreePublishRequest {
+            parent: directory.path().into(),
+            name: "over-owned-bytes".into(),
+            stage_options: LocalTempDirectoryOptions::new(),
+            files,
+            publish_options: LocalTreePublishOptions::new().with_validation(
+                LocalTreeValidationOptions::new().with_exact_entries(exact),
+            ),
+        }
+    };
+
+    for files in [
+        Vec::new(),
+        vec![LocalStagedTreeFile {
+            path: PathBuf::from("payload"),
+            bytes: b"payload".to_vec(),
+        }],
+    ] {
+        let rejected = match filesystem
+            .submit_staged_tree_publish(
+                &manager,
+                Default::default(),
+                make_request(files),
+                LocalOperationOptions {
+                    max_owned_bytes: Some(64),
+                    ..LocalOperationOptions::default()
+                },
+            ) {
+            Err(error) => error,
+            Ok(_) => panic!("manifest allocation must be included in owned-byte admission"),
+        };
+        assert_eq!(rejected.rejection(), LocalSubmitRejection::CapacityExceeded);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn test_staged_recovery_retains_and_refunds_handle_quota_across_cleanup() {
@@ -1935,7 +2036,7 @@ fn test_staged_recovery_retains_and_refunds_handle_quota_across_cleanup() {
     let executor = LocalIoExecutor::new(
         manager.clone(),
         LocalExecutionConfig {
-            max_open_handles: 4,
+            max_open_handles: 5,
             ..LocalExecutionConfig::default()
         },
     )
@@ -2012,7 +2113,7 @@ fn test_successful_staged_publish_refunds_transient_and_root_handle_quota() {
     let executor = LocalIoExecutor::new(
         manager.clone(),
         LocalExecutionConfig {
-            max_open_handles: 3,
+            max_open_handles: 5,
             ..LocalExecutionConfig::default()
         },
     )
@@ -2118,7 +2219,7 @@ fn test_recovery_charges_retained_roots_and_rejects_over_remaining_quota() {
     let executor = LocalIoExecutor::new(
         manager.clone(),
         LocalExecutionConfig {
-            max_open_handles: 5,
+            max_open_handles: 8,
             ..LocalExecutionConfig::default()
         },
     )
@@ -2186,7 +2287,7 @@ fn test_recovery_charges_retained_roots_and_rejects_over_remaining_quota() {
     );
     let rejected = match excessive {
         Err(error) => error,
-        Ok(_) => panic!("three handles must reject when only one remains"),
+        Ok(_) => panic!("five handles must reject when fewer than five remain"),
     };
     assert_eq!(rejected.rejection(), LocalSubmitRejection::CapacityExceeded);
 
@@ -2369,7 +2470,7 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
     let executor = LocalIoExecutor::new(
         manager.clone(),
         LocalExecutionConfig {
-            max_open_handles: 5,
+            max_open_handles: 7,
             ..LocalExecutionConfig::default()
         },
     )
@@ -2429,7 +2530,7 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
             publish_request("publish-recovery-after-cleanup"),
             LocalOperationOptions::default(),
         )
-        .expect("Cleanup recovery retains two roots, leaving three handles available");
+        .expect("Cleanup recovery retains two roots, leaving five handles available");
     let publish_recovery = match publish_operation.wait_outcome().unwrap() {
         OperationOutcome::Failed(LocalStagedTreePublishError::Publish(error)) => {
             let (native, _disk) = error.into_parts();
@@ -2445,7 +2546,7 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
         LocalOperationOptions::default(),
     ) {
         Err(error) => error,
-        Ok(_) => panic!("three handles must reject with only one remaining"),
+        Ok(_) => panic!("five handles must reject with fewer than five remaining"),
     };
     assert_eq!(rejected.rejection(), LocalSubmitRejection::CapacityExceeded);
 

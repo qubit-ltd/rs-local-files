@@ -93,6 +93,11 @@ impl LocalTreeEntry {
         &self.relative_path
     }
 
+    /// Returns the backing capacity of the owned relative path.
+    pub(crate) fn relative_path_capacity(&self) -> usize {
+        self.relative_path.capacity()
+    }
+
     /// Returns the expected native entry kind.
     pub const fn kind(&self) -> LocalFileKind {
         self.kind

@@ -143,6 +143,10 @@ impl LocalTreeValidationOptions {
     pub(crate) fn exact_entries(&self) -> Option<&[LocalTreeEntry]> {
         self.exact_entries.as_deref()
     }
+    /// Returns the backing capacity of the caller-provided exact manifest.
+    pub(crate) fn exact_entries_capacity(&self) -> Option<usize> {
+        self.exact_entries.as_ref().map(Vec::capacity)
+    }
     /// Stores the async publisher's generated manifest without replacing the
     /// caller's independent exact-set constraint.
     ///
