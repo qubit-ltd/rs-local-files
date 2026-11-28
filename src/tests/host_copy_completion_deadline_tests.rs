@@ -37,7 +37,10 @@ fn host_copy_directory_deadline_fixture(
     (fixture, source, target)
 }
 
-fn copy_directory_with_deadline(source: &std::path::Path, target: &std::path::Path) -> crate::LocalCopyFailure {
+fn copy_directory_with_deadline(
+    source: &std::path::Path,
+    target: &std::path::Path,
+) -> crate::LocalCopyFailure {
     LocalFileSystem::host()
         .unwrap()
         .copy_with_options(
@@ -53,14 +56,25 @@ fn copy_directory_with_deadline(source: &std::path::Path, target: &std::path::Pa
 #[test]
 fn test_host_copy_directory_deadline_after_source_inspection_preserves_target() {
     let (_fixture, source, target) = host_copy_directory_deadline_fixture(true);
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyChildDirectorySourceInspected);
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyChildDirectorySourceInspected,
+    );
 
     let failure = copy_directory_with_deadline(&source, &target);
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
-    assert_eq!(Some(source.join("child").as_path()), failure.failed_source_path());
-    assert_eq!(Some(target.join("child").as_path()), failure.failed_target_path());
+    assert_eq!(
+        Some(source.join("child").as_path()),
+        failure.failed_source_path()
+    );
+    assert_eq!(
+        Some(target.join("child").as_path()),
+        failure.failed_target_path()
+    );
     assert_eq!(b"old", fs::read(target.join("child")).unwrap().as_slice());
     assert_eq!(0, failure.partial_stats().files());
     assert_eq!(0, failure.partial_stats().directories());
@@ -73,7 +87,8 @@ fn test_host_copy_deadline_after_path_resolution_prevents_parent_creation() {
     let source = root.join("source");
     let target = root.join("new-parent/target");
     fs::write(&source, b"source").unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyPathsResolved);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyPathsResolved);
 
     let failure = LocalFileSystem::host()
         .unwrap()
@@ -86,7 +101,10 @@ fn test_host_copy_deadline_after_path_resolution_prevents_parent_creation() {
         )
         .expect_err("expired path-resolution budget must stop before parent creation");
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
     assert!(!target.parent().unwrap().exists());
     assert!(source.exists());
@@ -103,7 +121,8 @@ fn test_host_copy_deadline_after_source_resolution_skips_target_resolution() {
         .filter(|component| matches!(component, std::path::Component::Normal(_)))
         .count();
     crate::test_support::reset_host_metadata_probe_counts();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopySourceResolved);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopySourceResolved);
 
     let failure = LocalFileSystem::host()
         .unwrap()
@@ -114,8 +133,14 @@ fn test_host_copy_deadline_after_source_resolution_skips_target_resolution() {
         )
         .expect_err("deadline after source resolution must prevent target resolution and copy");
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
-    assert_eq!(source_prefixes, crate::test_support::host_metadata_probe_counts().0);
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
+    assert_eq!(
+        source_prefixes,
+        crate::test_support::host_metadata_probe_counts().0
+    );
     assert!(!target.exists());
 }
 
@@ -125,7 +150,8 @@ fn test_host_copy_deadline_after_target_resolution_prevents_publication() {
     let source = fixture.path().join("source");
     let target = fixture.path().join("target");
     fs::write(&source, b"source").expect("source should exist");
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyTargetResolved);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyTargetResolved);
 
     let failure = LocalFileSystem::host()
         .unwrap()
@@ -136,7 +162,10 @@ fn test_host_copy_deadline_after_target_resolution_prevents_publication() {
         )
         .expect_err("deadline after target resolution must prevent publication");
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
     assert!(source.exists());
     assert!(!target.exists());
@@ -151,10 +180,17 @@ fn test_host_copy_rejects_unrepresentable_deadline_before_path_resolution() {
 
     let failure = LocalFileSystem::host()
         .unwrap()
-        .copy_with_options(&source, &target, &LocalCopyOptions::new().with_deadline(Duration::MAX))
+        .copy_with_options(
+            &source,
+            &target,
+            &LocalCopyOptions::new().with_deadline(Duration::MAX),
+        )
         .expect_err("an unrepresentable deadline must be rejected");
 
-    assert_eq!(std::io::ErrorKind::InvalidInput, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::InvalidInput,
+        failure.error().io_error_kind()
+    );
     assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
     assert!(source.exists());
     assert!(!target.exists());
@@ -166,7 +202,8 @@ fn test_host_delete_deadline_after_path_resolution_skips_initial_metadata() {
     let target = fixture.path().join("target");
     fs::create_dir(&target).unwrap();
     fs::write(target.join("child"), b"keep").unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostDeletePathResolved);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostDeletePathResolved);
 
     let failure = LocalFileSystem::host()
         .unwrap()
@@ -186,7 +223,8 @@ fn test_host_delete_deadline_after_path_resolution_skips_initial_metadata() {
 fn test_host_list_deadline_after_path_resolution_skips_directory_open() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
     fs::create_dir(fixture.path().join("target")).unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostListPathResolved);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostListPathResolved);
 
     let failure = LocalFileSystem::host()
         .unwrap()
@@ -205,7 +243,9 @@ fn test_host_copy_parent_preflight_deadline_prevents_parent_creation() {
     let source = fixture.path().join("source");
     let target = fixture.path().join("new-parent/child/target");
     fs::write(&source, b"source").unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyParentPreflightComplete);
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyParentPreflightComplete,
+    );
 
     let failure = LocalFileSystem::host()
         .unwrap()
@@ -218,18 +258,22 @@ fn test_host_copy_parent_preflight_deadline_prevents_parent_creation() {
         )
         .expect_err("deadline after parent preflight must prevent creation");
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
     assert!(!target.parent().unwrap().exists());
 }
 
 #[test]
-fn test_host_copy_parent_creation_deadline_reports_unchanged_target() {
+fn test_host_copy_parent_creation_deadline_reports_created_parent_effect() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
     let source = fixture.path().join("source");
     let target = fixture.path().join("new-parent/child/target");
     fs::write(&source, b"source").unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyParentCreated);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyParentCreated);
 
     let failure = LocalFileSystem::host()
         .unwrap()
@@ -242,10 +286,88 @@ fn test_host_copy_parent_creation_deadline_reports_unchanged_target() {
         )
         .expect_err("deadline after one parent creation must stop before the next");
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
-    assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
+    assert_eq!(
+        crate::LocalCopyFailureState::PartiallyPublished,
+        failure.state()
+    );
     assert!(fixture.path().join("new-parent").is_dir());
     assert!(!fixture.path().join("new-parent/child").exists());
+}
+
+#[test]
+fn test_host_copy_directory_parent_creation_deadline_reports_created_parent_effect() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let source = fixture.path().join("source");
+    let target = fixture.path().join("new-parent/child/target");
+    fs::create_dir(&source).unwrap();
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyParentCreated);
+
+    let failure = LocalFileSystem::host()
+        .unwrap()
+        .copy_with_options(
+            &source,
+            &target,
+            &LocalCopyOptions::new()
+                .with_create_parent()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after parent creation must report its side effect");
+
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
+    assert_eq!(
+        crate::LocalCopyFailureState::PartiallyPublished,
+        failure.state()
+    );
+    assert!(fixture.path().join("new-parent").is_dir());
+    assert!(!target.exists());
+    assert!(source.is_dir());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_host_copy_symlink_parent_creation_deadline_reports_created_parent_effect() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let source = fixture.path().join("source-link");
+    let target = fixture.path().join("new-parent/child/target");
+    symlink("stored-target", &source).unwrap();
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyParentCreated);
+
+    let failure = LocalFileSystem::host()
+        .unwrap()
+        .copy_with_options(
+            &source,
+            &target,
+            &LocalCopyOptions::new()
+                .with_create_parent()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after parent creation must report its side effect");
+
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
+    assert_eq!(
+        crate::LocalCopyFailureState::PartiallyPublished,
+        failure.state()
+    );
+    assert!(fixture.path().join("new-parent").is_dir());
+    assert!(!target.exists());
+    assert!(
+        fs::symlink_metadata(&source)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
 }
 
 #[cfg(unix)]
@@ -255,7 +377,8 @@ fn test_host_symlink_copy_deadline_after_kind_inspection_prevents_creation() {
     let source = fixture.path().join("source-link");
     let target = fixture.path().join("target-link");
     symlink("stored-target", &source).expect("source link should exist");
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostSymlinkKindInspected);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostSymlinkKindInspected);
 
     let failure = LocalFileSystem::host()
         .expect("host filesystem should open")
@@ -266,7 +389,10 @@ fn test_host_symlink_copy_deadline_after_kind_inspection_prevents_creation() {
         )
         .expect_err("deadline after source link inspection must prevent creation");
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
     assert!(!target.exists());
 }
@@ -279,7 +405,8 @@ fn test_host_tree_symlink_copy_deadline_after_kind_inspection_prevents_creation(
     let target = fixture.path().join("target-tree");
     fs::create_dir(&source).expect("source directory should exist");
     symlink("stored-target", source.join("child-link")).expect("source link should exist");
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostSymlinkKindInspected);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostSymlinkKindInspected);
 
     let failure = LocalFileSystem::host()
         .expect("host filesystem should open")
@@ -292,8 +419,14 @@ fn test_host_tree_symlink_copy_deadline_after_kind_inspection_prevents_creation(
         )
         .expect_err("deadline after recursive source link inspection must prevent creation");
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
-    assert_eq!(crate::LocalCopyFailureState::PartiallyPublished, failure.state());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
+    assert_eq!(
+        crate::LocalCopyFailureState::PartiallyPublished,
+        failure.state()
+    );
     assert!(target.is_dir());
     assert!(!target.join("child-link").exists());
 }
@@ -301,11 +434,16 @@ fn test_host_tree_symlink_copy_deadline_after_kind_inspection_prevents_creation(
 #[test]
 fn test_host_copy_directory_deadline_after_destination_inspection_preserves_target() {
     let (_fixture, source, target) = host_copy_directory_deadline_fixture(true);
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyDirectoryDestinationInspected);
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyDirectoryDestinationInspected,
+    );
 
     let failure = copy_directory_with_deadline(&source, &target);
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
     assert_eq!(b"old", fs::read(target.join("child")).unwrap().as_slice());
 }
@@ -313,11 +451,16 @@ fn test_host_copy_directory_deadline_after_destination_inspection_preserves_targ
 #[test]
 fn test_host_copy_directory_deadline_after_destination_reinspection_preserves_target() {
     let (_fixture, source, target) = host_copy_directory_deadline_fixture(true);
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyDirectoryDestinationReinspected);
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyDirectoryDestinationReinspected,
+    );
 
     let failure = copy_directory_with_deadline(&source, &target);
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
     assert_eq!(b"old", fs::read(target.join("child")).unwrap().as_slice());
 }
@@ -325,14 +468,28 @@ fn test_host_copy_directory_deadline_after_destination_reinspection_preserves_ta
 #[test]
 fn test_host_copy_directory_deadline_before_create_after_removal_is_partial() {
     let (_fixture, source, target) = host_copy_directory_deadline_fixture(true);
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyDirectoryBeforeCreate);
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyDirectoryBeforeCreate,
+    );
 
     let failure = copy_directory_with_deadline(&source, &target);
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
-    assert_eq!(crate::LocalCopyFailureState::PartiallyPublished, failure.state());
-    assert_eq!(Some(source.join("child").as_path()), failure.failed_source_path());
-    assert_eq!(Some(target.join("child").as_path()), failure.failed_target_path());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
+    assert_eq!(
+        crate::LocalCopyFailureState::PartiallyPublished,
+        failure.state()
+    );
+    assert_eq!(
+        Some(source.join("child").as_path()),
+        failure.failed_source_path()
+    );
+    assert_eq!(
+        Some(target.join("child").as_path()),
+        failure.failed_target_path()
+    );
     assert!(!target.join("child").exists());
     assert_eq!(0, failure.partial_stats().files());
 }
@@ -340,11 +497,16 @@ fn test_host_copy_directory_deadline_before_create_after_removal_is_partial() {
 #[test]
 fn test_host_copy_directory_deadline_before_create_without_prior_mutation_is_unchanged() {
     let (_fixture, source, target) = host_copy_directory_deadline_fixture(false);
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyDirectoryBeforeCreate);
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyDirectoryBeforeCreate,
+    );
 
     let failure = copy_directory_with_deadline(&source, &target);
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
     assert!(!target.join("child").exists());
 }
@@ -374,7 +536,8 @@ fn test_host_copy_deadline_after_staging_preserves_existing_target() {
     fs::create_dir(&target).unwrap();
     fs::write(source.join("item"), b"new").unwrap();
     fs::write(target.join("item"), b"old").unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyBeforeInstall);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyBeforeInstall);
 
     let failure = LocalFileSystem::host()
         .unwrap()
@@ -388,7 +551,10 @@ fn test_host_copy_deadline_after_staging_preserves_existing_target() {
         .expect_err("deadline before install must fail");
 
     assert_eq!(b"old", fs::read(target.join("item")).unwrap().as_slice());
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(0, failure.partial_stats().files());
     assert_eq!(0, failure.partial_stats().bytes());
     assert_eq!(
@@ -410,7 +576,8 @@ fn test_host_copy_deadline_after_data_eof_cleans_staging() {
     fs::create_dir(&target).unwrap();
     fs::write(source.join("item"), b"new").unwrap();
     fs::write(target.join("item"), b"old").unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyDataFinished);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyDataFinished);
 
     let failure = LocalFileSystem::host()
         .unwrap()
@@ -423,7 +590,10 @@ fn test_host_copy_deadline_after_data_eof_cleans_staging() {
         )
         .expect_err("deadline after data EOF must fail");
 
-    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
     assert_eq!(b"old", fs::read(target.join("item")).unwrap().as_slice());
     assert_eq!(
         vec!["item"],
@@ -442,7 +612,9 @@ fn test_host_copy_deadline_before_final_directory_metadata_stops_frame_finish() 
     let target = fixture.path().join("target");
     fs::create_dir(&source).unwrap();
     fs::create_dir(&target).unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyBeforeDirectoryMetadata);
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyBeforeDirectoryMetadata,
+    );
 
     let failure = copy_dir_all_with_paths(
         &source,
@@ -469,7 +641,8 @@ fn test_host_copy_deadline_after_conflict_directory_removal_is_partial() {
     fs::write(source.join("item"), b"new").unwrap();
     fs::create_dir(target.join("item")).unwrap();
     fs::write(target.join("item/old"), b"old").unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyAfterConflictRemoval);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyAfterConflictRemoval);
 
     let failure = copy_dir_all_with_paths(
         &source,
@@ -498,7 +671,9 @@ fn test_host_copy_deadline_after_published_child_keeps_partial_stats() {
     fs::create_dir(&source).unwrap();
     fs::create_dir(&target).unwrap();
     fs::write(source.join("item"), b"new").unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyBeforeDirectoryMetadata);
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyBeforeDirectoryMetadata,
+    );
 
     let failure = copy_dir_all_with_paths(
         &source,
@@ -522,7 +697,8 @@ fn test_host_copy_deadline_before_second_install_preserves_first_item_progress()
     fs::create_dir(&target).unwrap();
     fs::write(source.join("alpha"), b"one").unwrap();
     fs::write(source.join("omega"), b"two").unwrap();
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopySecondBeforeInstall);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopySecondBeforeInstall);
 
     let failure = copy_dir_all_with_paths(
         &source,

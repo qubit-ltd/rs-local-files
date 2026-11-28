@@ -140,7 +140,9 @@ pub(super) fn local_abort_cleanup_failure<W: Send + 'static>(
 /// # Parameters
 ///
 /// * `writer` - Native writer whose unpublished staging must be aborted.
-pub(super) fn abort_managed_file_writer(writer: &mut crate::LocalFileWriter) -> Result<(), LocalFileError> {
+pub(super) fn abort_managed_file_writer(
+    writer: &mut crate::LocalFileWriter,
+) -> Result<(), LocalFileError> {
     writer.abort().map(|_| ())
 }
 
@@ -184,8 +186,13 @@ pub(super) fn abort_managed_conditional_after_error<D: digest::Digest + Send + '
     resource: &ResourceRef<LocalManagedAbortResource<crate::LocalConditionalWriter<D>>>,
     cause: LocalFileError,
 ) -> LocalConditionalWriterCommandError<D> {
-    let mut native = resource.native.lock().unwrap_or_else(|error| error.into_inner());
-    let writer = native.as_mut().expect("managed conditional writer is available");
+    let mut native = resource
+        .native
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let writer = native
+        .as_mut()
+        .expect("managed conditional writer is available");
     match (resource.abort)(writer) {
         Ok(()) => {
             native.take();
@@ -219,8 +226,14 @@ pub(super) fn abort_managed_conditional_after_error<D: digest::Digest + Send + '
 pub(super) fn abort_managed_conditional_after_stop<D: digest::Digest + Send + 'static>(
     resource: &ResourceRef<LocalManagedAbortResource<crate::LocalConditionalWriter<D>>>,
     stop: StopReport,
-) -> OperationOutcome<crate::outcome::LocalConditionalWriteOutcome<D>, LocalConditionalWriterCommandError<D>> {
-    let mut native = resource.native.lock().unwrap_or_else(|error| error.into_inner());
+) -> OperationOutcome<
+    crate::outcome::LocalConditionalWriteOutcome<D>,
+    LocalConditionalWriterCommandError<D>,
+> {
+    let mut native = resource
+        .native
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let Some(writer) = native.as_mut() else {
         return OperationOutcome::Stopped(stop);
     };
@@ -248,12 +261,17 @@ pub(super) fn abort_managed_writer_after_error(
     observer: &LocalFactObserver,
     effect_already_recorded: bool,
 ) -> LocalWriterCommandError {
-    let mut native = resource.native.lock().unwrap_or_else(|error| error.into_inner());
+    let mut native = resource
+        .native
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let writer = native.as_mut().expect("managed writer is available");
     match writer.abort() {
         Ok(outcome) => {
             native.take();
-            if !effect_already_recorded && outcome.failure_state() == Some(crate::LocalWriteFailureState::Published) {
+            if !effect_already_recorded
+                && outcome.failure_state() == Some(crate::LocalWriteFailureState::Published)
+            {
                 record_writer_effect(
                     scope,
                     observer,
@@ -323,14 +341,19 @@ pub(super) fn abort_managed_writer_after_stop(
     observer: &LocalFactObserver,
     effect_already_recorded: bool,
 ) -> OperationOutcome<LocalWriteOutcome, LocalWriterCommandError> {
-    let mut native = resource.native.lock().unwrap_or_else(|error| error.into_inner());
+    let mut native = resource
+        .native
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let Some(writer) = native.as_mut() else {
         return OperationOutcome::Stopped(stop);
     };
     match writer.abort() {
         Ok(outcome) => {
             native.take();
-            if !effect_already_recorded && outcome.failure_state() == Some(crate::LocalWriteFailureState::Published) {
+            if !effect_already_recorded
+                && outcome.failure_state() == Some(crate::LocalWriteFailureState::Published)
+            {
                 record_writer_effect(
                     scope,
                     observer,
@@ -538,8 +561,12 @@ pub(super) fn stop_report(scope: &qubit_operation::OperationScope) -> Option<Sto
 pub(super) fn map_temp_worker_error(error: LocalTempCommandError) -> LocalTempWorkerCommandFailure {
     match error {
         LocalTempCommandError::Capacity => LocalTempWorkerCommandFailure::Capacity,
-        LocalTempCommandError::ResourceUnavailable => LocalTempWorkerCommandFailure::ResourceUnavailable,
-        LocalTempCommandError::UnsupportedKind => LocalTempWorkerCommandFailure::ResourceUnavailable,
+        LocalTempCommandError::ResourceUnavailable => {
+            LocalTempWorkerCommandFailure::ResourceUnavailable
+        }
+        LocalTempCommandError::UnsupportedKind => {
+            LocalTempWorkerCommandFailure::ResourceUnavailable
+        }
         LocalTempCommandError::Panicked => LocalTempWorkerCommandFailure::Panicked,
     }
 }
@@ -555,7 +582,10 @@ pub(super) fn map_temp_command_error(
     operation: crate::LocalFileOperation,
 ) -> LocalTempLifecycleError {
     if error == LocalTempCommandError::UnsupportedKind {
-        LocalTempLifecycleError::Unsupported(LocalFileError::new(crate::LocalFileErrorKind::Unsupported, operation))
+        LocalTempLifecycleError::Unsupported(LocalFileError::new(
+            crate::LocalFileErrorKind::Unsupported,
+            operation,
+        ))
     } else {
         LocalTempLifecycleError::Worker(map_temp_worker_error(error))
     }
@@ -621,7 +651,10 @@ pub(super) fn transition_temp_native(
                 Ok(sealed) => Ok((
                     Some(LocalTempNative::Sealed(sealed)),
                     (
-                        LocalTempLifecycleResult::Sealed(LocalReadLease::from_temp_access(&lease_access, false)),
+                        LocalTempLifecycleResult::Sealed(LocalReadLease::from_temp_access(
+                            &lease_access,
+                            false,
+                        )),
                         LocalPublicationState::NotPublished,
                         LocalDurabilityState::Unknown,
                     ),
@@ -638,26 +671,8 @@ pub(super) fn transition_temp_native(
                 }
             }
         }
-        (LocalTempNative::Directory(directory), LocalTempLifecycleCommand::Keep) => match directory.keep() {
-            Ok(outcome) => {
-                let durability = if outcome.durable() {
-                    LocalDurabilityState::Durable
-                } else {
-                    LocalDurabilityState::Unknown
-                };
-                Ok((
-                    None,
-                    (
-                        LocalTempLifecycleResult::Persisted(Box::new(outcome)),
-                        LocalPublicationState::Published,
-                        durability,
-                    ),
-                ))
-            }
-            Err(error) => Err(persist_failure(error, LocalTempNative::Directory)),
-        },
-        (LocalTempNative::Directory(directory), LocalTempLifecycleCommand::Persist { target, options }) => {
-            match directory.persist_with(&target, options) {
+        (LocalTempNative::Directory(directory), LocalTempLifecycleCommand::Keep) => {
+            match directory.keep() {
                 Ok(outcome) => {
                     let durability = if outcome.durable() {
                         LocalDurabilityState::Durable
@@ -676,6 +691,27 @@ pub(super) fn transition_temp_native(
                 Err(error) => Err(persist_failure(error, LocalTempNative::Directory)),
             }
         }
+        (
+            LocalTempNative::Directory(directory),
+            LocalTempLifecycleCommand::Persist { target, options },
+        ) => match directory.persist_with(&target, options) {
+            Ok(outcome) => {
+                let durability = if outcome.durable() {
+                    LocalDurabilityState::Durable
+                } else {
+                    LocalDurabilityState::Unknown
+                };
+                Ok((
+                    None,
+                    (
+                        LocalTempLifecycleResult::Persisted(Box::new(outcome)),
+                        LocalPublicationState::Published,
+                        durability,
+                    ),
+                ))
+            }
+            Err(error) => Err(persist_failure(error, LocalTempNative::Directory)),
+        },
         (native, LocalTempLifecycleCommand::Seal { .. }) => Err((
             native,
             LocalTempLifecycleError::Unsupported(LocalFileError::new(
@@ -748,9 +784,23 @@ pub(super) fn record_temp_failure(
                 LocalPublicationState::Unknown,
                 LocalDurabilityState::Unknown,
             ),
+            crate::outcome::LocalPersistFailureState::NotPublished
+                if failure.error.effect_state()
+                    == Some(crate::error::LocalFileEffectState::PartiallyApplied) =>
+            {
+                record_writer_effect(
+                    scope,
+                    observer,
+                    0,
+                    LocalPublicationState::NotPublished,
+                    LocalDurabilityState::Unknown,
+                );
+            }
             _ => {}
         },
-        LocalTempLifecycleError::Seal { .. } => record_stage_write(scope, observer, 0, EffectFact::Known),
+        LocalTempLifecycleError::Seal { .. } => {
+            record_stage_write(scope, observer, 0, EffectFact::Known)
+        }
         _ => {}
     }
 }
@@ -766,7 +816,10 @@ mod temp_error_mapping_tests {
     #[test]
     fn test_temp_worker_errors_map_to_stable_failures() {
         let cases = [
-            (LocalTempCommandError::Capacity, LocalTempWorkerCommandFailure::Capacity),
+            (
+                LocalTempCommandError::Capacity,
+                LocalTempWorkerCommandFailure::Capacity,
+            ),
             (
                 LocalTempCommandError::ResourceUnavailable,
                 LocalTempWorkerCommandFailure::ResourceUnavailable,
@@ -775,7 +828,10 @@ mod temp_error_mapping_tests {
                 LocalTempCommandError::UnsupportedKind,
                 LocalTempWorkerCommandFailure::ResourceUnavailable,
             ),
-            (LocalTempCommandError::Panicked, LocalTempWorkerCommandFailure::Panicked),
+            (
+                LocalTempCommandError::Panicked,
+                LocalTempWorkerCommandFailure::Panicked,
+            ),
         ];
 
         for (error, expected) in cases {
@@ -796,12 +852,18 @@ mod temp_error_mapping_tests {
         }
 
         let cases = [
-            (LocalTempCommandError::Capacity, LocalTempWorkerCommandFailure::Capacity),
+            (
+                LocalTempCommandError::Capacity,
+                LocalTempWorkerCommandFailure::Capacity,
+            ),
             (
                 LocalTempCommandError::ResourceUnavailable,
                 LocalTempWorkerCommandFailure::ResourceUnavailable,
             ),
-            (LocalTempCommandError::Panicked, LocalTempWorkerCommandFailure::Panicked),
+            (
+                LocalTempCommandError::Panicked,
+                LocalTempWorkerCommandFailure::Panicked,
+            ),
         ];
         for (error, expected) in cases {
             match map_temp_command_error(error, operation) {
@@ -844,7 +906,8 @@ mod managed_writer_abort_tests {
         std::fs::write(&path, b"existing").expect("append target");
         let readonly_file = File::open(&path).expect("read-only file handle");
         let manager = OperationManager::new(ManagerOptions::default()).expect("operation manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("I/O executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
+            .expect("I/O executor");
         let writer = crate::LocalFileWriter::new(
             PathBuf::from(&path),
             LocalFileWriterBackend::Append(readonly_file),
@@ -863,7 +926,9 @@ mod managed_writer_abort_tests {
                 let resource = reservation
                     .commit_with(
                         owner,
-                        LocalManagedAbortCleanup::<crate::LocalFileWriter>::new(executor.cleanup_executor()),
+                        LocalManagedAbortCleanup::<crate::LocalFileWriter>::new(
+                            executor.cleanup_executor(),
+                        ),
                     )
                     .expect("managed writer resource");
                 *resource.id.lock().expect("resource id lock") = Some(resource.id());
@@ -873,10 +938,22 @@ mod managed_writer_abort_tests {
                 let write_error = writer
                     .write(b"new bytes")
                     .expect_err("read-only append must reject writes");
-                let cause = LocalFileError::from_io(LocalFileOperation::Commit, Some(path.clone()), None, write_error);
+                let cause = LocalFileError::from_io(
+                    LocalFileOperation::Commit,
+                    Some(path.clone()),
+                    None,
+                    write_error,
+                );
                 drop(native);
 
-                let error = abort_managed_writer_after_error(&resource, cause, 0, &scope, &worker_observer, false);
+                let error = abort_managed_writer_after_error(
+                    &resource,
+                    cause,
+                    0,
+                    &scope,
+                    &worker_observer,
+                    false,
+                );
                 match error {
                     LocalWriterCommandError::Write {
                         cause,
@@ -887,14 +964,20 @@ mod managed_writer_abort_tests {
                     other => panic!("unexpected managed write error: {other:?}"),
                 }
                 assert!(resource.native.lock().expect("writer lock").is_none());
-                assert_eq!(std::fs::read(&path).expect("destination remains readable"), b"existing");
+                assert_eq!(
+                    std::fs::read(&path).expect("destination remains readable"),
+                    b"existing"
+                );
                 Ok::<_, ()>(())
             })
             .expect("operation submission");
 
         assert!(matches!(outcome, OperationOutcome::Succeeded(())));
         let facts = observer.snapshot();
-        assert_eq!(facts.publication, crate::operation::LocalPublicationState::NotPublished);
+        assert_eq!(
+            facts.publication,
+            crate::operation::LocalPublicationState::NotPublished
+        );
         assert_eq!(facts.modified_bytes, 0);
     }
 }
@@ -925,7 +1008,8 @@ mod abort_recovery_tests {
     fn test_writer_abort_preserves_outcomes_after_native_lock_poisoning() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
+            .expect("executor");
         let filesystem = LocalFileSystem::rooted(directory.path()).expect("rooted filesystem");
         let outcome = manager.run(Default::default(), move |scope| {
             let observer = LocalFactObserver::new();
@@ -956,7 +1040,12 @@ mod abort_recovery_tests {
             Ok::<(), ()>(())
         }).expect("run operation");
         assert!(matches!(outcome, OperationOutcome::Succeeded(())));
-        assert_eq!(std::fs::read_dir(directory.path()).expect("read directory").count(), 0);
+        assert_eq!(
+            std::fs::read_dir(directory.path())
+                .expect("read directory")
+                .count(),
+            0
+        );
     }
 
     #[cfg(all(feature = "digest", target_os = "linux"))]
@@ -964,7 +1053,8 @@ mod abort_recovery_tests {
     fn test_conditional_abort_preserves_outcomes_after_native_lock_poisoning() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
+            .expect("executor");
         let mut filesystem = LocalFileSystem::rooted(directory.path()).expect("rooted filesystem");
         filesystem
             .set_symlink_policy(crate::LocalSymlinkPolicy::Reject)
@@ -999,6 +1089,11 @@ mod abort_recovery_tests {
             Ok::<(), ()>(())
         }).expect("run operation");
         assert!(matches!(outcome, OperationOutcome::Succeeded(())));
-        assert_eq!(std::fs::read_dir(directory.path()).expect("read directory").count(), 0);
+        assert_eq!(
+            std::fs::read_dir(directory.path())
+                .expect("read directory")
+                .count(),
+            0
+        );
     }
 }
