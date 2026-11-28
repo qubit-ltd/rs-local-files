@@ -14,4 +14,11 @@ if [[ -f "$worker_package" ]] && grep -Eq '"build:test-worker"[[:space:]]*:' "$w
     )
 fi
 
+# rs-infra-ci's built-in `verify` task also runs the package suite. Route the
+# reusable hosted workflow's supported verify selector through the project
+# source-verification adapter instead.
+if [[ $# -eq 1 && "$1" == "--only=verify" ]]; then
+    exec "$project_root/.infra/project-ci-check.local.sh"
+fi
+
 exec "$project_root/.infra/bootstrap.sh" .infra/bin/ci-check.sh "$@"
