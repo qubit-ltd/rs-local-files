@@ -85,33 +85,6 @@ pub(crate) fn rooted_metadata(metadata: crate::rooted::Metadata) -> LocalFileMet
     )
 }
 
-/// Reports whether a rooted destination currently names a real directory.
-///
-/// # Parameters
-///
-/// * `root` - Open directory capability used for descriptor-relative lookup.
-/// * `path` - Validated descendant to inspect without following its final link.
-///
-/// # Returns
-///
-/// `true` only when the current entry is a directory; an absent entry returns
-/// `false`.
-///
-/// # Errors
-///
-/// Returns native metadata errors other than an absent final entry, preserving
-/// the operating-system error for the caller to add operation context.
-pub(crate) fn rooted_destination_is_directory(
-    root: &crate::rooted::Root,
-    path: &crate::local::LocalRelativePath,
-) -> io::Result<bool> {
-    match root.symlink_metadata(path) {
-        Ok(metadata) => Ok(metadata.kind() == crate::rooted::EntryKind::Directory),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
-    }
-}
-
 /// Validates an optional rooted temporary-resource parent.
 ///
 /// # Parameters

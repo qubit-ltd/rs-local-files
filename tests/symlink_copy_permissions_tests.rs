@@ -8,7 +8,7 @@
 
 //! Native no-follow observations for symbolic-link metadata during copy.
 
-#![cfg(any(target_os = "macos", windows))]
+#![cfg(any(unix, windows))]
 
 use std::fs;
 use std::path::Path;
@@ -33,17 +33,27 @@ fn symlink_file(target: &Path, link: &Path) -> bool {
     }
 }
 
-fn options(tree: bool) -> LocalCopyOptions {
-    let options = LocalCopyOptions::new().with_metadata_preservation(LocalMetadataPreservePolicy::Permissions);
-    if tree { options.with_tree_source() } else { options }
+fn options(tree: bool, preserve_permissions: bool) -> LocalCopyOptions {
+    let options = LocalCopyOptions::new();
+    let options = if preserve_permissions {
+        options.with_metadata_preservation(LocalMetadataPreservePolicy::Permissions)
+    } else {
+        options
+    };
+    if tree {
+        options.with_tree_source()
+    } else {
+        options
+    }
 }
 
 fn assert_link_observation(source: &Path, target: &Path, referent: &Path) {
-    let source_metadata =
-        fs::symlink_metadata(source).expect("source link metadata should be observed without following");
-    let target_metadata =
-        fs::symlink_metadata(target).expect("target link metadata should be observed without following");
-    let referent_metadata = fs::metadata(referent).expect("referent metadata should be observed with following");
+    let source_metadata = fs::symlink_metadata(source)
+        .expect("source link metadata should be observed without following");
+    let target_metadata = fs::symlink_metadata(target)
+        .expect("target link metadata should be observed without following");
+    let referent_metadata =
+        fs::metadata(referent).expect("referent metadata should be observed with following");
     assert!(source_metadata.file_type().is_symlink());
     assert!(target_metadata.file_type().is_symlink());
     assert!(!referent_metadata.file_type().is_symlink());
@@ -53,7 +63,10 @@ fn assert_link_observation(source: &Path, target: &Path, referent: &Path) {
         referent_metadata.permissions().readonly(),
         "source link metadata must differ from the read-only referent",
     );
-    assert_eq!(fs::read_link(source).unwrap(), fs::read_link(target).unwrap());
+    assert_eq!(
+        fs::read_link(source).unwrap(),
+        fs::read_link(target).unwrap()
+    );
     assert_eq!(b"referent", fs::read(referent).unwrap().as_slice());
     eprintln!(
         "no-follow readonly observations: source={}, target={}, referent={}",
@@ -84,14 +97,13 @@ fn test_native_host_copy_does_not_use_single_symlink_referent_permissions() {
     let target = directory.path().join("target-link");
     fs::write(&referent, b"referent").expect("referent should be written");
     set_readonly(&referent, true);
-    assert!(
-        symlink_file(Path::new("referent"), &source),
-        "file symlink fixture should be available"
-    );
+    if !symlink_file(Path::new("referent"), &source) {
+        return;
+    }
 
     let outcome = LocalFileSystem::host()
         .expect("Host filesystem should open")
-        .copy_with_options(&source, &target, &options(false))
+        .copy_with_options(&source, &target, &options(false, false))
         .expect("Host should copy the link entry");
 
     eprintln!(
@@ -113,14 +125,17 @@ fn test_native_rooted_copy_does_not_use_single_symlink_referent_permissions() {
     let target = directory.path().join("target-link");
     fs::write(&referent, b"referent").expect("referent should be written");
     set_readonly(&referent, true);
-    assert!(
-        symlink_file(Path::new("referent"), &source),
-        "file symlink fixture should be available"
-    );
+    if !symlink_file(Path::new("referent"), &source) {
+        return;
+    }
 
     let outcome = LocalFileSystem::rooted(directory.path())
         .expect("Rooted filesystem should open")
-        .copy_with_options(Path::new("/source-link"), Path::new("/target-link"), &options(false))
+        .copy_with_options(
+            Path::new("/source-link"),
+            Path::new("/target-link"),
+            &options(false, false),
+        )
         .expect("Rooted should copy the link entry");
 
     eprintln!(
@@ -143,14 +158,13 @@ fn test_native_host_copy_does_not_use_mixed_tree_symlink_referent_permissions() 
     let source_referent = source_root.join("referent");
     fs::write(&source_referent, b"referent").expect("referent should be written");
     set_readonly(&source_referent, true);
-    assert!(
-        symlink_file(Path::new("referent"), &source_root.join("link")),
-        "file symlink fixture should be available"
-    );
+    if !symlink_file(Path::new("referent"), &source_root.join("link")) {
+        return;
+    }
 
     let outcome = LocalFileSystem::host()
         .expect("Host filesystem should open")
-        .copy_with_options(&source_root, &target_root, &options(true))
+        .copy_with_options(&source_root, &target_root, &options(true, true))
         .expect("Host should copy the mixed tree");
 
     eprintln!(
@@ -162,6 +176,13 @@ fn test_native_host_copy_does_not_use_mixed_tree_symlink_referent_permissions() 
         &source_root.join("link"),
         &target_root.join("link"),
         &target_root.join("referent"),
+    );
+    assert!(
+        fs::metadata(target_root.join("referent"))
+            .expect("copied regular file metadata")
+            .permissions()
+            .readonly(),
+        "mixed-tree copy still preserves permissions for ordinary files",
     );
     set_readonly(&source_referent, false);
     set_readonly(&target_root.join("referent"), false);
@@ -178,14 +199,17 @@ fn test_native_rooted_copy_does_not_use_mixed_tree_symlink_referent_permissions(
     let source_referent = source_root.join("referent");
     fs::write(&source_referent, b"referent").expect("referent should be written");
     set_readonly(&source_referent, true);
-    assert!(
-        symlink_file(Path::new("referent"), &source_root.join("link")),
-        "file symlink fixture should be available"
-    );
+    if !symlink_file(Path::new("referent"), &source_root.join("link")) {
+        return;
+    }
 
     let outcome = LocalFileSystem::rooted(directory.path())
         .expect("Rooted filesystem should open")
-        .copy_with_options(Path::new("/source"), Path::new("/target"), &options(true))
+        .copy_with_options(
+            Path::new("/source"),
+            Path::new("/target"),
+            &options(true, true),
+        )
         .expect("Rooted should copy the mixed tree");
 
     eprintln!(
@@ -197,6 +221,13 @@ fn test_native_rooted_copy_does_not_use_mixed_tree_symlink_referent_permissions(
         &source_root.join("link"),
         &target_root.join("link"),
         &target_root.join("referent"),
+    );
+    assert!(
+        fs::metadata(target_root.join("referent"))
+            .expect("copied regular file metadata")
+            .permissions()
+            .readonly(),
+        "mixed-tree copy still preserves permissions for ordinary files",
     );
     set_readonly(&source_referent, false);
     set_readonly(&target_root.join("referent"), false);

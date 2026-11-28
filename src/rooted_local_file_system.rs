@@ -44,7 +44,6 @@ pub(super) use std::path::Path;
 pub(super) use std::path::PathBuf;
 pub(super) use std::sync::Arc;
 
-pub(crate) use path_support::rooted_destination_is_directory;
 pub(crate) use path_support::rooted_io_error;
 pub(crate) use path_support::rooted_metadata;
 pub(crate) use path_support::rooted_path;

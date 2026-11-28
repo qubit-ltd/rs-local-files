@@ -76,7 +76,9 @@ pub(super) fn copy_symlink(
     };
     let action = decide_copy_destination(
         false,
-        destination_metadata.as_ref().map(|_| destination_is_directory),
+        destination_metadata
+            .as_ref()
+            .map(|_| destination_is_directory),
         options.conflict_policy(),
         options.type_conflict_policy(),
     );
@@ -92,10 +94,30 @@ pub(super) fn copy_symlink(
             ));
         }
     };
+    if options.source_mode() != crate::LocalCopySourceMode::Tree
+        && options.preserves_permissions()
+        && crate::local::copy_metadata_guarantee_unavailable(
+            crate::LocalFileKind::Symlink,
+            crate::LocalMetadataPreservePolicy::Permissions,
+        )
+    {
+        return Err(error(
+            Stage::InspectSourceEntry,
+            source,
+            destination,
+            statistics,
+            io::Error::new(
+                ErrorKind::Unsupported,
+                "portable permission metadata cannot be preserved for a symbolic-link source",
+            ),
+        )
+        .with_local_kind(crate::LocalFileErrorKind::RequirementNotMet));
+    }
     let replaced_existing = action == CopyDestinationAction::Replace;
     match action {
         CopyDestinationAction::Skip => {
-            statistics.skipped = checked_add(statistics.skipped, 1, source, destination, statistics)?;
+            statistics.skipped =
+                checked_add(statistics.skipped, 1, source, destination, statistics)?;
             return Ok(statistics);
         }
         CopyDestinationAction::Replace => {}
@@ -128,7 +150,15 @@ pub(super) fn copy_symlink(
     #[cfg(windows)]
     let targets_directory = root
         .symlink_targets_directory(source)
-        .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
+        .map_err(|source_error| {
+            error(
+                Stage::InspectSourceEntry,
+                source,
+                destination,
+                statistics,
+                source_error,
+            )
+        })?;
     #[cfg(not(windows))]
     let targets_directory = false;
     #[cfg(test)]
@@ -165,14 +195,26 @@ pub(super) fn copy_symlink(
                 })?;
         } else {
             root.remove_file(destination).map_err(|source_error| {
-                error(Stage::PrepareDestination, source, destination, statistics, source_error)
+                error(
+                    Stage::PrepareDestination,
+                    source,
+                    destination,
+                    statistics,
+                    source_error,
+                )
             })?;
         }
         destination_removed = true;
     }
     if let Err(source_error) = budget.check_deadline() {
         return Err(mark_partial_after_removal(
-            error(Stage::PrepareDestination, source, destination, statistics, source_error),
+            error(
+                Stage::PrepareDestination,
+                source,
+                destination,
+                statistics,
+                source_error,
+            ),
             destination_removed,
         ));
     }
@@ -192,7 +234,8 @@ pub(super) fn copy_symlink(
     statistics.files = files;
     statistics.symlinks = symlinks;
     if destination_metadata.is_some() {
-        statistics.overwritten = checked_add(statistics.overwritten, 1, source, destination, statistics)?;
+        statistics.overwritten =
+            checked_add(statistics.overwritten, 1, source, destination, statistics)?;
     }
     statistics.non_atomic_publication = true;
     statistics.files_durable = false;
@@ -208,9 +251,14 @@ pub(super) fn copy_symlink(
 ///   failed.
 /// - `replaced_existing`: Indicates whether the previous destination was
 ///   removed before publication was attempted.
-fn publication_failure_stage(state: RootedSymlinkCreateFailureState, replaced_existing: bool) -> Stage {
+fn publication_failure_stage(
+    state: RootedSymlinkCreateFailureState,
+    replaced_existing: bool,
+) -> Stage {
     match state {
-        RootedSymlinkCreateFailureState::Unchanged if replaced_existing => Stage::PublishSymlinkPartially,
+        RootedSymlinkCreateFailureState::Unchanged if replaced_existing => {
+            Stage::PublishSymlinkPartially
+        }
         RootedSymlinkCreateFailureState::Unchanged => Stage::PublishSymlinkUnchanged,
         #[cfg(windows)]
         RootedSymlinkCreateFailureState::PartiallyPublished => Stage::PublishSymlinkPartially,

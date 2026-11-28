@@ -6,11 +6,13 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-#![cfg(unix)]
+#![cfg(any(unix, windows))]
 
 use std::fs;
-use std::os::unix::fs as unix_fs;
 use std::path::Path;
+
+#[cfg(windows)]
+mod support;
 
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::error::LocalFileErrorKind;
@@ -22,6 +24,18 @@ fn options() -> LocalCopyOptions {
     LocalCopyOptions::new()
         .with_metadata_preservation(LocalMetadataPreservePolicy::Permissions)
         .with_create_parent()
+}
+
+fn symlink_file(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).expect("source symlink");
+        true
+    }
+    #[cfg(windows)]
+    {
+        support::windows_symlink::create_file_link(target, link)
+    }
 }
 
 fn assert_unsupported_link_permissions(error: &qubit_local_files::outcome::LocalCopyFailure) {
@@ -38,7 +52,9 @@ fn test_host_copy_rejects_link_permissions_before_creating_parent() {
     let source = directory.path().join("source-link");
     let parent = directory.path().join("missing-parent");
     let target = parent.join("target-link");
-    unix_fs::symlink("retained-target", &source).expect("source symlink");
+    if !symlink_file(Path::new("retained-target"), &source) {
+        return;
+    }
 
     let error = LocalFileSystem::host()
         .expect("Host filesystem")
@@ -66,7 +82,9 @@ fn test_rooted_copy_rejects_link_permissions_before_creating_parent() {
     let source = directory.path().join("source-link");
     let parent = directory.path().join("missing-parent");
     let target = parent.join("target-link");
-    unix_fs::symlink("retained-target", &source).expect("source symlink");
+    if !symlink_file(Path::new("retained-target"), &source) {
+        return;
+    }
 
     let error = LocalFileSystem::rooted(directory.path())
         .expect("Rooted filesystem")
