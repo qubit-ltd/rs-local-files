@@ -396,6 +396,52 @@ mod recovery_ownership_tests {
     }
 
     #[test]
+    fn test_partial_creation_keeps_handle_quota_until_both_owners_are_released() {
+        let scratch = tempdir().expect("scratch");
+        let parent = parent(scratch.path());
+        let (owner, _) = retained(&parent);
+        let mut error = LocalTreeCreateError::new(
+            cause(scratch.path()),
+            Some(stage(&parent)),
+            vec![owner],
+            LocalTreeMutationState::Started,
+        );
+        let quota = std::sync::Arc::new(());
+        let reservation = std::sync::Arc::downgrade(&quota);
+        assert_eq!(4, error.retain_handle_quota(quota));
+
+        let (_, stage, retained) = error.into_parts();
+        assert_eq!(2, reservation.strong_count());
+        stage.expect("stage").cleanup().expect("clean stage");
+        assert_eq!(1, reservation.strong_count());
+        drop(retained);
+        assert!(reservation.upgrade().is_none());
+    }
+
+    #[test]
+    fn test_partial_creation_keeps_handle_quota_when_retained_owner_releases_first() {
+        let scratch = tempdir().expect("scratch");
+        let parent = parent(scratch.path());
+        let (owner, _) = retained(&parent);
+        let mut error = LocalTreeCreateError::new(
+            cause(scratch.path()),
+            Some(stage(&parent)),
+            vec![owner],
+            LocalTreeMutationState::Started,
+        );
+        let quota = std::sync::Arc::new(());
+        let reservation = std::sync::Arc::downgrade(&quota);
+        assert_eq!(4, error.retain_handle_quota(quota));
+
+        let (_, stage, mut retained) = error.into_parts();
+        assert_eq!(2, reservation.strong_count());
+        drop(retained.pop().expect("independent retained owner"));
+        assert_eq!(1, reservation.strong_count());
+        stage.expect("stage").cleanup().expect("clean stage");
+        assert!(reservation.upgrade().is_none());
+    }
+
+    #[test]
     fn test_publish_extracting_retained_owners_drops_unextracted_stage_only() {
         let scratch = tempdir().expect("scratch");
         let parent = parent(scratch.path());

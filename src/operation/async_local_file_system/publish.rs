@@ -417,16 +417,58 @@ impl AsyncLocalFileSystem {
             (Some(base), true) => base.join(&request.parent),
             _ => request.parent.clone(),
         };
-        let owned_bytes = request
+        let mut owned_bytes = request
             .files
             .capacity()
-            .saturating_mul(std::mem::size_of::<LocalStagedTreeFile>())
-            .saturating_add(request.parent.as_os_str().len())
-            .saturating_add(request.name.len())
-            .saturating_add(request.files.iter().fold(0usize, |sum, file| {
-                sum.saturating_add(file.bytes.capacity())
-                    .saturating_add(file.path.as_os_str().len())
-            }));
+            .checked_mul(std::mem::size_of::<LocalStagedTreeFile>())
+            .and_then(|bytes| bytes.checked_add(parent_path.capacity()))
+            .and_then(|bytes| bytes.checked_add(request.parent.capacity()))
+            .and_then(|bytes| bytes.checked_add(request.name.capacity()));
+        for file in &request.files {
+            owned_bytes = owned_bytes
+                .and_then(|bytes| bytes.checked_add(file.bytes.capacity()))
+                .and_then(|bytes| bytes.checked_add(file.path.capacity()));
+        }
+        // The generated manifest is allocated while the request and caller's
+        // exact manifest are still alive. Account for its entry backing and
+        // path copies before admission, as well as copies made while building
+        // the validation options.
+        let generated_manifest_bytes = request
+            .files
+            .len()
+            .checked_mul(std::mem::size_of::<crate::directory::LocalTreeEntry>())
+            .and_then(|bytes| {
+                request.files.iter().try_fold(bytes, |total, file| {
+                    total.checked_add(file.path.capacity().checked_mul(2)?)
+                })
+            });
+        owned_bytes = owned_bytes.and_then(|bytes| bytes.checked_add(generated_manifest_bytes?));
+        if let Some(exact_entries) = request
+            .publish_options
+            .validation()
+            .and_then(crate::directory::LocalTreeValidationOptions::exact_entries)
+        {
+            let exact_capacity = request
+                .publish_options
+                .validation()
+                .and_then(crate::directory::LocalTreeValidationOptions::exact_entries_capacity)
+                .unwrap_or_default();
+            let exact_bytes = exact_capacity
+                .checked_mul(std::mem::size_of::<crate::directory::LocalTreeEntry>())
+                .and_then(|bytes| {
+                    exact_entries.iter().try_fold(bytes, |total, entry| {
+                        total.checked_add(entry.relative_path_capacity())
+                    })
+                })
+                .and_then(|bytes| bytes.checked_mul(3));
+            owned_bytes = owned_bytes.and_then(|bytes| bytes.checked_add(exact_bytes?));
+        }
+        let Some(owned_bytes) = owned_bytes else {
+            return Err(LocalSubmitError::new(
+                request,
+                super::super::LocalSubmitRejection::CapacityExceeded,
+            ));
+        };
         let disk_bytes = request.files.iter().fold(0u64, |sum, file| {
             sum.saturating_add(u64::try_from(file.bytes.len()).unwrap_or(u64::MAX))
         });
@@ -441,7 +483,9 @@ impl AsyncLocalFileSystem {
         // The peak includes the parent and stage roots plus one transient
         // validation handle; access mutation may instead retain every staged
         // entry and the additional Windows root handle.
-        let required_handles = 2_usize.saturating_add(extra_handles).max(3);
+        // Private creation uses a root and parent authority plus transient
+        // clone/create/verification handles; five is its minimum peak.
+        let required_handles = 2_usize.saturating_add(extra_handles).max(5);
         let handle_limit = limits
             .max_open_handles
             .unwrap_or(self.executor.inner.config.max_open_handles);
