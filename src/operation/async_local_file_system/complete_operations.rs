@@ -678,15 +678,22 @@ impl AsyncLocalFileSystem {
     }
     /// Submits a complete copy while retaining its structured partial failure.
     ///
-    /// Admission reserves `2 + max_open_directories.unwrap_or(1)` native
-    /// handles in one request, using saturating addition. The default is three
-    /// handles, including for an ordinary file copy. A per-operation handle
-    /// limit below that value or an executor whose shared handle pool currently
-    /// has fewer available slots rejects submission with
+    /// Admission and traversal use the same effective directory-reader limit:
+    /// `max_open_directories.unwrap_or(1)`. Admission reserves that limit plus
+    /// two native handles for the source and destination, using saturating
+    /// addition. The default is three handles, including for an ordinary file
+    /// copy.
+    /// A per-operation handle limit below the required value or an executor
+    /// whose shared handle pool currently has fewer available slots rejects
+    /// submission with
     /// [`LocalSubmitRejection::CapacityExceeded`]. The rejected request remains
-    /// available from the returned error. Increase the configured limit when
-    /// it is too small; when other operations hold the shared slots, wait for
-    /// them to release those handles and retry.
+    /// available from the returned error. Once admitted, a nested tree can
+    /// still exhaust its directory-reader limit during traversal. That produces
+    /// a typed partial copy failure; inspect the failure state, operation facts,
+    /// and destination tree to determine what changed. Set the copy reader limit
+    /// to cover its active directory depth and provide the corresponding
+    /// per-operation handle limit. Shared-pool admission failures instead occur
+    /// before traversal; retry after other operations release their handles.
     ///
     /// # Parameters
     /// - `manager` — operation manager that owns the admission scope.
@@ -708,7 +715,8 @@ impl AsyncLocalFileSystem {
     > {
         let source = bind_host_path(&self.host_base, &request.source);
         let destination = bind_host_path(&self.host_base, &request.destination);
-        let required_handles = 2_usize.saturating_add(request.options.max_open_directories().unwrap_or(1));
+        let effective_directory_readers = request.options.max_open_directories().unwrap_or(1);
+        let required_handles = 2_usize.saturating_add(effective_directory_readers);
         let filesystem = self.filesystem.clone();
         self.submit_owned(
             manager,
@@ -727,11 +735,9 @@ impl AsyncLocalFileSystem {
                 if let Some(stopped) = stop_outcome(scope) {
                     return stopped;
                 }
-                let options = if request.options.max_open_directories().is_none() {
-                    request.options.with_max_open_directories(1)
-                } else {
-                    request.options
-                };
+                let options = request
+                    .options
+                    .with_max_open_directories(effective_directory_readers);
                 match filesystem.copy_with_options(&source, &destination, &options) {
                     Ok(outcome) => {
                         let stats = outcome.stats();

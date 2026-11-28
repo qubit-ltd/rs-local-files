@@ -1836,8 +1836,9 @@ mod tests {
             nested.push("d".repeat(100));
             std::fs::create_dir(&nested).unwrap();
         }
-        for index in 0..100 {
-            std::fs::write(nested.join(format!("entry-{index:03}")), b"x").unwrap();
+        let expected: Vec<_> = (0..100).map(|index| format!("entry-{index:03}")).collect();
+        for name in &expected {
+            std::fs::write(nested.join(name), b"x").unwrap();
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -1877,7 +1878,11 @@ mod tests {
         ))
         .unwrap()
         .expect("first batch contains entries");
-        let mut delivered_entries = first.len();
+        let first_encoded_bytes: usize = first
+            .iter()
+            .map(|path| path.as_os_str().as_encoded_bytes().len())
+            .sum();
+        let mut delivered_paths = first;
         let mut request_id = 94;
         while let Some(batch) = block_on(poll_batch(
             &driver,
@@ -1887,7 +1892,7 @@ mod tests {
         ))
         .unwrap()
         {
-            delivered_entries += batch.len();
+            delivered_paths.extend(batch);
             request_id += 1;
         }
         stop_driver(&driver);
@@ -1895,6 +1900,11 @@ mod tests {
         assert!(observation.batch_entries > 0);
         assert!(observation.batch_entries < crate::operation::stream::LOCAL_WALK_BATCH_ENTRIES);
         assert!(observation.batch_bytes > 0);
+        assert_eq!(
+            observation.batch_bytes, first_encoded_bytes,
+            "reported batch bytes count encoded paths, not requests"
+        );
+        assert!(observation.batch_bytes < byte_limit, "ordinary batch must fit the 4,096-byte request");
         assert!(
             observation.batch_bytes <= crate::operation::stream::LOCAL_WALK_BATCH_BYTES,
             "returned batch has {} encoded bytes",
@@ -1902,10 +1912,14 @@ mod tests {
         );
         assert!(observation.lookahead_bytes > 0, "fixture must retain one deferred path");
         assert!(observation.lookahead_bytes <= crate::operation::stream::LOCAL_WALK_BATCH_BYTES);
+        let mut delivered_names: Vec<_> = delivered_paths
+            .iter()
+            .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        delivered_names.sort();
         assert_eq!(
-            delivered_entries,
-            100,
-            "deferred lookahead must be delivered once"
+            delivered_names, expected,
+            "every expected path, including lookahead, is delivered exactly once"
         );
     }
 
