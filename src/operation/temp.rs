@@ -167,6 +167,49 @@ fn create_temp_caught<T>(
     }
 }
 
+#[cfg(test)]
+mod create_fault {
+    use std::path::Path;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::sync::OnceLock;
+
+    use crate::error::LocalFileOperation;
+
+    static PANIC_ONCE: OnceLock<Mutex<Vec<(PathBuf, LocalFileOperation)>>> = OnceLock::new();
+
+    pub(super) fn arm(parent: &Path, operation: LocalFileOperation) {
+        PANIC_ONCE
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push((parent.to_path_buf(), operation));
+    }
+
+    pub(super) fn panic_if_armed(parent: Option<&Path>, operation: LocalFileOperation) {
+        let Some(parent) = parent else {
+            return;
+        };
+        let mut faults = PANIC_ONCE
+            .get_or_init(|| Mutex::new(Vec::new()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let should_panic = if let Some(index) = faults
+            .iter()
+            .position(|fault| fault.0 == parent && fault.1 == operation)
+        {
+            let _ = faults.remove(index);
+            true
+        } else {
+            false
+        };
+        drop(faults);
+        if should_panic {
+            panic!("injected accepted temporary creation worker panic");
+        }
+    }
+}
+
 /// Creates a managed temporary file without blocking the caller's executor.
 /// Capacity and ownership transfer happen before the native creation task runs.
 ///
@@ -211,7 +254,14 @@ pub fn submit_temp_file(
             .enqueue_task(move || {
                 let result = create_temp_caught(
                     crate::error::LocalFileOperation::CreateTempFile,
-                    || fs.create_temp_file_with_options(&temp_options),
+                    || {
+                        #[cfg(test)]
+                        create_fault::panic_if_armed(
+                            temp_options.parent(),
+                            crate::error::LocalFileOperation::CreateTempFile,
+                        );
+                        fs.create_temp_file_with_options(&temp_options)
+                    },
                 );
                 let _ = tx.send(result);
             })
@@ -308,7 +358,14 @@ pub fn submit_temp_directory(
             .enqueue_task(move || {
                 let result = create_temp_caught(
                     crate::error::LocalFileOperation::CreateTempDirectory,
-                    || fs.create_temp_directory_with_options(&temp_options),
+                    || {
+                        #[cfg(test)]
+                        create_fault::panic_if_armed(
+                            temp_options.parent(),
+                            crate::error::LocalFileOperation::CreateTempDirectory,
+                        );
+                        fs.create_temp_directory_with_options(&temp_options)
+                    },
                 );
                 let _ = tx.send(result);
             })
@@ -557,6 +614,109 @@ mod tests {
             directory_error.operation(),
             crate::error::LocalFileOperation::CreateTempDirectory
         );
+    }
+
+    #[test]
+    fn test_accepted_file_and_directory_creation_panics_complete_and_release_quota() {
+        let parent = tempfile::tempdir().expect("temp parent");
+        let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            LocalExecutionConfig {
+                max_disk_bytes: 1,
+                ..LocalExecutionConfig::default()
+            },
+        )
+        .expect("local executor");
+        let filesystem = LocalFileSystem::host().expect("filesystem");
+        let async_manager = manager.as_async();
+
+        super::create_fault::arm(parent.path(), crate::error::LocalFileOperation::CreateTempFile);
+        let mut file_failure = super::submit_temp_file(
+            filesystem.clone(),
+            executor.clone(),
+            &async_manager,
+            Default::default(),
+            LocalTempFileOptions::new().with_parent(parent.path()),
+        )
+        .expect("file request accepted");
+        match block_on(file_failure.wait_outcome()).expect("file completion") {
+            OperationOutcome::Failed(LocalCreateFailure::Local(error)) => assert_eq!(
+                error.operation(),
+                crate::error::LocalFileOperation::CreateTempFile
+            ),
+            _ => panic!("expected operation-scoped file creation error"),
+        }
+        assert!(
+            block_on(file_failure.wait_outcome()).is_err(),
+            "file outcome is one-shot"
+        );
+        let file_settlement = block_on(file_failure.wait_settlement());
+        assert_eq!(file_settlement.recovery_count, 0);
+        assert!(file_settlement.cleanup_failures.is_empty());
+        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+
+        // The failure outcome is terminal and released the sole disk byte.
+        let mut file_retry = super::submit_temp_file(
+            filesystem.clone(),
+            executor.clone(),
+            &async_manager,
+            Default::default(),
+            LocalTempFileOptions::new().with_parent(parent.path()),
+        )
+        .expect("file retry accepted after panic completion");
+        let file_access = match block_on(file_retry.wait_outcome()).expect("file retry completion") {
+            OperationOutcome::Succeeded(access) => access,
+            _ => panic!("expected file retry success"),
+        };
+        drop(file_access);
+        assert_eq!(block_on(file_retry.wait_settlement()).recovery_count, 0);
+        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+
+        super::create_fault::arm(
+            parent.path(),
+            crate::error::LocalFileOperation::CreateTempDirectory,
+        );
+        let mut directory_failure = super::submit_temp_directory(
+            filesystem.clone(),
+            executor.clone(),
+            &async_manager,
+            Default::default(),
+            LocalTempDirectoryOptions::new().with_parent(parent.path()),
+        )
+        .expect("directory request accepted");
+        match block_on(directory_failure.wait_outcome()).expect("directory completion") {
+            OperationOutcome::Failed(LocalCreateFailure::Local(error)) => assert_eq!(
+                error.operation(),
+                crate::error::LocalFileOperation::CreateTempDirectory
+            ),
+            _ => panic!("expected operation-scoped directory creation error"),
+        }
+        assert!(
+            block_on(directory_failure.wait_outcome()).is_err(),
+            "directory outcome is one-shot"
+        );
+        let directory_settlement = block_on(directory_failure.wait_settlement());
+        assert_eq!(directory_settlement.recovery_count, 0);
+        assert!(directory_settlement.cleanup_failures.is_empty());
+        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
+
+        let mut directory_retry = super::submit_temp_directory(
+            filesystem,
+            executor,
+            &async_manager,
+            Default::default(),
+            LocalTempDirectoryOptions::new().with_parent(parent.path()),
+        )
+        .expect("directory retry accepted after panic completion");
+        let directory_access =
+            match block_on(directory_retry.wait_outcome()).expect("directory retry completion") {
+                OperationOutcome::Succeeded(access) => access,
+                _ => panic!("expected directory retry success"),
+            };
+        drop(directory_access);
+        assert_eq!(block_on(directory_retry.wait_settlement()).recovery_count, 0);
+        assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
     }
     use crate::LocalFileOperation;
     use crate::LocalFileSystem;
