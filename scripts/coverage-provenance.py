@@ -15,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -193,6 +194,210 @@ def run(command: list[str], *, cwd: Path, env: dict[str, str] | None = None,
     return subprocess.run(command, cwd=cwd, env=env, text=True, check=False,
                           stdout=subprocess.PIPE if capture else None,
                           stderr=subprocess.PIPE if capture else None)
+
+
+class _WindowsCollectorJob:
+    """Own the collector and every process it starts until the job drains."""
+
+    def __init__(self) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        self.ctypes = ctypes
+        self.wintypes = wintypes
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel32 = kernel32
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        kernel32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                                     ctypes.c_void_p, wintypes.DWORD]
+        kernel32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        kernel32.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                                       ctypes.c_void_p, wintypes.DWORD,
+                                                       ctypes.c_void_p]
+        kernel32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        self.handle = kernel32.CreateJobObjectW(None, None)
+        if not self.handle:
+            raise OSError(ctypes.get_last_error(), "CreateJobObjectW failed")
+
+        class BasicLimitInformation(ctypes.Structure):
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_longlong),
+                        ("PerJobUserTimeLimit", ctypes.c_longlong),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD)]
+        class IoCounters(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_ulonglong) for name in
+                        ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                         "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+        class ExtendedLimitInformation(ctypes.Structure):
+            _fields_ = [("BasicLimitInformation", BasicLimitInformation), ("IoInfo", IoCounters),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+        limits = ExtendedLimitInformation()
+        limits.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not kernel32.SetInformationJobObject(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+            error = ctypes.get_last_error()
+            kernel32.CloseHandle(self.handle)
+            raise OSError(error, "SetInformationJobObject failed")
+
+    def assign(self, process: subprocess.Popen[str]) -> None:
+        if not self.kernel32.AssignProcessToJobObject(self.handle, process._handle):
+            raise OSError(self.ctypes.get_last_error(), "AssignProcessToJobObject failed")
+
+    def active(self) -> bool:
+        # JobObjectBasicProcessIdList: two ULONGs followed by ULONG_PTR entries.
+        pointer_size = self.ctypes.sizeof(self.ctypes.c_void_p)
+        capacity = 64
+        while capacity <= 1 << 20:
+            size = 8 + pointer_size * capacity
+            buffer = self.ctypes.create_string_buffer(size)
+            if self.kernel32.QueryInformationJobObject(self.handle, 3, buffer, size, None):
+                assigned, _returned = self.ctypes.cast(
+                    buffer, self.ctypes.POINTER(self.wintypes.DWORD * 2),
+                ).contents
+                return bool(assigned)
+            error = self.ctypes.get_last_error()
+            if error != 234:  # ERROR_MORE_DATA: retry using the required count.
+                raise OSError(error, "QueryInformationJobObject failed")
+            assigned = self.ctypes.cast(
+                buffer, self.ctypes.POINTER(self.wintypes.DWORD * 2),
+            ).contents[0]
+            capacity = max(capacity * 2, int(assigned) + 16)
+        raise OSError("collector Job Object contains too many processes to enumerate")
+
+    def stop(self, force: bool = False) -> None:
+        if force:
+            self.kernel32.TerminateJobObject(self.handle, 1)
+
+    def close(self) -> None:
+        if self.handle:
+            self.kernel32.CloseHandle(self.handle)
+            self.handle = None
+
+
+def _collector_process(command: list[str], *, cwd: Path, env: dict[str, str], log: Any):
+    """Start a collector in a tree whose lifetime can be joined before rollback."""
+    if os.name != "nt":
+        return subprocess.Popen(command, cwd=cwd, env=env, text=True, stdout=log,
+                                stderr=subprocess.STDOUT, start_new_session=True), None
+
+    # The gated Python parent is assigned to the Job before it can create the
+    # actual collector. Descendants inherit Job membership automatically.
+    gate_code = ("import subprocess,sys; sys.stdin.readline(); "
+                 "raise SystemExit(subprocess.call(sys.argv[1:]))")
+    job = _WindowsCollectorJob()
+    process = None
+    assigned = False
+    try:
+        process = subprocess.Popen([sys.executable, "-c", gate_code, *command], cwd=cwd, env=env,
+                                   text=True, stdin=subprocess.PIPE, stdout=log,
+                                   stderr=subprocess.STDOUT, creationflags=0x00000200)
+        job.assign(process)
+        assigned = True
+        assert process.stdin is not None
+        process.stdin.write("go\n")
+        process.stdin.flush()
+        process.stdin.close()
+        return process, job
+    except BaseException:
+        if process is not None:
+            # It is still gated unless all startup steps completed. Closing a
+            # successfully assigned Job kills its members; otherwise terminate
+            # the gated parent directly. In both cases join it before rollback.
+            if assigned:
+                job.stop(force=True)
+                while True:
+                    try:
+                        if not job.active():
+                            break
+                    except KeyboardInterrupt:
+                        job.stop(force=True)
+                    except OSError:
+                        job.stop(force=True)
+                    time.sleep(0.02)
+            elif process.poll() is None:
+                try:
+                    process.terminate()
+                except OSError:
+                    pass
+            while process.poll() is None:
+                try:
+                    process.wait()
+                except KeyboardInterrupt:
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
+            job.close()
+            raise
+        job.close()
+        raise
+
+
+def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJob | None) -> int:
+    """Join all report writers; first interrupt requests stop, next forces it."""
+    interrupted = False
+    force = False
+    returncode: int | None = None
+    while True:
+        try:
+            returncode = process.poll()
+            if job is None:
+                try:
+                    os.killpg(process.pid, 0)
+                    alive = True
+                except ProcessLookupError:
+                    alive = False
+                except OSError:
+                    alive = True
+            else:
+                try:
+                    alive = job.active()
+                except OSError:
+                    job.stop(force=True)
+                    alive = True
+            if returncode is not None and not alive:
+                if interrupted:
+                    break
+                return returncode
+            time.sleep(0.02)
+        except KeyboardInterrupt:
+            if not interrupted:
+                interrupted = True
+                if job is None:
+                    try:
+                        os.killpg(process.pid, 15)
+                    except OSError:
+                        pass
+                else:
+                    # CTRL_BREAK asks console descendants to stop cooperatively.
+                    try:
+                        process.send_signal(1)  # CTRL_BREAK_EVENT
+                    except OSError:
+                        pass
+            elif not force:
+                force = True
+                if job is None:
+                    try:
+                        os.killpg(process.pid, 9)
+                    except OSError:
+                        pass
+                elif job is not None:
+                    job.stop(force=True)
+            else:
+                if job is None:
+                    try:
+                        os.killpg(process.pid, 9)
+                    except OSError:
+                        pass
+                elif job is not None:
+                    job.stop(force=True)
+            # Keep consuming interrupts until the entire tree has stopped.
+            continue
+    raise KeyboardInterrupt
 
 
 def output(command: list[str], cwd: Path) -> str | None:
@@ -485,22 +690,14 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("w", encoding="utf-8") as log:
             collection_started = True
-            collector = subprocess.Popen(command, cwd=root, env=env, text=True,
-                                          stdout=log, stderr=subprocess.STDOUT)
+            collector, collector_job = _collector_process(command, cwd=root, env=env, log=log)
             try:
-                result = subprocess.CompletedProcess(command, collector.wait())
+                result = subprocess.CompletedProcess(command, _wait_collector_tree(collector, collector_job))
             except KeyboardInterrupt:
-                try:
-                    collector.terminate()
-                except KeyboardInterrupt:
-                    collector.kill()
-                while True:
-                    try:
-                        collector.wait()
-                        break
-                    except KeyboardInterrupt:
-                        collector.kill()
                 raise
+            finally:
+                if collector_job is not None:
+                    collector_job.close()
         if result.returncode:
             raise RuntimeError(f"coverage command failed with exit code {result.returncode}")
         required = ["coverage-summary.md", "coverage.json", "lcov.info", "coverage.txt",
