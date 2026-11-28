@@ -458,7 +458,7 @@ durability before namespace mutation and never report full durability for a
 
 ### 8.1 Unified call model
 
-Namespace-absolute paths begin at their namespace root. Relative Host paths
+Namespace-absolute paths begin at their namespace root. Synchronous Host relative paths
 bind to an operation-time process-PWD snapshot, preserving native dot/parent
 components and directory intent. Rooted paths start at the instance virtual PWD
 and lexically fold dot/parent components, rejecting escape beyond virtual `/`.
@@ -471,6 +471,13 @@ input remains rejected.
 On Unix, opening Host `/..` as a directory binds the native root itself;
 fixed-directory handles and Rooted authorities continue to reject parent
 traversal beyond their boundary.
+
+`AsyncLocalFileSystem::host(executor)` captures process cwd once during facade
+construction and uses that base for later relative submissions. In contrast,
+`LocalFileSystem::into_async(executor)` does not read or capture cwd; relative
+Host requests through the resulting facade are rejected as
+`AuthorityNotCaptured`. Use absolute paths when callers need to select a stable
+location explicitly.
 
 ### 8.2 Rooted mapping
 
@@ -834,7 +841,11 @@ accepts possible access-control changes when selecting this policy.
 ### 14.4 Append
 
 Append writes directly to an existing regular file, cannot provide required
-atomicity, and cannot roll back bytes already written.
+atomicity, and cannot roll back bytes already written. Abort ends the session
+and returns lifecycle state `Aborted`; if bytes were written,
+`failure_state()` reports `Published`, because those bytes remain in the file.
+An untouched append abort has no published bytes but still ends the session.
+The matching regression test checks `Aborted`, `Published`, and retained bytes.
 
 ### 14.5 Commit errors
 
@@ -2294,11 +2305,19 @@ filesystem type, user-xattr support, or native probe/read result was collected.
 LF-Q02 therefore remains `BLOCKED_PLATFORM`; no production xattr algorithm
 change was made.
 
-RLF-20261031-Q01, whether copying can preserve permissions on the symbolic-link
-entry itself, also remains unverified. The available fixture environment cannot
-set link permissions independently of the referent, so its observed default
-values cannot establish preservation. Windows native execution was unavailable;
-no platform-wide conclusion or production change follows from this fixture.
+The earlier RLF-20261031-Q01 fixture note records a historical uncertainty: its
+fixture could not set symlink permissions independently of the referent, and no
+Windows native run was available then. Current behavior is explicit at
+[`5649547090afd7571ec586b64941072ba488270c`](https://github.com/qubit-ltd/rs-local-files/commit/5649547090afd7571ec586b64941072ba488270c): requesting portable permission preservation for a single symlink `Entry`
+returns `RequirementNotMet` before creating the destination parent, for both
+Host and Rooted. In a mixed directory `Tree`, the link is copied without
+applying referent permissions; permission preservation still applies to ordinary
+files. The contract is covered by
+[`tests/symlink_copy_requirement_tests.rs`](../tests/symlink_copy_requirement_tests.rs)
+and [`tests/symlink_copy_permissions_tests.rs`](../tests/symlink_copy_permissions_tests.rs).
+This does not claim symlink-entry permissions can be preserved natively on every
+platform; the historical fixture limit describes evidence, not current API
+behavior.
 
 Later status update (2026-10-31): FreeBSD 14.3 CI run 41173303438 exposed
 unsupported copy, rename, persistence, metadata, and tree-publication paths, as
@@ -2306,15 +2325,20 @@ well as eight all-features doctest failures. FreeBSD is now temporarily
 unsupported; the failure inventory and revised native checks are recorded in
 the [FreeBSD compatibility report](freebsd-compatibility.md).
 
-The CI workflows run current-crate tests on Linux, macOS, and Windows. The
-`windows-recovery` job checks out `rs-json` because the sibling `rs-redact`
-manifest declares `qubit-json` as a transitive optional path dependency. Cargo
-needs that checkout to resolve the manifest and build graph. The job's test
-command still runs only `rs-local-files`; this is a current-crate test, not a
-downstream test. No downstream all-features command belongs in this crate's CI.
-Native Darwin ACL interpretation and native Windows security/owner-policy
-results remain blocked as listed above; compile-only evidence is not runtime
-evidence.
+The [current source CI workflow](../.github/workflows/ci.yml) runs separate
+FreeBSD compatibility checks and delegates reusable Rust CI for Linux, Windows,
+and macOS. Source verification uses [`.infra/ci/ci.toml`](../.infra/ci/ci.toml)
+and [`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh); run
+`./.infra/bin/ci-check.sh --only=verify` to reproduce the
+source suite locally. At historical revision
+[`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca), the `conditional-write.yml` workflow checked out
+`rs-json` and `rs-redact` only on `windows-latest` for the Windows rollback
+recovery contract check; that test command ran only `rs-local-files`. Its other
+steps separately prepared cross-repository sources. The workflow used
+`ref: main`, so it did not pin sibling revisions. Cross-repository
+source integration checks were removed at
+[`600c02062ec5b561f1520f8b9e711306c76f48c1`](https://github.com/qubit-ltd/rs-local-files/commit/600c02062ec5b561f1520f8b9e711306c76f48c1). Revision
+[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1) routed verify-only checks through lock, build, test, and documentation suites. Package validation runs only from the [`release-package.yml` workflow](../.github/workflows/release-package.yml), triggered by `workflow_dispatch`. Historical notes apply only to their named revisions; current behavior is defined by the linked workflow and scripts. Native Darwin ACL interpretation and Windows security/owner-policy results remain blocked as listed above; compile-only evidence is not runtime evidence.
 
 ## 30. Staged Tree Synchronization and Publication
 
@@ -2395,4 +2419,4 @@ Snapshot builders start from `LocalReadOptions::new()` rather than filesystem de
 
 RLF2-Q02 was confirmed and fixed using no-follow identity validation through the retained parent. Windows staging cleanup and selected sealed-cleanup tests have historical Windows Server 2025 NTFS results at [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2): three staging tests passed in each feature configuration; sealed cleanup passed 7/7 in the default configuration and 11/11 with `--all-features`. Target-revision native coverage is not established by this historical result; see [the detailed Windows staging and cleanup evidence](review-rlf4-windows-staging-cleanup-evidence.md). RLF2-Q03/RLF3-Q01 follow the current fail-closed Windows enumeration contract: if an independent directory handle cannot be reopened, enumeration returns `Unsupported`. A separate historical record reports the exact test passing natively on Windows at source revision `daa0e0282a575885c904182cc1c456ba2e28329f` in both feature configurations (one test each). The job did not record volume type or relevant account permissions, and no current-revision native run was obtained; see [the detailed Windows enumeration evidence](review-rlf3-windows-evidence.md). The historical six-fallback cursor test is not required by the current contract. The existing FreeBSD temporary unsupported status and Windows Rooted Content unsupported status remain unchanged.
 
-RLF3-001 carries one copy start time through fixed-handle path validation and the copy backend; source and destination resolution use the tighter copy or binding deadline. RLF3-002 keeps local path dependencies pinned in `.infra/ci/local-path-dependencies.tsv`; the Python CI regression checks the FreeBSD fetch and HEAD assertion revisions against that table, and the preparation wrapper `.infra/bin/prepare-local-path-dependencies.sh` uses it to prepare sibling checkouts. The former conditional-write workflow and its separate pin copy were removed at `600c0206`; do not update or cite that retired workflow. When refreshing a baseline, update the TSV and verify the prepared checkout revision. RLF3-003 adds executable type-level examples to the three named options types. RLF3-Q01 continues RLF2-Q03 under the current fail-closed contract; the exact test is reported as passing at the historical source revision in both feature configurations. No current-revision native evidence was obtained, and volume type and relevant account permissions were unrecorded. See [Windows enumeration evidence](review-rlf3-windows-evidence.md) for the distinction and limits. The historical six-fallback cursor test is not required.
+RLF3-001 carries one copy start time through fixed-handle path validation and the copy backend; source and destination resolution use the tighter copy or binding deadline. RLF3-002 keeps local path dependencies pinned in `.infra/ci/local-path-dependencies.tsv`; the Python CI regression checks the FreeBSD fetch and HEAD assertion revisions against that table, and the preparation wrapper `.infra/bin/prepare-local-path-dependencies.sh` uses it to prepare sibling checkouts. The former conditional-write workflow and its separate pin copy were removed at `600c02062ec5b561f1520f8b9e711306c76f48c1`; do not update or cite that retired workflow. When refreshing a baseline, update the TSV and verify the prepared checkout revision. RLF3-003 adds executable type-level examples to the three named options types. RLF3-Q01 continues RLF2-Q03 under the current fail-closed contract; the exact test is reported as passing at the historical source revision in both feature configurations. No current-revision native evidence was obtained, and volume type and relevant account permissions were unrecorded. See [Windows enumeration evidence](review-rlf3-windows-evidence.md) for the distinction and limits. The historical six-fallback cursor test is not required.

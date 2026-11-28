@@ -226,7 +226,10 @@ Host 按原生顺序解释 `.`、`..` 和符号链接；Rooted 使用虚拟路�
 使用 `LocalFileSystem::rooted(root)`。两种实例提供相同操作，只改变路径解释方式。Host
 绝对路径不会读取进程 PWD；Host 相对路径在操作开始时捕获一次进程 PWD，Rooted 相对路径
 使用实例的虚拟 PWD。`.` 与空路径表示对应的 PWD；Rooted 对 `..` 进行词法折叠并拒绝
-越过虚拟 `/`，Host 则保留原生遍历顺序。在 Rooted 实例中，
+越过虚拟 `/`，Host 则保留原生遍历顺序。同步 `LocalFileSystem::host()` 每次操作都会按当时的
+进程 cwd 解析相对路径；`AsyncLocalFileSystem::host()` 则在创建 facade 时捕获 cwd。需要固定位置时，
+请使用绝对路径。`LocalFileSystem::into_async()` 不会捕获 cwd，因此转换后的异步 facade 会拒绝
+相对 Host 路径。在 Rooted 实例中，
 `/etc/hosts` 是已打开 root 下的虚拟绝对路径，而不是 Host 的 `/etc/hosts`；native prefix
 会被拒绝。
 
@@ -241,7 +244,8 @@ Windows 上，Rooted 的链接读取、链接类型判断和链接创建都相�
 复制会根据源元数据选择文件或目录行为。复制和重命名失败会保留已证实的最强发布状态，
 因此调用方必须检查类型化失败，不能假设出错后目标未变。`CreateNew` 和
 `CreateOrReplace` 在目标目录中暂存；`Append` 会直接写入已有普通文件，不能满足要求的
-原子性。
+原子性。对 append writer 调用 abort 会结束写入会话，但不会撤销已写入字节；应检查 outcome
+中的 `Aborted` 和发布状态。已有字节时状态为 `Published`。
 
 复制模式明确区分单个 `Entry`（普通文件或最终链接）、目录树 `Tree` 和自动判断 `Auto`。
 详见[源模式契约](doc/user_guide.zh_CN.md#复制源模式)。目录树复制会在修改前拒绝相同或互为祖先的源、目标目录；
@@ -256,7 +260,14 @@ Host 目录复制预检可能跟随已有的最终目标链接来判断重叠。
 
 ## 平台范围
 
-CI 配置了 Linux、Windows 和 macOS 运行时测试；本次修改是否通过，以对应 CI 结果为准。
+[当前源码 CI workflow](.github/workflows/ci.yml) 定义验证流程：FreeBSD 兼容性检查单独运行，
+可复用的 Rust CI workflow 在 Linux、Windows 和 macOS 执行验证。源码验证由
+[`.infra/bin/ci-check.sh`](.infra/bin/ci-check.sh) 和 [`.infra/ci/ci.toml`](.infra/ci/ci.toml) 配置。
+本地可运行 `./.infra/bin/ci-check.sh --only=verify`。当前 workflow 不会 checkout
+`rs-json` 或 `rs-redact`。package validation 单独由
+[`release-package.yml` workflow](.github/workflows/release-package.yml) 执行，触发方式是 `workflow_dispatch`。
+历史 workflow 行为仅适用于对应 revision，详见设计文档的历史说明。
+FreeBSD 暂不支持：当前原生检查只覆盖编译和少量兼容性合同，不运行完整行为测试套件。
 Linux 上的 CI 会交叉编译 Android `armv7-linux-androideabi`，不运行 Android 代码。只有具备原生 Android shell
 和可写临时目录时，才会运行独立且范围有限的 Android 原生测试套件。两类检查的配置见
 `.infra/platform/platform.toml` 和 `.github/workflows/ci.yml`。Windows 暂存清理和 sealed cleanup 在历史 revision
