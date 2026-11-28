@@ -8,6 +8,7 @@
 
 //! Resource-managed temporary files for asynchronous local operations.
 
+use std::io;
 use std::sync::Arc;
 use std::task::Waker;
 
@@ -126,19 +127,44 @@ where
     let (sender, receiver) = async_result();
     executor
         .enqueue_task(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut native = resource.native.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(native) = native.as_mut() else {
                     return Err(LocalTempCommandError::ResourceUnavailable);
                 };
                 Ok(command(native))
-            }))
-            .unwrap_or(Err(LocalTempCommandError::Panicked));
+            })) {
+                Ok(result) => result,
+                Err(payload) => {
+                    dispose_panic_payload(payload);
+                    Err(LocalTempCommandError::Panicked)
+                }
+            };
             let _ = sender.send(result);
             drop(resource);
         })
         .map_err(|()| LocalTempCommandError::Capacity)?;
     Ok(LocalTempCommandReceiver(receiver))
+}
+
+/// Runs native creation while ensuring an accepted request always publishes a
+/// typed result, including when the filesystem implementation unwinds.
+fn create_temp_caught<T>(
+    operation: crate::error::LocalFileOperation,
+    create: impl FnOnce() -> Result<T, crate::LocalFileError>,
+) -> Result<T, crate::LocalFileError> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(create)) {
+        Ok(result) => result,
+        Err(payload) => {
+            dispose_panic_payload(payload);
+            Err(crate::LocalFileError::from_io(
+                operation,
+                None,
+                None,
+                io::Error::other("temporary resource creation worker panicked"),
+            ))
+        }
+    }
 }
 
 /// Creates a managed temporary file without blocking the caller's executor.
@@ -183,7 +209,11 @@ pub fn submit_temp_file(
         let fs = filesystem.clone();
         if task_executor
             .enqueue_task(move || {
-                let _ = tx.send(fs.create_temp_file_with_options(&temp_options));
+                let result = create_temp_caught(
+                    crate::error::LocalFileOperation::CreateTempFile,
+                    || fs.create_temp_file_with_options(&temp_options),
+                );
+                let _ = tx.send(result);
             })
             .is_err()
         {
@@ -276,7 +306,11 @@ pub fn submit_temp_directory(
         let fs = filesystem.clone();
         if task_executor
             .enqueue_task(move || {
-                let _ = tx.send(fs.create_temp_directory_with_options(&temp_options));
+                let result = create_temp_caught(
+                    crate::error::LocalFileOperation::CreateTempDirectory,
+                    || fs.create_temp_directory_with_options(&temp_options),
+                );
+                let _ = tx.send(result);
             })
             .is_err()
         {
@@ -500,6 +534,29 @@ mod tests {
         super::safe_wake(waker);
 
         assert_eq!(1, drops.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn test_accepted_temp_creation_panic_returns_operation_scoped_local_error() {
+        let file_error = super::create_temp_caught::<()>(
+            crate::error::LocalFileOperation::CreateTempFile,
+            || std::panic::panic_any(PanicOnPayloadDrop),
+        )
+        .expect_err("worker panic becomes a typed creation failure");
+        assert_eq!(
+            file_error.operation(),
+            crate::error::LocalFileOperation::CreateTempFile
+        );
+
+        let directory_error = super::create_temp_caught::<()>(
+            crate::error::LocalFileOperation::CreateTempDirectory,
+            || std::panic::panic_any(PanicOnPayloadDrop),
+        )
+        .expect_err("worker panic becomes a typed creation failure");
+        assert_eq!(
+            directory_error.operation(),
+            crate::error::LocalFileOperation::CreateTempDirectory
+        );
     }
     use crate::LocalFileOperation;
     use crate::LocalFileSystem;
