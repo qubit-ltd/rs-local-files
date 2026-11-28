@@ -1186,6 +1186,77 @@ fn test_operation_handle_limits_reserve_the_required_native_handle_count() {
 }
 
 #[test]
+fn test_async_nested_copy_uses_one_directory_reader_budget_for_admission_and_walk() {
+    use qubit_local_files::error::LocalFileErrorKind;
+    use qubit_local_files::error::LocalResourceKind;
+
+    for rooted in [false, true] {
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("root");
+        let source = root.join("source");
+        let target = root.join("target");
+        std::fs::create_dir_all(source.join("one/two/three")).unwrap();
+        std::fs::write(source.join("one/two/three/leaf"), b"nested").unwrap();
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem = if rooted {
+            block_on(AsyncLocalFileSystem::rooted(executor, root.clone())).unwrap()
+        } else {
+            block_on(AsyncLocalFileSystem::host(executor)).unwrap()
+        };
+        let path = |absolute: &Path, relative: &str| {
+            if rooted { PathBuf::from(relative) } else { absolute.to_path_buf() }
+        };
+        let request = |options| LocalCopyRequest {
+            source: path(&source, "source"),
+            destination: path(&target, "target"),
+            options,
+        };
+
+        let (mut default_copy, default_facts) = filesystem
+            .submit_copy(&manager, Default::default(), request(LocalCopyOptions::new().with_tree_source()), Default::default())
+            .unwrap();
+        let failure = match default_copy.wait_outcome().unwrap() {
+            qubit_operation::OperationOutcome::Failed(failure) => failure,
+            other => panic!("default one-reader budget should fail in a nested tree: {other:?}"),
+        };
+        assert_eq!(LocalFileErrorKind::ResourceLimit, failure.error().kind());
+        let limit = failure.error().resource_limit_error().expect("typed reader limit");
+        assert_eq!(LocalResourceKind::OpenDirectory, limit.resource());
+        let snapshot = default_facts.snapshot();
+        assert!(snapshot.modified_count > 0, "partial tree must be reported: {snapshot:?}");
+        assert_eq!(qubit_local_files::LocalPublicationState::Published, snapshot.publication);
+        assert!(target.join("one").is_dir(), "reported partial target must exist");
+
+        std::fs::remove_dir_all(&target).unwrap();
+        let (mut enough, enough_facts) = filesystem
+            .submit_copy(
+                &manager,
+                Default::default(),
+                request(LocalCopyOptions::new().with_tree_source().with_max_open_directories(5)),
+                qubit_local_files::LocalOperationOptions { max_open_handles: Some(7), ..Default::default() },
+            )
+            .unwrap();
+        assert!(matches!(enough.wait_outcome().unwrap(), qubit_operation::OperationOutcome::Succeeded(_)));
+        assert_eq!(b"nested", std::fs::read(target.join("one/two/three/leaf")).unwrap().as_slice());
+        assert_eq!(qubit_local_files::LocalPublicationState::Published, enough_facts.snapshot().publication);
+
+        std::fs::remove_dir_all(&target).unwrap();
+        let rejected = match filesystem.submit_copy(
+            &manager,
+            Default::default(),
+            request(LocalCopyOptions::new().with_tree_source().with_max_open_directories(5)),
+            qubit_local_files::LocalOperationOptions { max_open_handles: Some(6), ..Default::default() },
+        ) {
+            Ok(_) => panic!("six handles cannot admit two endpoints plus five readers"),
+            Err(error) => error,
+        };
+        assert_eq!(qubit_local_files::operation::LocalSubmitRejection::CapacityExceeded, rejected.rejection());
+        assert!(!target.exists(), "admission rejection must happen before target mutation");
+    }
+}
+
+#[test]
 fn test_copy_rename_create_and_delete_retain_structured_results_and_facts() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("source");
