@@ -494,18 +494,9 @@ mod tests {
             pending_result: std::sync::Mutex::new(Some(CleanupOutcome::Released)),
             waker: std::sync::Mutex::new(Some(Waker::noop().clone())),
         });
-        for lock in [0, 1, 2] {
-            let state = Arc::clone(&state);
-            let poisoner = std::thread::spawn(move || {
-                match lock {
-                    0 => drop(state.pending_result.lock().expect("pending result lock")),
-                    1 => drop(state.result.lock().expect("published result lock")),
-                    _ => drop(state.waker.lock().expect("cleanup waker lock")),
-                }
-                panic!("poison abort publication lock");
-            });
-            assert!(poisoner.join().is_err());
-        }
+        crate::operation::poison_test_mutex(&state.pending_result);
+        crate::operation::poison_test_mutex(&state.result);
+        crate::operation::poison_test_mutex(&state.waker);
 
         publish_abort_result(&state);
 

@@ -238,6 +238,56 @@ fn test_rooted_copy_rejects_existing_source_ancestor_before_missing_target_compo
 }
 
 #[test]
+fn test_rooted_copy_case_volume_matches_strict_expectation() {
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("CaseSource");
+    let target_alias = fixture.path().join("casesource");
+    std::fs::create_dir(&source).expect("source");
+    std::fs::write(source.join("payload"), b"keep").expect("source child");
+
+    // Probe the fixture volume itself. NotFound means a case-sensitive volume;
+    // every other error is an actual fixture failure and must remain visible.
+    let case_insensitive = match std::fs::canonicalize(&target_alias) {
+        Ok(alias) => {
+            assert_eq!(std::fs::canonicalize(&source).expect("source canonical path"), alias);
+            true
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => panic!("probing case-variant fixture path failed: {error}"),
+    };
+    let actual_mode = if case_insensitive { "case-insensitive" } else { "case-sensitive" };
+    if let Ok(expected_mode) = std::env::var("RS_LOCAL_FILES_EXPECT_CASE_VOLUME") {
+        assert_eq!(expected_mode, actual_mode, "fixture volume does not match required CI volume");
+    }
+
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+    if case_insensitive {
+        let failure = rooted
+            .copy_with_options(
+                std::path::Path::new("CaseSource"),
+                std::path::Path::new("casesource"),
+                &overlap_options(),
+            )
+            .expect_err("case-equivalent aliases of one directory must be rejected");
+        assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+        assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+        assert_eq!(b"keep", std::fs::read(source.join("payload")).unwrap().as_slice());
+    } else {
+        std::fs::create_dir(&target_alias).expect("distinct case-variant target");
+        let outcome = rooted
+            .copy_with_options(
+                std::path::Path::new("CaseSource"),
+                std::path::Path::new("casesource"),
+                &overlap_options(),
+            )
+            .expect("distinct case-sensitive directories must not overlap");
+        assert_eq!(1, outcome.stats().files());
+        assert_eq!(b"keep", std::fs::read(target_alias.join("payload")).unwrap().as_slice());
+    }
+    eprintln!("COPY_CASE_COVERAGE mode={actual_mode} passed=1");
+}
+
+#[test]
 fn test_rooted_copy_distinct_case_paths_succeed_on_case_sensitive_volumes() {
     let fixture = tempdir().expect("fixture");
     let source = fixture.path().join("CaseSource");
@@ -286,12 +336,13 @@ fn test_rooted_copy_rejects_case_alias_of_same_directory_identity() {
     let target_alias = fixture.path().join("casesource");
     std::fs::create_dir(&source).expect("source");
     std::fs::write(source.join("payload"), b"keep").expect("source child");
-    let Ok(alias_canonical) = std::fs::canonicalize(&target_alias) else {
-        eprintln!(
-            "SKIP test_rooted_copy_rejects_case_alias_of_same_directory_identity on {}: fixture volume is case-sensitive",
-            std::env::consts::OS,
-        );
-        return;
+    let alias_canonical = match std::fs::canonicalize(&target_alias) {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("SKIP test_rooted_copy_rejects_case_alias_of_same_directory_identity on {}: fixture path is genuinely absent on this case-sensitive volume", std::env::consts::OS);
+            return;
+        }
+        Err(error) => panic!("probing case-alias fixture path failed: {error}"),
     };
     assert_eq!(std::fs::canonicalize(&source).unwrap(), alias_canonical);
     eprintln!(
@@ -349,8 +400,11 @@ fn test_rooted_tree_rejects_active_source_directory_alias_before_child_creation(
     let alias_target = fixture.path().join("SOURCE");
     std::fs::create_dir(&source).expect("source");
     std::fs::write(source.join("payload"), b"keep").expect("source child");
-    let case_alias_available =
-        std::fs::canonicalize(&alias_target).ok().as_ref() == Some(&std::fs::canonicalize(&source).unwrap());
+    let case_alias_available = match std::fs::canonicalize(&alias_target) {
+        Ok(alias) => alias == std::fs::canonicalize(&source).expect("source canonical path"),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => panic!("probing active-source case alias failed: {error}"),
+    };
     if !case_alias_available {
         eprintln!(
             "SKIP case-variant portion of test_rooted_tree_rejects_active_source_directory_alias_before_child_creation on {}: fixture volume does not resolve case variants to the same directory; exercising same-spelling active-source cycle",

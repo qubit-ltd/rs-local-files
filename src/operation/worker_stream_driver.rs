@@ -1519,7 +1519,11 @@ mod tests {
         }));
         executor.inner.queue.stop();
         #[cfg(panic = "unwind")]
-        crate::operation::poison_test_mutex(&driver.0.cleanup_permit);
+        {
+            crate::operation::poison_test_mutex(&driver.0.cleanup_permit);
+            crate::operation::poison_test_mutex(&driver.0.queue);
+            crate::operation::poison_test_mutex(&driver.0.state);
+        }
 
         let request = LocalStreamRequest {
             id: 1,
