@@ -104,35 +104,42 @@ impl HostLocalFileSystem {
         scope_root: Option<&Path>,
     ) -> LocalCopyResult {
         let symlink_policy = options.symlink_policy_override().unwrap_or(symlink_policy);
-        let copy_budget = crate::local::CopyBudget::new(internal_copy_options(options, symlink_policy, started_at));
+        let copy_budget = crate::local::CopyBudget::new(internal_copy_options(
+            options,
+            symlink_policy,
+            started_at,
+        ));
         let deadline = copy_budget
             .absolute_deadline()
             .map_err(|error| copy_failure_unchanged(copy_io_error(source, target, error)))?;
         copy_budget
             .check_deadline()
             .map_err(|error| copy_failure_unchanged(copy_io_error(source, target, error)))?;
-        let [bound_source, bound_target] = bind_host_paths([source, target]).map_err(copy_failure_unchanged)?;
-        copy_budget
-            .check_deadline()
-            .map_err(|error| copy_failure_unchanged(copy_io_error(&bound_source, &bound_target, error)))?;
-        let resolved_source = super::resolve_host_path_with_deadline(&bound_source, symlink_policy, false, deadline)
-            .map_err(copy_failure_unchanged)?;
+        let [bound_source, bound_target] =
+            bind_host_paths([source, target]).map_err(copy_failure_unchanged)?;
+        copy_budget.check_deadline().map_err(|error| {
+            copy_failure_unchanged(copy_io_error(&bound_source, &bound_target, error))
+        })?;
+        let resolved_source =
+            super::resolve_host_path_with_deadline(&bound_source, symlink_policy, false, deadline)
+                .map_err(copy_failure_unchanged)?;
         #[cfg(test)]
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopySourceResolved,
         );
-        copy_budget
-            .check_deadline()
-            .map_err(|error| copy_failure_unchanged(copy_io_error(&bound_source, &bound_target, error)))?;
-        let resolved_target = super::resolve_host_path_with_deadline(&bound_target, symlink_policy, false, deadline)
-            .map_err(copy_failure_unchanged)?;
+        copy_budget.check_deadline().map_err(|error| {
+            copy_failure_unchanged(copy_io_error(&bound_source, &bound_target, error))
+        })?;
+        let resolved_target =
+            super::resolve_host_path_with_deadline(&bound_target, symlink_policy, false, deadline)
+                .map_err(copy_failure_unchanged)?;
         #[cfg(test)]
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyTargetResolved,
         );
-        copy_budget
-            .check_deadline()
-            .map_err(|error| copy_failure_unchanged(copy_io_error(&bound_source, &bound_target, error)))?;
+        copy_budget.check_deadline().map_err(|error| {
+            copy_failure_unchanged(copy_io_error(&bound_source, &bound_target, error))
+        })?;
         #[cfg(test)]
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyPathsResolved,
@@ -198,8 +205,8 @@ impl HostLocalFileSystem {
             internal_options = internal_options.with_max_entries(max_entries - 1);
         }
         let implements_durability = Self::capabilities().supports_durable_file_copy();
-        let implements_durability =
-            implements_durability && !crate::local::test_support_enabled("local-fs-required-directory-durability");
+        let implements_durability = implements_durability
+            && !crate::local::test_support_enabled("local-fs-required-directory-durability");
         ensure_required_directory_durability(
             options.durability(),
             LocalFileOperation::Copy,
@@ -239,7 +246,9 @@ impl HostLocalFileSystem {
                 .map_err(|error| copy_failure_unchanged(copy_io_error(source, target, error)))?;
             let canonical_target = canonicalize_existing_prefix_with_budget(target, &budget)
                 .map_err(|error| copy_failure_unchanged(copy_io_error(source, target, error)))?;
-            if canonical_source.starts_with(&canonical_target) || canonical_target.starts_with(&canonical_source) {
+            if canonical_source.starts_with(&canonical_target)
+                || canonical_target.starts_with(&canonical_source)
+            {
                 return Err(copy_failure_unchanged(
                     LocalFileError::new(LocalFileErrorKind::InvalidPath, LocalFileOperation::Copy)
                         .with_reason("source and destination directories must not overlap")
@@ -249,7 +258,11 @@ impl HostLocalFileSystem {
             }
         }
         reject_copy_alias(source, target, &source_metadata).map_err(copy_failure_unchanged)?;
-        if crate::local::copy_source_guarantee_unavailable(source_kind, options.atomicity(), options.durability()) {
+        if crate::local::copy_source_guarantee_unavailable(
+            source_kind,
+            options.atomicity(),
+            options.durability(),
+        ) {
             return Err(copy_failure_unchanged(
                 LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::Copy)
                     .with_reason("required copy guarantees are unavailable for directory and symbolic-link sources")
@@ -268,7 +281,7 @@ impl HostLocalFileSystem {
                 Ok(paths) => paths,
                 Err((error, created)) => {
                     let failure = copy_failure_unchanged(copy_io_error(source, target, error));
-                    return Err(if created {
+                    return Err(if !created.is_empty() {
                         failure.with_state(crate::LocalCopyFailureState::PartiallyPublished)
                     } else {
                         failure
@@ -276,9 +289,12 @@ impl HostLocalFileSystem {
                 }
             };
             let stats = match scope_root {
-                Some(scope_root) => {
-                    crate::local::copy_dir_all_with_paths_scoped(source, target, internal_options, scope_root)
-                }
+                Some(scope_root) => crate::local::copy_dir_all_with_paths_scoped(
+                    source,
+                    target,
+                    internal_options,
+                    scope_root,
+                ),
                 None => crate::local::copy_dir_all_with_paths(source, target, internal_options),
             };
             let stats = match stats {
@@ -326,24 +342,36 @@ impl HostLocalFileSystem {
             target_is_directory,
         ) {
             return Err(copy_failure_unchanged(
-                LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::Copy)
-                    .with_reason("required atomic replacement is unavailable for this copy")
-                    .with_path(source.to_path_buf())
-                    .with_target(target.to_path_buf()),
+                LocalFileError::new(
+                    LocalFileErrorKind::RequirementNotMet,
+                    LocalFileOperation::Copy,
+                )
+                .with_reason("required atomic replacement is unavailable for this copy")
+                .with_path(source.to_path_buf())
+                .with_target(target.to_path_buf()),
             ));
         }
 
         let parent_dirs_to_sync = match prepare_copy_parent(target, options, &budget) {
             Ok(paths) => paths,
-            Err((error, _created)) => {
-                return Err(copy_failure_unchanged(copy_io_error(source, target, error)));
+            Err((error, created)) => {
+                let failure = copy_failure_unchanged(copy_io_error(source, target, error));
+                return Err(if created.is_empty() {
+                    failure
+                } else {
+                    failure.with_state(crate::LocalCopyFailureState::PartiallyPublished)
+                });
             }
         };
 
         let mut stats = crate::local::LocalCopyDirStats::default();
-        if let Err(error) =
-            crate::local::copy_file_with_options(source, target, internal_options, &mut stats, &mut budget)
-        {
+        if let Err(error) = crate::local::copy_file_with_options(
+            source,
+            target,
+            internal_options,
+            &mut stats,
+            &mut budget,
+        ) {
             return Err(copy_pipeline_failure_with_parent_effect(
                 source,
                 target,
@@ -362,7 +390,10 @@ impl HostLocalFileSystem {
         }
         let parent_durable = published_durability(
             options.durability(),
-            || sync_parent_directory(target).and_then(|()| sync_created_parent_directories(&parent_dirs_to_sync)),
+            || {
+                sync_parent_directory(target)
+                    .and_then(|()| sync_created_parent_directories(&parent_dirs_to_sync))
+            },
             LocalFileOperation::Copy,
             source,
             target,
@@ -407,7 +438,7 @@ fn prepare_copy_parent(
     target: &Path,
     options: &LocalCopyOptions,
     budget: &crate::local::CopyBudget,
-) -> Result<Vec<PathBuf>, (io::Error, bool)> {
+) -> Result<Vec<PathBuf>, (io::Error, Vec<PathBuf>)> {
     if !options.creates_parent() {
         return Ok(Vec::new());
     }
@@ -456,7 +487,9 @@ fn copy_symlink_entry(
             return Err(copy_failure_unchanged(copy_io_error(source, target, error)));
         }
     };
-    let existing_is_directory = existing.as_ref().map(|metadata| metadata.file_type().is_dir());
+    let existing_is_directory = existing
+        .as_ref()
+        .map(|metadata| metadata.file_type().is_dir());
     let action = decide_copy_destination(
         false,
         existing_is_directory,
@@ -482,12 +515,20 @@ fn copy_symlink_entry(
             crate::LocalMetadataPreservePolicy::None,
         ));
     }
-    if crate::local::copy_metadata_guarantee_unavailable(crate::LocalFileKind::Symlink, options.preserve_metadata()) {
+    if crate::local::copy_metadata_guarantee_unavailable(
+        crate::LocalFileKind::Symlink,
+        options.preserve_metadata(),
+    ) {
         return Err(copy_failure_unchanged(
-            LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::Copy)
-                .with_reason("portable permission metadata cannot be preserved for a symbolic-link source")
-                .with_path(source.to_path_buf())
-                .with_target(target.to_path_buf()),
+            LocalFileError::new(
+                LocalFileErrorKind::RequirementNotMet,
+                LocalFileOperation::Copy,
+            )
+            .with_reason(
+                "portable permission metadata cannot be preserved for a symbolic-link source",
+            )
+            .with_path(source.to_path_buf())
+            .with_target(target.to_path_buf()),
         ));
     }
     debug_assert!(matches!(
@@ -513,8 +554,13 @@ fn copy_symlink_entry(
     }
     let parent_dirs_to_sync = match prepare_copy_parent(target, options, budget) {
         Ok(paths) => paths,
-        Err((error, _created)) => {
-            return Err(copy_failure_unchanged(copy_io_error(source, target, error)));
+        Err((error, created)) => {
+            let failure = copy_failure_unchanged(copy_io_error(source, target, error));
+            return Err(if created.is_empty() {
+                failure
+            } else {
+                failure.with_state(crate::LocalCopyFailureState::PartiallyPublished)
+            });
         }
     };
     let mut destination_removed = false;
@@ -522,30 +568,40 @@ fn copy_symlink_entry(
         let (delete_options, started_at) = budget.deletion_options();
         let remove_result = match existing.as_ref() {
             Some(metadata) if metadata.file_type().is_dir() => {
-                HostLocalFileSystem::delete_directory_with_policy(target, &delete_options, symlink_policy, started_at)
-                    .map(|_| ())
-                    .map_err(|delete_error| {
-                        let state = match delete_error.effect_state() {
-                            Some(LocalFileEffectState::PartiallyApplied | LocalFileEffectState::Applied) => {
-                                crate::LocalCopyFailureState::PartiallyPublished
-                            }
-                            Some(LocalFileEffectState::Indeterminate) => crate::LocalCopyFailureState::Indeterminate,
-                            Some(LocalFileEffectState::Unchanged) => crate::LocalCopyFailureState::Unchanged,
-                            None => crate::LocalCopyFailureState::Indeterminate,
-                        };
-                        let error = LocalFileError::from_io(
-                            LocalFileOperation::Copy,
-                            Some(source.to_path_buf()),
-                            Some(target.to_path_buf()),
-                            delete_error.into_io_error(),
-                        );
-                        LocalCopyFailure::new(error, state, LocalCopyStats::default(), None, None)
-                    })
+                HostLocalFileSystem::delete_directory_with_policy(
+                    target,
+                    &delete_options,
+                    symlink_policy,
+                    started_at,
+                )
+                .map(|_| ())
+                .map_err(|delete_error| {
+                    let state = match delete_error.effect_state() {
+                        Some(
+                            LocalFileEffectState::PartiallyApplied | LocalFileEffectState::Applied,
+                        ) => crate::LocalCopyFailureState::PartiallyPublished,
+                        Some(LocalFileEffectState::Indeterminate) => {
+                            crate::LocalCopyFailureState::Indeterminate
+                        }
+                        Some(LocalFileEffectState::Unchanged) => {
+                            crate::LocalCopyFailureState::Unchanged
+                        }
+                        None => crate::LocalCopyFailureState::Indeterminate,
+                    };
+                    let error = LocalFileError::from_io(
+                        LocalFileOperation::Copy,
+                        Some(source.to_path_buf()),
+                        Some(target.to_path_buf()),
+                        delete_error.into_io_error(),
+                    );
+                    LocalCopyFailure::new(error, state, LocalCopyStats::default(), None, None)
+                })
             }
             #[cfg(windows)]
             Some(metadata) if metadata.file_type().is_symlink_dir() => {
-                crate::local::internal::file_move::remove_directory_symlink(target)
-                    .map_err(|error| copy_failure_indeterminate(copy_io_error(source, target, error)))
+                crate::local::internal::file_move::remove_directory_symlink(target).map_err(
+                    |error| copy_failure_indeterminate(copy_io_error(source, target, error)),
+                )
             }
             _ => fs::remove_file(target)
                 .map_err(|error| copy_failure_indeterminate(copy_io_error(source, target, error))),
@@ -567,14 +623,17 @@ fn copy_symlink_entry(
             copy_failure_unchanged(copy_error)
         });
     }
-    let create_result = test_io_fault("local-fs-copy-symlink-create")
-        .map_or_else(|| create_symlink_entry(&link_target, source_is_directory, target), Err);
+    let create_result = test_io_fault("local-fs-copy-symlink-create").map_or_else(
+        || create_symlink_entry(&link_target, source_is_directory, target),
+        Err,
+    );
     if let Err(error) = create_result {
         let failure = copy_io_error(source, target, error);
         return if action == CopyDestinationAction::Replace {
             Err(copy_failure_indeterminate(failure))
         } else if !parent_dirs_to_sync.is_empty() {
-            Err(copy_failure_unchanged(failure).with_state(crate::LocalCopyFailureState::PartiallyPublished))
+            Err(copy_failure_unchanged(failure)
+                .with_state(crate::LocalCopyFailureState::PartiallyPublished))
         } else {
             Err(copy_failure_unchanged(failure))
         };
@@ -593,8 +652,8 @@ fn copy_symlink_entry(
             .and_then(|()| sync_created_parent_directories(&parent_dirs_to_sync))
             .is_ok(),
         crate::LocalDurabilityRequirement::Required => {
-            if let Err(error) =
-                sync_parent_directory(target).and_then(|()| sync_created_parent_directories(&parent_dirs_to_sync))
+            if let Err(error) = sync_parent_directory(target)
+                .and_then(|()| sync_created_parent_directories(&parent_dirs_to_sync))
             {
                 return Err(copy_failure_published(
                     copy_io_error(source, target, error),
@@ -650,7 +709,11 @@ fn symlink_source_is_directory(source: &Path) -> io::Result<bool> {
 /// * `source_is_directory` indicates whether the source link points to a
 ///   directory.
 /// * `target` is the destination path for the new link.
-fn create_symlink_entry(link_target: &Path, source_is_directory: bool, target: &Path) -> io::Result<()> {
+fn create_symlink_entry(
+    link_target: &Path,
+    source_is_directory: bool,
+    target: &Path,
+) -> io::Result<()> {
     #[cfg(not(windows))]
     let _ = source_is_directory;
     #[cfg(unix)]
@@ -718,23 +781,30 @@ fn sync_created_parent_directories(paths: &[PathBuf]) -> io::Result<()> {
 ///
 /// Returns `LocalFileError` when both paths identify the same entry, or when
 /// target metadata or native file identity cannot be inspected.
-fn reject_copy_alias(source: &Path, target: &Path, source_metadata: &fs::Metadata) -> LocalResult<()> {
+fn reject_copy_alias(
+    source: &Path,
+    target: &Path,
+    source_metadata: &fs::Metadata,
+) -> LocalResult<()> {
     if source == target {
         return Err(copy_alias_error(source, target));
     }
-    let target_metadata =
-        match test_io_fault("local-fs-copy-target-metadata").map_or_else(|| fs::symlink_metadata(target), Err) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                return Ok(());
-            }
-            Err(error) => return Err(copy_io_error(source, target, error)),
-        };
+    let target_metadata = match test_io_fault("local-fs-copy-target-metadata")
+        .map_or_else(|| fs::symlink_metadata(target), Err)
+    {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok(());
+        }
+        Err(error) => return Err(copy_io_error(source, target, error)),
+    };
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
 
-        if source_metadata.dev() == target_metadata.dev() && source_metadata.ino() == target_metadata.ino() {
+        if source_metadata.dev() == target_metadata.dev()
+            && source_metadata.ino() == target_metadata.ino()
+        {
             return Err(copy_alias_error(source, target));
         }
     }
@@ -745,8 +815,10 @@ fn reject_copy_alias(source: &Path, target: &Path, source_metadata: &fs::Metadat
         }
         if !source_metadata.file_type().is_symlink()
             && !target_metadata.file_type().is_symlink()
-            && windows_file_identity(source).map_err(|error| copy_io_error(source, target, error))?
-                == windows_file_identity(target).map_err(|error| copy_io_error(source, target, error))?
+            && windows_file_identity(source)
+                .map_err(|error| copy_io_error(source, target, error))?
+                == windows_file_identity(target)
+                    .map_err(|error| copy_io_error(source, target, error))?
         {
             return Err(copy_alias_error(source, target));
         }
@@ -787,7 +859,8 @@ fn windows_file_identity(path: &Path) -> io::Result<(u32, u64)> {
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    let file_index = (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
+    let file_index =
+        (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
     Ok((information.dwVolumeSerialNumber, file_index))
 }
 
@@ -820,7 +893,11 @@ fn copy_alias_error(source: &Path, target: &Path) -> LocalFileError {
 ///
 /// A public copy failure retaining the internal failure details.
 #[inline]
-fn copy_pipeline_failure(source: &Path, target: &Path, error: crate::local::LocalCopyDirError) -> LocalCopyFailure {
+fn copy_pipeline_failure(
+    source: &Path,
+    target: &Path,
+    error: crate::local::LocalCopyDirError,
+) -> LocalCopyFailure {
     LocalCopyFailure::from_copy_dir_error(source, target, error)
 }
 
@@ -855,7 +932,9 @@ fn copy_pipeline_failure_with_parent_effect(
             None | Some(crate::LocalCopyFailureState::Unchanged)
         );
     let failure = copy_pipeline_failure(source, target, error);
-    if parent_created && (failure.state() == crate::LocalCopyFailureState::Unchanged || precommit_file_failure) {
+    if parent_created
+        && (failure.state() == crate::LocalCopyFailureState::Unchanged || precommit_file_failure)
+    {
         failure.with_state(crate::LocalCopyFailureState::PartiallyPublished)
     } else {
         failure
