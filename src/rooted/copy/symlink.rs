@@ -58,6 +58,15 @@ pub(super) fn copy_symlink(
     mut statistics: Statistics,
     budget: &mut CopyBudget,
 ) -> Result<Statistics, Error> {
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::PrepareDestination, source, destination, statistics, source_error)
+    })?;
+    let source_metadata = root.symlink_metadata(source).map_err(|source_error| {
+        error(Stage::InspectSourceEntry, source, destination, statistics, source_error)
+    })?;
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::InspectSourceEntry, source, destination, statistics, source_error)
+    })?;
     let destination_metadata = match optional_metadata(root, destination) {
         Ok(metadata) => metadata,
         Err(source_error) => {
@@ -70,6 +79,21 @@ pub(super) fn copy_symlink(
             ));
         }
     };
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::PrepareDestination, source, destination, statistics, source_error)
+    })?;
+    if destination_metadata
+        .as_ref()
+        .is_some_and(|metadata| source_metadata.is_same_file(metadata))
+    {
+        return Err(error(
+            Stage::PrepareDestination,
+            source,
+            destination,
+            statistics,
+            io::Error::new(ErrorKind::InvalidInput, "rooted copy source and destination identify the same link entry"),
+        ));
+    }
     let destination_is_directory = match destination_metadata.as_ref() {
         Some(metadata) => metadata.kind() == EntryKind::Directory,
         None => false,

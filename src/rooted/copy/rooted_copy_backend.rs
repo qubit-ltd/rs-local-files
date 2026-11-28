@@ -62,7 +62,7 @@ pub(super) fn copy_tree(
     budget: &mut CopyBudget,
 ) -> Result<Statistics, Error> {
     let mut statistics = Statistics::default();
-    validate_source_directory(root, source, destination, destination, &[], statistics)?;
+    validate_source_directory(root, source, destination, destination, &[], statistics, budget)?;
     let root_permit = budget.acquire_directory().map_err(|source_error| {
         error(
             Stage::ReadSourceDirectory,
@@ -88,6 +88,9 @@ pub(super) fn copy_tree(
         reader,
         directory_permit: root_permit,
     };
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::InspectSource, source, destination, statistics, source_error)
+    })?;
     let root_identity = directory_reader_metadata(&root_frame.reader).map_err(|source_error| {
         error(
             Stage::ReadSourceDirectory,
@@ -96,6 +99,9 @@ pub(super) fn copy_tree(
             statistics,
             source_error,
         )
+    })?;
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::InspectSource, source, destination, statistics, source_error)
     })?;
     let mut backend = RootedCopyBackend {
         root,
@@ -251,7 +257,15 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                     &self.destination_root,
                     &self.active_sources,
                     *stats,
+                    budget,
                 )?;
+                #[cfg(test)]
+                crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+                    crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyChildDirectoryIdentityInspected,
+                );
+                budget.check_deadline().map_err(|source_error| {
+                    error(Stage::InspectSource, &source_child, &destination_child, *stats, source_error)
+                })?;
                 let directories_before = stats.directories;
                 if prepare_directory(
                     self.root,
@@ -354,6 +368,13 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                             ));
                         }
                     };
+                    #[cfg(test)]
+                    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+                        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyFollowedLinkIdentityInspected,
+                    );
+                    budget.check_deadline().map_err(|source_error| {
+                        error(Stage::InspectSourceEntry, &source_child, &destination_child, *stats, source_error)
+                    })?;
                     if resolved_metadata.kind() == EntryKind::Directory {
                         validate_source_directory(
                             self.root,
@@ -362,6 +383,7 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                             &self.destination_root,
                             &self.active_sources,
                             *stats,
+                            budget,
                         )?;
                         let directories_before = stats.directories;
                         if prepare_directory(self.root, &resolved, &destination_child, self.options, stats, budget)? {
@@ -597,6 +619,9 @@ fn enter_directory(
             ));
         }
     };
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::InspectSource, source, destination, statistics, source_error)
+    })?;
     let reader_metadata = directory_reader_metadata(&reader).map_err(|source_error| {
         error(
             Stage::ReadSourceDirectory,
@@ -605,6 +630,9 @@ fn enter_directory(
             statistics,
             source_error,
         )
+    })?;
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::InspectSource, source, destination, statistics, source_error)
     })?;
     active_sources.push(ActiveSource {
         path: source.clone(),
@@ -646,6 +674,7 @@ fn validate_source_directory(
     destination_root: &Path,
     active_sources: &[ActiveSource],
     statistics: Statistics,
+    budget: &CopyBudget,
 ) -> Result<(), Error> {
     if destination_root.as_path().starts_with(source.as_path())
         || source.as_path().starts_with(destination_root.as_path())
@@ -661,10 +690,19 @@ fn validate_source_directory(
             ),
         ));
     }
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::InspectSource, source, destination, statistics, source_error)
+    })?;
     let source_metadata = directory_metadata(root, source)
         .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
-    let destination_ancestors = directory_ancestor_metadata(root, destination_root)
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::InspectSource, source, destination, statistics, source_error)
+    })?;
+    let destination_ancestors = directory_ancestor_metadata(root, destination_root, budget)
         .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
+    budget.check_deadline().map_err(|source_error| {
+        error(Stage::InspectSource, source, destination, statistics, source_error)
+    })?;
     let identity_overlap = destination_ancestors
         .iter()
         .any(|ancestor| source_metadata.is_same_file(ancestor))
@@ -766,9 +804,10 @@ fn directory_metadata(root: &Root, path: &Path) -> io::Result<Metadata> {
 /// # Errors
 ///
 /// Returns an I/O error when an ancestor cannot be inspected or opened.
-fn directory_ancestor_metadata(root: &Root, path: &Path) -> io::Result<Vec<Metadata>> {
+fn directory_ancestor_metadata(root: &Root, path: &Path, budget: &CopyBudget) -> io::Result<Vec<Metadata>> {
     let mut result = Vec::new();
     for ancestor in path.as_path().ancestors() {
+        budget.check_deadline()?;
         let relative = if ancestor.as_os_str().is_empty() {
             None
         } else {
@@ -777,6 +816,7 @@ fn directory_ancestor_metadata(root: &Root, path: &Path) -> io::Result<Vec<Metad
                     .expect("rooted destination ancestors remain validated relative paths"),
             )
         };
+        budget.check_deadline()?;
         let metadata = match relative.as_ref() {
             None => root.metadata()?,
             Some(relative) => match root.symlink_metadata(relative) {
