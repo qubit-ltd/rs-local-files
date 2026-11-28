@@ -234,7 +234,10 @@ settlement can complete. A rejected submission returns the original request in
 
 `submit_copy` reserves `2 + max_open_directories.unwrap_or(1)` handles in one
 admission request. The default is three handles, including for an ordinary
-file copy. If submission returns `CapacityExceeded`, check both the operation's
+file copy. Nested traversal must set a larger explicit
+`max_open_directories` value and fit the full reservation in both the
+per-operation limit and executor-wide pool. If submission returns
+`CapacityExceeded`, check both the operation's
 `max_open_handles` limit and the executor's configured `max_open_handles`. A
 limit below the formula needs a larger configuration. If both limits are large
 enough, other active operations may currently hold the shared slots; wait for
@@ -575,8 +578,8 @@ The native vectored paths remain available as inherent `read_vectored` and
 
 `LocalFileSystem` is a stateful filesystem object. `host()` selects the
 process-visible namespace without reading the current directory. An absolute
-Host path never requires it; a relative Host path captures one process-PWD
-snapshot when its operation begins.
+Host absolute paths never require a PWD lookup. Synchronous Host relative paths
+capture one process-PWD snapshot when each operation begins.
 `rooted(root)` opens one directory authority, gives it the virtual root `/`,
 and starts with PWD `/`. Both forms accept namespace-absolute paths and paths
 relative to the applicable PWD, and expose the same operations. Readers, writers,
@@ -1276,9 +1279,15 @@ and never replace Rooted namespace paths.
 ## Publish, Copy, and Recover
 
 `CreateNew` and `CreateOrReplace` use same-directory staging. `Append` changes
-an existing regular file directly and rejects required atomicity. A writer can
-be committed or aborted; lifecycle (`LocalWriterState`) is separate from
-publication conclusion (`LocalWriteFailureState`). `Interrupted` and `WouldBlock`
+an existing regular file directly and rejects required atomicity. Aborting an
+append writer ends the session but does not undo bytes already written: the
+outcome has `LocalWriterState::Aborted`, and `failure_state()` is
+`Some(LocalWriteFailureState::Published)` when bytes were written. An untouched
+append abort is also `Aborted`, but has no published bytes. A repeated abort is
+terminal and returns `InvalidState`. Check both fields rather than treating
+`Aborted` as proof that the destination was unchanged. Lifecycle
+(`LocalWriterState`) is separate from publication conclusion
+(`LocalWriteFailureState`). `Interrupted` and `WouldBlock`
 leave the writer usable for retry. Other stream errors prevent further writes
 and commit: staging retains `NotPublished`; append reports `Published` if earlier
 writes succeeded, otherwise `NotPublished`. Abort remains available for cleanup.
@@ -1310,6 +1319,14 @@ and destination directories before mutation, because an ancestor target could
 remove part of the source. To replace a tree, copy to an unrelated sibling
 stage and publish it using the application's existing policy. Overwriting a
 symbolic-link target replaces that entry rather than following it.
+
+Portable `Permissions` preservation is supported for regular files, but a
+single symbolic-link `Entry` cannot request permission preservation: that
+request returns `RequirementNotMet` before destination-parent creation. In a
+mixed directory `Tree`, the link is copied without applying referent
+permissions; regular files still receive their requested permissions. This
+current contract is implemented at revision
+[`5649547090afd7571ec586b64941072ba488270c`](https://github.com/qubit-ltd/rs-local-files/commit/5649547090afd7571ec586b64941072ba488270c). It does not promise native preservation of symlink-entry permissions on every platform; older fixture uncertainty is historical evidence, not the current API rule.
 
 Host directory-copy preflight has a conservative final-link exception: it may
 follow an existing destination link while checking source/destination overlap.
@@ -1842,8 +1859,14 @@ path normalization and ordinary Host native traversal.
 
 ### Bind Host paths without lexical folding
 
-Host binds relative paths to one operation-time process PWD and retains native
-dot components and directory intent. Given `a/link -> ../b/inner`, reading
+Synchronous `LocalFileSystem::host()` binds each relative path to the process
+PWD at the start of that operation and retains native dot components and
+directory intent. `AsyncLocalFileSystem::host(executor)` captures the process
+PWD once during facade construction; later relative requests use that snapshot.
+`LocalFileSystem::into_async(executor)` does not read or capture PWD, so async
+requests through that facade reject relative Host paths. Use an absolute path
+when the caller must choose a fixed location explicitly. Given
+`a/link -> ../b/inner`, reading
 `a/link/../config` on Unix reads `b/config` through Host, while Rooted folds
 the caller's path and reads `a/config`. Host `missing/../config` fails if
 `missing` does not exist; it cannot bypass that component. Rooted rejects
@@ -2478,8 +2501,9 @@ Sibling path-dependency revisions are fixed in
 `.infra/ci/local-path-dependencies.tsv`, the authoritative list. CI checks the
 pins, and `.infra/bin/prepare-local-path-dependencies.sh` prepares sibling
 checkouts from that table. The former conditional-write workflow and its
-separate repeated pin were removed at `600c0206`; do not update or cite that
-retired workflow. When changing a baseline, update the TSV and verify the
+separate repeated pin were removed at `600c02062ec5b561f1520f8b9e711306c76f48c1`; do not update or cite that
+retired workflow. Package validation runs only from the
+[`release-package.yml` workflow](../.github/workflows/release-package.yml), triggered by `workflow_dispatch`. When changing a baseline, update the TSV and verify the
 prepared checkout revision.
 `capabilities()` reports the selected authority's build
 capability snapshot; a Rooted instance caches it when opening the authority.
@@ -2507,6 +2531,15 @@ inspect typed publication states after errors, and synchronize shared mutable
 configuration in caller code.
 
 ## Tests and performance baselines
+
+The [current source CI workflow](../.github/workflows/ci.yml) runs FreeBSD
+compatibility checks and delegates reusable Rust CI for Linux, Windows, and
+macOS. Source verification is configured in [`.infra/ci/ci.toml`](../.infra/ci/ci.toml)
+and routed by [`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh); reproduce
+the source suite locally with `./.infra/bin/ci-check.sh --only=verify`. At historical revision
+[`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca), the `conditional-write.yml` workflow checked out `rs-json` and `rs-redact` only on `windows-latest` for its Windows rollback recovery contract check; that test command ran only `rs-local-files`. Other workflow steps separately prepared cross-repository sources, and the checkout used floating `ref: main`. Cross-repository source integration checks were removed
+at [`600c02062ec5b561f1520f8b9e711306c76f48c1`](https://github.com/qubit-ltd/rs-local-files/commit/600c02062ec5b561f1520f8b9e711306c76f48c1). At
+[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1), verify-only checks were routed through lock, build, test, and documentation suites. Package validation runs only from the [`release-package.yml` workflow](../.github/workflows/release-package.yml), which is triggered by `workflow_dispatch`. These historical facts apply only to their named revisions; current behavior is defined by the linked workflow and scripts.
 
 Registry dependencies are resolved with versions and checksums in `Cargo.lock`.
 This crate's CI validates this crate's own package and does not run downstream

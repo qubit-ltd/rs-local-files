@@ -208,7 +208,8 @@ outcome 单独交付。有界事实记录槽会一直保留到最后一个 obser
 ### 复制操作的句柄接纳
 
 `submit_copy` 会一次性预留 `2 + max_open_directories.unwrap_or(1)` 个句柄。默认需要三个，
-普通文件复制也一样。若提交返回 `CapacityExceeded`，检查操作的 `max_open_handles` 上限和
+普通文件复制也一样。嵌套遍历要显式提高 `max_open_directories`，并确保每操作上限和 executor
+共享池都能容纳整份预留。若提交返回 `CapacityExceeded`，检查操作的 `max_open_handles` 上限和
 executor 配置的 `max_open_handles`。上限低于公式时应增大配置；若两者都足够，可能是其他活跃
 操作暂时占用了共享句柄，待其结束后重试。拒绝错误会原样保留请求，可从错误中取回。
 
@@ -498,7 +499,7 @@ writer.commit()?;
 仍通过固有 `read_vectored` 和 `write_vectored` 方法提供。
 
 `LocalFileSystem` 是有状态的文件系统对象。`host()` 选择进程可见命名空间，但构造时
-不读取当前目录；Host 绝对路径从不依赖 PWD，相对路径在操作开始时捕获一次进程 PWD。
+不读取当前目录；Host 绝对路径从不依赖 PWD。同步 Host 相对路径会在每次操作开始时捕获一次进程 PWD。
 `rooted(root)` 打开唯一目录 authority，将其映射为虚拟
 根 `/`，初始 PWD 为 `/`。两种形式都接受 namespace-absolute 路径以及相对于实例
 对应 PWD 的路径，并提供相同操作。reader、writer、walker 与临时条目都是拥有资源的有状态
@@ -1045,7 +1046,10 @@ Rooted namespace path。
 因此拒绝要求的原子性。writer 的生命周期（`LocalWriterState`）与发布结论
 （`LocalWriteFailureState`）分离。`Interrupted` 和 `WouldBlock` 允许重试；其他流错误会
 禁止继续写入和提交：暂存写入保留 `NotPublished`，追加写入在此前已成功写入字节时为
-`Published`，否则为 `NotPublished`。仍可调用 abort 清理。提交失败仍可能报告
+`Published`，否则为 `NotPublished`。append abort 会结束会话但不回滚已写入字节：outcome 的
+`state()` 为 `LocalWriterState::Aborted`，若写入过字节则 `failure_state()` 为
+`Some(LocalWriteFailureState::Published)`；没有写入字节时仍为 `Aborted`，但没有已发布内容。
+重复 abort 会返回 `InvalidState`。仍可调用 abort 清理。提交失败仍可能报告
 `Indeterminate`，需要恢复时应保留并检查返回的资源或错误。向量写入可能成功但只写入
 部分字节，调用方应按返回的字节数推进缓冲区。当同时启用 `create_parent` 与 Required 耐久性时，
 atomic writer 会创建缺失的祖先目录，并在发布后逐一同步新建目录；该阶段失败会以 `Published` 和
@@ -1063,6 +1067,11 @@ Copy Options 分别控制目标冲突、类型冲突、元数据、符号链接�
 前被拒绝。自复制和硬链接别名会被拒绝。目录树复制还会在修改前拒绝相同或互为祖先的源、目标目录，
 因为祖先目标可能删除源树的一部分。替换目录树时应先复制到无祖先重叠的兄弟暂存路径，再按应用已有策略发布。
 覆盖符号链接目标时会替换该条目而不跟随它。
+
+普通文件支持按请求保留 portable `Permissions`；单个符号链接 `Entry` 不支持权限保留请求，
+会在创建目标 parent 前返回 `RequirementNotMet`。混合目录树中会复制链接条目，但不会把 referent
+的权限应用到链接上；普通文件仍按请求保留权限。当前合同见 revision
+[`5649547090afd7571ec586b64941072ba488270c`](https://github.com/qubit-ltd/rs-local-files/commit/5649547090afd7571ec586b64941072ba488270c)。这不代表所有平台都能原生保留链接自身权限；较早 fixture 的不确定性属于历史证据，不是当前 API 规则。
 
 Host 目录复制预检有一项保守的最终链接例外：判断源、目标是否重叠时可能跟随已有目标链接。
 例如，`container/source` 与 `alias -> container` 并存时，将源复制到 `alias` 会因链接指向源的祖先，
@@ -1476,7 +1485,10 @@ sandbox。并发新增子项可能导致 `DirectoryNotEmpty`，操作会返回�
 
 ### Host 路径保留原生解析顺序
 
-Host 将相对路径绑定到该次操作的进程 PWD，保留点组件和目录意图。以 Unix 上的
+同步 `LocalFileSystem::host()` 会在每次操作开始时按当时的进程 PWD 解析相对路径，并保留点组件和目录意图。
+`AsyncLocalFileSystem::host(executor)` 在 facade 构造时捕获一次进程 PWD，之后的相对请求都使用该快照。
+`LocalFileSystem::into_async(executor)` 不会读取或捕获 PWD，因此通过该 facade 提交的相对 Host 路径会被拒绝。
+如果调用方要明确固定访问位置，应传入绝对路径。以 Unix 上的
 `a/link -> ../b/inner` 为例，Host 读取 `a/link/../config` 会访问 `b/config`；
 Rooted 对调用者路径进行词法折叠，访问的则是 `a/config`。若 `missing` 不存在，
 Host 的 `missing/../config` 会失败，不能跳过缺失组件。Rooted 拒绝越过虚拟 `/` 的
@@ -1990,7 +2002,14 @@ Rooted metadata 等操作对不含链接的普通路径使用一个私有的解�
 
 ## 限制与最佳实践
 
-CI 配置了 Linux、Windows 和 macOS 运行时测试；具体修改的验证状态以实际 CI 结果为准。
+CI 配置了 Linux、Windows 和 macOS 运行时测试；具体修改的验证状态以实际 CI 结果为准。当前配置见
+[源码 CI workflow](../.github/workflows/ci.yml)、[`.infra/ci/ci.toml`](../.infra/ci/ci.toml) 和
+[`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh)。本地可用
+`./.infra/bin/ci-check.sh --only=verify` 重现源码验证。历史 `conditional-write.yml` workflow 在 revision
+[`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca) 中只在 `windows-latest` 为 Windows rollback recovery contract check checkout `rs-json` 和 `rs-redact`；该测试命令只运行本 crate。其他 workflow 步骤会单独准备跨仓库源码，checkout 使用浮动的 `ref: main`，没有固定同级仓库 revision。
+跨仓库源码集成检查在
+[`600c02062ec5b561f1520f8b9e711306c76f48c1`](https://github.com/qubit-ltd/rs-local-files/commit/600c02062ec5b561f1520f8b9e711306c76f48c1) 移除；revision
+[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1) 将 verify-only 检查路由到 lock、build、test 和文档套件。package validation 仅由 [`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行，触发方式为 `workflow_dispatch`。历史行为只适用于注明的 revision，当前以链接的 workflow 为准。
 FreeBSD 暂不支持；原生 workflow 只做编译和少量合同检查，不运行完整行为套件。详细失败 API 和用例见[兼容性说明](freebsd-compatibility.zh_CN.md)。
 Linux CI 会交叉检查 Android `armv7-linux-androideabi` 目标。具备原生 Android shell 和可写 `TMPDIR` 时，有限套件运行结构化错误测试以及
 `error_tests` 和 `io_reader_contract_tests`；这些检查不构成 Android 通用运行时或协议支持声明。暂存清理及 LF-10 sealed 清理已有 Windows Server 2025 NTFS 历史原生结果，revision 为
@@ -1999,7 +2018,8 @@ Linux ARMv7 只做编译检查；具备原生 shell 和可写临时目录时，A
 本 crate CI 仅验证本 crate；下游 adapter 的兼容性和集成由 adapter 仓库或独立集成负责。
 `.infra/ci/local-path-dependencies.tsv` 是同级 path dependency revision 的权威清单；CI 检查 pin，
 `.infra/bin/prepare-local-path-dependencies.sh` 根据该表准备同级 checkout。旧 conditional-write workflow 及其重复 pin 已在
-`600c0206` 删除，不应再更新或引用该失效入口。更新基线时修改 TSV，并核对准备后的 checkout revision。
+`600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。package validation 仅由
+[`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行，触发方式为 `workflow_dispatch`。更新基线时修改 TSV，并核对准备后的 checkout revision。
 `capabilities()` 返回所选 authority 的 build capability 快照；Rooted 实例在打开
 authority 时缓存该快照。`scope()` 供集成层区分两种命名空间；Rooted 实例的诊断锚点通过
 `diagnostic_root()` 单独读取。Host 命名空间的 `limits()` 返回 `SizeLimit::VariesByPath`；使用

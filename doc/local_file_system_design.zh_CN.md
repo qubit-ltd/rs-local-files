@@ -587,7 +587,7 @@ clock，因此可限制继续推进 I/O，但不会把已进入内核的单次�
 Host 和 Rooted 的绑定基准一致，点组件的解释方式不同：
 
 - namespace-absolute path 从该 filesystem 的根开始；
-- Host relative path 从操作开始时捕获的进程 PWD 开始；
+- 同步 Host relative path 从操作开始时捕获的进程 PWD 开始；
 - Rooted relative path 从实例虚拟 PWD 开始；
 - `.` 表示 PWD；
 - 空路径 `""` 也表示 PWD；
@@ -604,6 +604,10 @@ handle 和 Rooted authority 对 `..` 继续拒绝越界。
 Rooted PWD 始终保存为规范化的 namespace-absolute `PathBuf`，不随进程
 `set_current_dir()` 变化。Host 不保存 PWD；`current_directory()` 每次读取进程状态并返回
 owned `PathBuf`。
+
+`AsyncLocalFileSystem::host(executor)` 会在 facade 构造时捕获一次进程 cwd，之后的相对请求都以该目录为基准。
+`LocalFileSystem::into_async(executor)` 不读取或保存 cwd；通过它得到的 facade 提交相对 Host 路径时会以
+`AuthorityNotCaptured` 拒绝。若调用方要明确选择并固定位置，应传入绝对路径。
 
 ### 8.2 Rooted 映射
 
@@ -1087,8 +1091,9 @@ parent sync 失败，commit failure state 为 `Published`，不能报告 `NotPub
 ### 14.4 Append
 
 Append 直接修改目标，不能满足 `LocalAtomicityRequirement::Required`。`Preferred` 可以降级
-为 direct append，但 outcome 必须报告 `atomic = false`。写入发生后 abort 不承诺回滚已经
-追加的 bytes。
+为 direct append，但 outcome 必须报告 `atomic = false`。abort 会结束会话，但不会回滚已追加的字节。
+结果的生命周期状态为 `Aborted`；若此前写入过字节，`failure_state()` 会报告 `Published`，因为这些内容仍留在文件中。
+未写入内容时 abort 同样会结束会话，但没有已发布字节。对应回归测试会检查 `Aborted`、`Published` 和保留的 payload。
 
 ### 14.5 Commit error
 
@@ -2414,19 +2419,28 @@ LF-Q01 已确认并修正：`LocalCopyOutcome` 的 metadata preservation 表示�
 `extattr_list_fd` 的运行时行为。本轮没有收集 FreeBSD 内核版本、文件系统类型、user xattr 支持或原生 probe/read 结果。
 因此 LF-Q02 保持 `BLOCKED_PLATFORM`，没有修改生产 xattr 算法。
 
-RLF-20261031-Q01（复制时能否保留符号链接条目自身权限）仍待验证。当前 fixture 环境无法独立设置链接权限与 referent 权限，
-因此默认值相同不能证明复制保留了链接自身权限；Windows 原生执行也未运行。该环境限制不能推导为所有平台都无法设置链接权限，
-也不据此修改生产实现。
+早期 RLF-20261031-Q01 fixture 记录了一项历史未知：当时的环境无法把符号链接权限与 referent 权限分开设置，
+也没有 Windows 原生运行结果。当前行为已在 revision
+[`5649547090afd7571ec586b64941072ba488270c`](https://github.com/qubit-ltd/rs-local-files/commit/5649547090afd7571ec586b64941072ba488270c) 明确：对单个 symlink `Entry` 请求保留 portable permissions，
+Host 和 Rooted 都会在创建目标 parent 前返回 `RequirementNotMet`。混合目录树复制时会复制链接条目，
+但不会把 referent 的权限应用到链接上；普通文件仍按请求保留权限。当前合同由
+[`tests/symlink_copy_requirement_tests.rs`](../tests/symlink_copy_requirement_tests.rs) 和
+[`tests/symlink_copy_permissions_tests.rs`](../tests/symlink_copy_permissions_tests.rs) 覆盖。这不代表所有平台都能原生保留链接自身权限；
+历史 fixture 的限制描述的是当时的证据范围，不是当前 API 行为。
 
 后续状态更新（2026-10-31）：FreeBSD 14.3 CI run 41173303438 暴露了复制、重命名、持久化、metadata 和树发布路径的
 不支持问题，以及 all-features 下 8 个 doctest 失败。FreeBSD 现标记为暂不支持；完整失败清单和调整后的原生检查见
 [FreeBSD 兼容性说明](freebsd-compatibility.zh_CN.md)。
 
-CI workflow 在 Linux、macOS、Windows 上运行当前 crate 的测试。`windows-recovery` job 需要 checkout
-`rs-json`，因为同级 `rs-redact` manifest 将 `qubit-json` 声明为传递的可选 path dependency；Cargo 解析 manifest
-和构建依赖图时需要该 checkout。该 job 的测试命令仍只运行 `rs-local-files`，所以这是当前 crate 测试，不是下游测试。
-本 crate CI 不加入 downstream all-features 命令。Darwin ACL 语义解释和 Windows 原生安全观测/owner policy 结果仍按上表阻塞；
-仅编译证据不能代替原生运行证据。
+[当前源码 CI workflow](../.github/workflows/ci.yml) 会单独运行 FreeBSD 兼容性检查，并委托可复用的 Rust CI
+在 Linux、Windows 和 macOS 验证。源码验证由 [`.infra/ci/ci.toml`](../.infra/ci/ci.toml) 与
+[`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh) 配置；本地可运行
+`./.infra/bin/ci-check.sh --only=verify` 重现源码套件。历史 revision
+[`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca) 中，`conditional-write.yml` 只在 `windows-latest` 为 Windows rollback recovery contract check checkout
+`rs-json` 和 `rs-redact`；该测试命令只运行 `rs-local-files`。workflow 的其他步骤会另行准备跨仓库源码，
+checkout 使用 `ref: main`，没有固定同级仓库 revision。跨仓库源码集成检查在
+[`600c02062ec5b561f1520f8b9e711306c76f48c1`](https://github.com/qubit-ltd/rs-local-files/commit/600c02062ec5b561f1520f8b9e711306c76f48c1) 移除。revision
+[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1) 将 verify-only 检查路由到 lock、build、test 和文档套件；package validation 仅由 [`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行，触发方式为 `workflow_dispatch`。历史记录只适用于标注的 revision，当前行为以链接的 workflow 和脚本为准。Darwin ACL 与 Windows 安全观测/owner policy 仍按上表标为待验证；编译成功不能替代原生运行证据。
 
 ## 30. 暂存目录树同步与发布
 
@@ -2472,4 +2486,4 @@ Snapshot builder 从 `LocalReadOptions::new()` 开始，不继承 filesystem def
 
 RLF2-Q02 已证实并修复：通过保留父目录执行 no-follow identity 验证。Windows 暂存清理及所选 sealed cleanup 测试已有 Windows Server 2025 NTFS 历史原生结果，revision 为 [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2)：两种 feature 配置下暂存各 3 项通过；sealed cleanup 在默认配置下 7/7、在 `--all-features` 配置下 11/11。该结果没有证明实施基线 `c5639417080648da263216f698893c3a6c3c7f2d` 的原生覆盖，详见 [Windows 暂存与清理证据](review-rlf4-windows-staging-cleanup-evidence.md)。RLF2-Q03/RLF3-Q01 遵循当前 Windows 枚举 fail-closed 合同：无法重新打开独立目录句柄时，枚举返回 `Unsupported`。独立历史记录称源码版本 `daa0e0282a575885c904182cc1c456ba2e28329f` 的原生 Windows 精确测试在两种 feature 配置下各执行 1 项并通过；日志未记录卷类型或相关账户权限，也未取得当前版本原生日志，因此不能外推。详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。既有 FreeBSD 暂不支持及 Windows Rooted Content 不支持状态保持不变。
 
-RLF3-001 将同一个复制开始时间贯穿固定句柄路径验证与复制后端；源、目标解析使用复制 deadline 与 binding deadline 中较紧的期限。RLF3-002 将本地 path dependency 固定在 `.infra/ci/local-path-dependencies.tsv`；Python CI 回归对照该表检查 FreeBSD fetch 与 HEAD 断言的 revision，准备入口 `.infra/bin/prepare-local-path-dependencies.sh` 根据该表准备同级 checkout。旧 conditional-write workflow 及其重复 pin 已在 `600c0206` 删除，不应再更新或引用该失效入口。更新基线时修改 TSV，并核对准备后 checkout 的 revision。RLF3-003 为指定的三个 options 类型补充可执行类型级示例。RLF3-Q01 延续 RLF2-Q03 的当前 fail-closed 合同；历史记录称指定源码版本的两种 feature 配置均有原生 Windows 测试通过，但当前版本尚无原生证据，且卷类型和相关账户权限未知，详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。
+RLF3-001 将同一个复制开始时间贯穿固定句柄路径验证与复制后端；源、目标解析使用复制 deadline 与 binding deadline 中较紧的期限。RLF3-002 将本地 path dependency 固定在 `.infra/ci/local-path-dependencies.tsv`；Python CI 回归对照该表检查 FreeBSD fetch 与 HEAD 断言的 revision，准备入口 `.infra/bin/prepare-local-path-dependencies.sh` 根据该表准备同级 checkout。旧 conditional-write workflow 及其重复 pin 已在 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。更新基线时修改 TSV，并核对准备后 checkout 的 revision。RLF3-003 为指定的三个 options 类型补充可执行类型级示例。RLF3-Q01 延续 RLF2-Q03 的当前 fail-closed 合同；历史记录称指定源码版本的两种 feature 配置均有原生 Windows 测试通过，但当前版本尚无原生证据，且卷类型和相关账户权限未知，详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。

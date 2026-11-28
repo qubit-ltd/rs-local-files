@@ -307,7 +307,12 @@ changes. Host absolute paths never query the process PWD. A Host relative path
 captures one process-PWD snapshot when the operation begins; a Rooted relative
 path uses the instance's virtual PWD. `.` and an empty path mean the applicable
 PWD. Rooted folds `..` lexically and rejects crossing virtual `/`; Host retains
-native traversal order. In a Rooted instance, `/etc/hosts` is a virtual
+native traversal order. `LocalFileSystem::host()` resolves a relative path against
+the process cwd for each operation. `AsyncLocalFileSystem::host()` captures cwd
+when the async facade is created; use absolute paths when work must stay anchored
+to a chosen location. Converting a Host filesystem with `into_async()` does not
+capture cwd, so async requests with relative Host paths are rejected. In a Rooted
+instance, `/etc/hosts` is a virtual
 absolute path beneath the opened root, not the Host path `/etc/hosts`. Native
 prefixes are rejected in Rooted.
 
@@ -327,7 +332,9 @@ failures retain the strongest proven publication state, so callers must inspect
 the typed failure instead of assuming that an error leaves the destination
 unchanged. `CreateNew` and `CreateOrReplace` stage in the destination directory;
 `Append` writes an existing regular file directly and cannot satisfy required
-atomicity.
+atomicity. Aborting an append ends the writer session and flushes/retains bytes
+already written; inspect the abort outcome's `Aborted` state and publication
+state (`Published` when bytes were written). Abort does not roll those bytes back.
 
 Copy modes distinguish one `Entry` (a regular file or final link), a directory
 `Tree`, and explicit `Auto` detection. See the [source-mode contract](doc/user_guide.md#copy-source-modes).
@@ -349,10 +356,17 @@ walk.
 
 ## Platform Scope
 
-CI runs behavioral tests on Linux, Windows, and macOS; consult the matching CI
-results for validation of a particular change. FreeBSD is temporarily
-unsupported: its current native checks cover compilation and selected
-compatibility contracts, not the complete behavioral suite. See the detailed
+The [source CI workflow](.github/workflows/ci.yml) defines current checks:
+FreeBSD compatibility checks run separately, while the reusable Rust CI workflow
+verifies Linux, Windows, and macOS. Its source verification routes through
+[`.infra/bin/ci-check.sh`](.infra/bin/ci-check.sh) and
+[`.infra/ci/ci.toml`](.infra/ci/ci.toml). Reproduce source verification locally with
+`./.infra/bin/ci-check.sh --only=verify`. The current workflow
+does not check out `rs-json` or `rs-redact`. Package validation runs separately
+through the [`release-package.yml` workflow](.github/workflows/release-package.yml),
+which is triggered by `workflow_dispatch`. Historical workflow behavior is
+revision-scoped. FreeBSD is temporarily unsupported: its current native checks cover
+compilation and selected compatibility contracts, not the complete behavioral suite. See the detailed
 [FreeBSD compatibility status](doc/freebsd-compatibility.md). On Linux, CI
 cross-compiles Android `armv7-linux-androideabi`; this does not run Android
 code. A separate, limited Android-native suite runs only when a native shell
