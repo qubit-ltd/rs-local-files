@@ -90,6 +90,26 @@ pub(crate) fn copy_file_with_options(
         dst,
         stats,
     )?;
+    if let Some(destination_metadata) = destination_metadata.as_ref()
+        && !is_real_directory(destination_metadata)
+    {
+        let source_metadata = with_copy_context(
+            std::fs::symlink_metadata(src),
+            LocalCopyDirStage::PrepareDestination,
+            src,
+            dst,
+            stats,
+        )?;
+        if same_native_entry(&source_metadata, destination_metadata) {
+            return Err(copy_dir_error(
+                LocalCopyDirStage::PrepareDestination,
+                src,
+                dst,
+                stats,
+                std::io::Error::new(ErrorKind::InvalidInput, "copy source and destination identify the same entry"),
+            ));
+        }
+    }
     let destination_existed = destination_metadata.is_some();
     let destination_directory_requires_removal = match destination_metadata {
         Some(metadata) if is_real_directory(&metadata) => {
@@ -200,6 +220,33 @@ pub(crate) fn copy_file_with_options(
     Ok(())
 }
 
+/// Compares identities for two already inspected filesystem entries.
+pub(super) fn same_native_entry(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        left.dev() == right.dev() && left.ino() == right.ino()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        left.volume_serial_number()
+            .zip(right.volume_serial_number())
+            .is_some_and(|(left_volume, right_volume)| {
+                left_volume == right_volume
+                    && left
+                        .file_index()
+                        .zip(right.file_index())
+                        .is_some_and(|(left_index, right_index)| left_index == right_index)
+            })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (left, right);
+        false
+    }
+}
+
 /// Copies a symbolic-link entry without dereferencing its final target.
 ///
 /// Applies destination conflict policy and counts a copied link as one file
@@ -241,6 +288,24 @@ pub(crate) fn copy_symlink_with_options(
         dst,
         stats,
     )?;
+    if let Some(destination_metadata) = destination_metadata.as_ref() {
+        let source_metadata = with_copy_context(
+            std::fs::symlink_metadata(src),
+            LocalCopyDirStage::PrepareDestination,
+            src,
+            dst,
+            stats,
+        )?;
+        if same_native_entry(&source_metadata, destination_metadata) {
+            return Err(copy_dir_error(
+                LocalCopyDirStage::PrepareDestination,
+                src,
+                dst,
+                stats,
+                std::io::Error::new(ErrorKind::InvalidInput, "copy source and destination identify the same link entry"),
+            ));
+        }
+    }
     let action = decide_copy_destination(
         false,
         destination_metadata.as_ref().map(is_real_directory),

@@ -274,6 +274,39 @@ fn test_host_copy_directory_parent_creation_deadline_reports_created_parent_effe
     assert!(source.is_dir());
 }
 
+#[test]
+fn test_host_copy_deadline_after_parent_prepare_reports_parent_side_effect_without_target() {
+    for directory_source in [false, true] {
+        let fixture = tempfile::tempdir().expect("fixture should exist");
+        let source = fixture.path().join("source");
+        let target = fixture.path().join("new-parent/child/target");
+        if directory_source {
+            fs::create_dir(&source).unwrap();
+        } else {
+            fs::write(&source, b"source").unwrap();
+        }
+        let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyParentPreparationComplete);
+
+        let failure = LocalFileSystem::host()
+            .unwrap()
+            .copy_with_options(
+                &source,
+                &target,
+                &LocalCopyOptions::new()
+                    .with_create_parent()
+                    .with_deadline(Duration::from_secs(60)),
+            )
+            .expect_err("deadline after parent preparation must stop before copy publication");
+
+        assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+        assert_eq!(crate::LocalCopyFailureState::PartiallyPublished, failure.state());
+        assert!(fixture.path().join("new-parent/child").is_dir());
+        assert!(!target.exists());
+        assert_eq!(0, failure.partial_stats().files());
+        assert_eq!(0, failure.partial_stats().bytes());
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn test_host_copy_symlink_parent_creation_deadline_reports_created_parent_effect() {

@@ -407,3 +407,105 @@ fn test_host_ancestor_symlink_alias_is_rejected_before_mutation() {
     assert_eq!(failure.error().kind(), LocalFileErrorKind::InvalidPath);
     assert_eq!(std::fs::read(source.join("payload")).unwrap(), b"keep");
 }
+
+
+#[cfg(unix)]
+#[test]
+fn test_rooted_file_skip_rejects_hard_link_alias() {
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("source");
+    let target = fixture.path().join("target");
+    std::fs::write(&source, b"keep").expect("source");
+    std::fs::hard_link(&source, &target).expect("hard-link target");
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+
+    let failure = rooted
+        .copy_with_options(
+            std::path::Path::new("source"),
+            std::path::Path::new("target"),
+            &LocalCopyOptions::new().with_conflict(LocalCopyConflictPolicy::Skip),
+        )
+        .expect_err("Skip must reject source and destination aliases");
+
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(b"keep", std::fs::read(&source).unwrap().as_slice());
+    assert_eq!(b"keep", std::fs::read(&target).unwrap().as_slice());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_rooted_symlink_overwrite_rejects_same_link_inode() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = tempdir().expect("fixture");
+    let referent = fixture.path().join("referent");
+    let source = fixture.path().join("source-link");
+    let target = fixture.path().join("target-link");
+    std::fs::write(&referent, b"keep").expect("referent");
+    symlink("referent", &source).expect("source symlink");
+    std::fs::hard_link(&source, &target).expect("hard-link symlink entry");
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+
+    let failure = rooted
+        .copy_with_options(
+            std::path::Path::new("source-link"),
+            std::path::Path::new("target-link"),
+            &LocalCopyOptions::new()
+                .with_entry_source()
+                .with_conflict(LocalCopyConflictPolicy::Overwrite),
+        )
+        .expect_err("Overwrite must not unlink another name for the source link");
+
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(std::fs::read_link(&source).unwrap(), PathBuf::from("referent"));
+    assert_eq!(std::fs::read_link(&target).unwrap(), PathBuf::from("referent"));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_host_tree_copy_rejects_same_identity_file_leaf() {
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("source");
+    let target = fixture.path().join("target");
+    std::fs::create_dir(&source).expect("source directory");
+    std::fs::create_dir(&target).expect("target directory");
+    std::fs::write(source.join("payload"), b"keep").expect("source leaf");
+    std::fs::hard_link(source.join("payload"), target.join("payload")).expect("hard-link target leaf");
+    let host = LocalFileSystem::host().expect("host filesystem");
+
+    let failure = host
+        .copy_with_options(&source, &target, &overlap_options())
+        .expect_err("recursive copy must reject same-identity destination leaves");
+
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(b"keep", std::fs::read(source.join("payload")).unwrap().as_slice());
+    assert_eq!(b"keep", std::fs::read(target.join("payload")).unwrap().as_slice());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_host_tree_copy_rejects_same_identity_symlink_leaf() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("source");
+    let target = fixture.path().join("target");
+    std::fs::create_dir(&source).expect("source directory");
+    std::fs::create_dir(&target).expect("target directory");
+    std::fs::write(fixture.path().join("referent"), b"keep").expect("link referent");
+    symlink("../referent", source.join("link")).expect("source link");
+    std::fs::hard_link(source.join("link"), target.join("link")).expect("hard-link target link");
+    let host = LocalFileSystem::host().expect("host filesystem");
+
+    let failure = host
+        .copy_with_options(&source, &target, &overlap_options())
+        .expect_err("recursive copy must reject same-identity symlink destination leaves");
+
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(PathBuf::from("../referent"), std::fs::read_link(source.join("link")).unwrap());
+    assert_eq!(PathBuf::from("../referent"), std::fs::read_link(target.join("link")).unwrap());
+}

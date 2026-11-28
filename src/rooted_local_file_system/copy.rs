@@ -117,11 +117,18 @@ impl RootedLocalFileSystem {
         budget
             .check_deadline()
             .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
-        let metadata = self
+        let source_metadata = self
             .root
             .symlink_metadata(&source_path)
             .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, source, error)))?;
-        let source_kind = super::rooted_metadata(metadata).kind();
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopySourceIdentityInspected,
+        );
+        budget
+            .check_deadline()
+            .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, source, error)))?;
+        let source_kind = super::rooted_metadata(source_metadata.clone()).kind();
         let directory = source_kind == crate::LocalFileKind::Directory;
         if directory {
             internal_options = internal_options.with_source_mode(crate::LocalCopySourceMode::Tree);
@@ -172,9 +179,23 @@ impl RootedLocalFileSystem {
                 )));
             }
         };
+        budget
+            .check_deadline()
+            .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
         let target_is_directory = target_metadata
             .as_ref()
             .is_some_and(|metadata| metadata.kind() == crate::rooted::EntryKind::Directory);
+        if target_metadata
+            .as_ref()
+            .is_some_and(|target| source_metadata.is_same_file(target))
+        {
+            return Err(copy_failure_unchanged(
+                LocalFileError::new(LocalFileErrorKind::InvalidPath, LocalFileOperation::Copy)
+                    .with_reason("copy source and destination identify the same filesystem entry")
+                    .with_path(source.to_path_buf())
+                    .with_target(target.to_path_buf()),
+            ));
+        }
         budget
             .check_deadline()
             .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
@@ -215,7 +236,13 @@ impl RootedLocalFileSystem {
             ));
         }
         if directory {
-            reject_rooted_copy_identity_overlap(&self.root, &source_path, &target_path, target_is_directory)
+            reject_rooted_copy_identity_overlap(
+                &self.root,
+                &source_path,
+                &target_path,
+                target_is_directory,
+                &budget,
+            )
                 .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
         }
         if crate::local::copy_file_replace_requires_atomicity(
@@ -329,9 +356,10 @@ fn reject_rooted_copy_identity_overlap(
     source: &crate::local::LocalRelativePath,
     target: &crate::local::LocalRelativePath,
     target_is_directory: bool,
+    budget: &crate::local::CopyBudget,
 ) -> io::Result<()> {
-    let source_directories = rooted_directory_ancestors(root, source.as_path())?;
-    let target_directories = rooted_directory_ancestors(root, target.as_path())?;
+    let source_directories = rooted_directory_ancestors(root, source.as_path(), budget)?;
+    let target_directories = rooted_directory_ancestors(root, target.as_path(), budget)?;
     let source_identity = source_directories
         .first()
         .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "source directory identity is unavailable"))?;
@@ -365,9 +393,11 @@ fn reject_rooted_copy_identity_overlap(
 fn rooted_directory_ancestors(
     root: &crate::rooted::Root,
     path: &std::path::Path,
+    budget: &crate::local::CopyBudget,
 ) -> io::Result<Vec<crate::rooted::Metadata>> {
     let mut identities = Vec::new();
     for ancestor in path.ancestors() {
+        budget.check_deadline()?;
         let metadata = if ancestor.as_os_str().is_empty() {
             root.metadata()?
         } else {
@@ -383,6 +413,7 @@ fn rooted_directory_ancestors(
                 Err(error) => return Err(error),
             }
         };
+        budget.check_deadline()?;
         #[cfg(feature = "test-support")]
         if crate::local::take_test_support("rooted-copy-directory-identity-unavailable") {
             return Err(io::Error::new(

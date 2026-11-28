@@ -12,11 +12,11 @@
 /// Publication state proven for the requested destination by a failed unified
 /// copy operation.
 ///
-/// This state describes destination entries and requested content, not
-/// auxiliary parent directories created to reach the destination. With
-/// `LocalCopyOptions::with_create_parent`, a failed copy can therefore report
-/// [`Unchanged`](Self::Unchanged) while a newly created parent directory
-/// remains. Such directories are not automatically removed because concurrent
+/// This state includes confirmed namespace effects made by the operation. With
+/// `LocalCopyOptions::with_create_parent`, a failed copy reports
+/// [`PartiallyPublished`](Self::PartiallyPublished) when it created one or
+/// more parent directories, even if the requested target is still missing.
+/// Such directories are not automatically removed because concurrent
 /// operations may already be using them. Directory permission changes are
 /// destination effects: a confirmed change makes a later failure at least
 /// [`PartiallyPublished`](Self::PartiallyPublished), while an uncertain native

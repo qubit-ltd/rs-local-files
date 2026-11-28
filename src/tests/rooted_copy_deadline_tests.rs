@@ -589,3 +589,89 @@ fn test_rooted_copy_deadline_after_followed_directory_resolution_keeps_target() 
         "deadline expiration must prevent post-resolution source metadata observation",
     );
 }
+
+
+#[test]
+fn test_rooted_copy_deadline_after_facade_identity_probe_prevents_destination_probe() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::write(fixture.path().join("source"), b"payload").expect("source should exist");
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    observations::reset();
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopySourceIdentityInspected);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new().with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after source identity probe must stop before destination inspection");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert!(failure.error().path().unwrap().ends_with("source"));
+    assert!(!fixture.path().join("target").exists());
+}
+
+#[test]
+fn test_rooted_copy_deadline_after_child_directory_identity_preserves_prior_progress() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).expect("source root");
+    fs::write(fixture.path().join("source/first"), b"copied").expect("first child");
+    fs::create_dir(fixture.path().join("source/child")).expect("child directory");
+    fs::create_dir(fixture.path().join("target")).expect("target root");
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyChildDirectoryIdentityInspected);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new().with_tree_source().with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after child identity inspection must stop before preparing that child");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert!(failure.failed_source_path().unwrap().ends_with("source/child"));
+    assert_eq!(LocalCopyFailureState::PartiallyPublished, failure.state());
+    assert_eq!(b"copied", fs::read(fixture.path().join("target/first")).unwrap().as_slice());
+    assert!(!fixture.path().join("target/child").exists());
+    assert_eq!(1, failure.partial_stats().files());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_rooted_copy_deadline_after_followed_link_identity_preserves_prior_progress() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::create_dir(fixture.path().join("source")).expect("source root");
+    fs::write(fixture.path().join("source/first"), b"copied").expect("first child");
+    fs::write(fixture.path().join("source/referent"), b"linked").expect("link referent");
+    symlink("referent", fixture.path().join("source/link")).expect("source link");
+    fs::create_dir(fixture.path().join("target")).expect("target root");
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyFollowedLinkIdentityInspected);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_symlink_policy(LocalSymlinkPolicy::FollowWithinScope)
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after followed-link identity inspection must stop before the next operation");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert!(failure.failed_source_path().unwrap().ends_with("source/link"));
+    if fixture.path().join("target/first").exists() {
+        assert_eq!(LocalCopyFailureState::PartiallyPublished, failure.state());
+        assert_eq!(1, failure.partial_stats().files());
+        assert_eq!(b"copied", fs::read(fixture.path().join("target/first")).unwrap().as_slice());
+    } else {
+        assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+        assert_eq!(0, failure.partial_stats().files());
+    }
+    assert!(!fixture.path().join("target/link").exists());
+}

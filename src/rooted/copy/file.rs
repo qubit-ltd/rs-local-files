@@ -94,6 +94,9 @@ pub(super) fn copy_file(
     let mut reader = root
         .open_reader(source, &read::OpenOptions::default())
         .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
     #[cfg(feature = "test-support")]
     let source_metadata_result = if crate::local::test_support_enabled("rooted-copy-source-metadata-native") {
         Err(crate::local::test_fault_error())
@@ -103,6 +106,9 @@ pub(super) fn copy_file(
     #[cfg(not(feature = "test-support"))]
     let source_metadata_result = Metadata::from_open_file(&reader);
     let source_metadata = source_metadata_result
+        .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
+    budget
+        .check_deadline()
         .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
     #[cfg(feature = "test-support")]
     {
@@ -116,7 +122,13 @@ pub(super) fn copy_file(
             ));
         }
     }
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
     let destination_metadata = optional_metadata(root, destination)
+        .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
+    budget
+        .check_deadline()
         .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
     if destination_metadata
         .as_ref()

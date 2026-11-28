@@ -275,6 +275,18 @@ impl HostLocalFileSystem {
                     });
                 }
             };
+            #[cfg(test)]
+            crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+                crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyParentPreparationComplete,
+            );
+            if let Err(error) = budget.check_deadline() {
+                let failure = copy_failure_unchanged(copy_io_error(source, target, error));
+                return Err(if parent_dirs_to_sync.is_empty() {
+                    failure
+                } else {
+                    failure.with_state(crate::LocalCopyFailureState::PartiallyPublished)
+                });
+            }
             let stats = match scope_root {
                 Some(scope_root) => {
                     crate::local::copy_dir_all_with_paths_scoped(source, target, internal_options, scope_root)
@@ -344,6 +356,18 @@ impl HostLocalFileSystem {
                 });
             }
         };
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyParentPreparationComplete,
+        );
+        if let Err(error) = budget.check_deadline() {
+            let failure = copy_failure_unchanged(copy_io_error(source, target, error));
+            return Err(if parent_dirs_to_sync.is_empty() {
+                failure
+            } else {
+                failure.with_state(crate::LocalCopyFailureState::PartiallyPublished)
+            });
+        }
 
         let mut stats = crate::local::LocalCopyDirStats::default();
         if let Err(error) =
