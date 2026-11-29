@@ -20,9 +20,11 @@ use qubit_local_files::LocalExecutionConfig;
 use qubit_local_files::operation::AsyncLocalFileSystem;
 use qubit_local_files::operation::LocalIoExecutor;
 use qubit_local_files::operation::LocalOperationOptions;
+use qubit_local_files::operation::publish::LocalWriterCommandError;
 use qubit_local_files::operation::publish::LocalWriterCommitRequest;
 use qubit_local_files::options::LocalWriteMode;
 use qubit_local_files::options::LocalWriteOptions;
+use qubit_local_files::outcome::LocalWriteFailureState;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOutcome;
@@ -746,6 +748,10 @@ fn test_staged_tree_forces_private_file_creation_even_when_defaults_were_request
 
 #[test]
 fn test_exhausted_fact_record_slots_reject_new_mutation_before_native_work() {
+    #[cfg(feature = "test-support")]
+    let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     let directory = tempfile::tempdir().unwrap();
     let first_path = directory.path().join("first");
     let second_path = directory.path().join("second");
@@ -759,12 +765,12 @@ fn test_exhausted_fact_record_slots_reject_new_mutation_before_native_work() {
     )
     .unwrap();
     let filesystem = block_on(AsyncLocalFileSystem::host(executor)).unwrap();
-    let (mut first, _first_observer) = filesystem
+    let (mut first, first_observer) = filesystem
         .submit_writer_commit(
             &manager,
             Default::default(),
             LocalWriterCommitRequest {
-                path: first_path,
+                path: first_path.clone(),
                 options: LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
                 bytes: b"first".to_vec(),
             },
@@ -772,9 +778,32 @@ fn test_exhausted_fact_record_slots_reject_new_mutation_before_native_work() {
         )
         .unwrap();
     let first_outcome = first.wait_outcome().unwrap();
-    assert!(
-        matches!(first_outcome, OperationOutcome::Succeeded(_)),
-        "first mutation should complete before the record limit is exhausted: {first_outcome:?}"
+    let commit_failed_after_publish = match &first_outcome {
+        OperationOutcome::Succeeded(_) => false,
+        OperationOutcome::Failed(LocalWriterCommandError::Commit(error))
+            if error.state() == LocalWriteFailureState::Published
+                && error.error().kind() == qubit_local_files::error::LocalFileErrorKind::PublicationIncomplete =>
+        {
+            true
+        }
+        _ => panic!("first mutation must succeed or report a published commit failure: {first_outcome:?}"),
+    };
+    assert_eq!(std::fs::read(&first_path).unwrap(), b"first");
+    let first_facts = first_observer.snapshot();
+    assert_eq!(
+        first_facts.publication,
+        qubit_local_files::operation::LocalPublicationState::Published,
+        "the first operation must confirm publication even when commit cleanup fails"
+    );
+    assert_eq!(first_facts.modified_count, 1);
+    assert_eq!(
+        first_facts.durability,
+        if commit_failed_after_publish {
+            qubit_local_files::operation::LocalDurabilityState::Failed
+        } else {
+            qubit_local_files::operation::LocalDurabilityState::Unknown
+        },
+        "the effect facts must retain the exact durability outcome"
     );
     let request = LocalWriterCommitRequest {
         path: second_path.clone(),

@@ -8,22 +8,22 @@
 #![cfg(all(windows, feature = "test-support"))]
 
 use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::directory::LocalDirectoryHandle;
 use qubit_local_files::error::LocalFileErrorKind;
-use qubit_local_files::observation::LocalObservationRequirement;
-use qubit_local_files::observation::LocalSecurityObservationOptions;
 use qubit_local_files::options::LocalDirectoryOpenOptions;
 use qubit_local_files::options::LocalListOptions;
-use qubit_local_files::options::LocalObservedReadOptions;
 use qubit_local_files::options::LocalTempDirectoryOptions;
 use qubit_local_files::options::LocalTreePublishOptions;
 use qubit_local_files::policy::LocalFileSyncRequirement;
 use qubit_local_files::policy::LocalOwnerAccessPolicy;
 use qubit_local_files::policy::LocalTreeFinalAccess;
 use qubit_local_files::test_support::install_test_fault;
+use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+use windows_sys::Win32::Security::GetFileSecurityW;
 
 fn parent(path: &Path) -> LocalDirectoryHandle {
     LocalFileSystem::host()
@@ -40,6 +40,45 @@ fn stage_with_file(parent: &LocalDirectoryHandle) -> qubit_local_files::director
         .write_file_new(Path::new("payload"), &mut &b"payload"[..], 32)
         .expect("payload");
     stage
+}
+
+fn dacl_bytes(path: &Path) -> Vec<u8> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut required = 0_u32;
+    // SAFETY: the path is NUL-terminated and the zero-sized query requests the
+    // required descriptor length without writing through the null buffer.
+    let first = unsafe {
+        GetFileSecurityW(
+            wide.as_ptr(),
+            DACL_SECURITY_INFORMATION,
+            std::ptr::null_mut(),
+            0,
+            &mut required,
+        )
+    };
+    assert_eq!(first, 0, "descriptor size query should request a buffer");
+    assert!(required > 0, "descriptor size should be nonzero");
+    let mut descriptor = vec![0_u8; required as usize];
+    // SAFETY: descriptor has the exact capacity reported by the first call.
+    let success = unsafe {
+        GetFileSecurityW(
+            wide.as_ptr(),
+            DACL_SECURITY_INFORMATION,
+            descriptor.as_mut_ptr().cast(),
+            required,
+            &mut required,
+        )
+    };
+    assert_ne!(success, 0, "security descriptor should be readable");
+    descriptor.truncate(required as usize);
+    let dacl_offset = u32::from_le_bytes(descriptor[16..20].try_into().expect("DACL offset is present")) as usize;
+    assert_ne!(dacl_offset, 0, "DACL should be present");
+    let dacl_size = u16::from_le_bytes(
+        descriptor[dacl_offset + 2..dacl_offset + 4]
+            .try_into()
+            .expect("ACL size is present"),
+    ) as usize;
+    descriptor[dacl_offset..dacl_offset + dacl_size].to_vec()
 }
 
 #[test]
@@ -183,25 +222,8 @@ fn test_owner_policy_late_stage_binding_mismatch_blocks_root_acl_mutation() {
     let expected_identity = stage.identity().cloned().expect("stage identity");
     let native = scratch.path().join(stage.relative_name());
     let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0012_0189, 0x0012_0089);
-    let security_options = LocalSecurityObservationOptions::new().with_access(LocalObservationRequirement::Required);
-    let root_dacl_before = stage
-        .directory()
-        .security_observation(&security_options)
-        .expect("capture stage root DACL before child mutation")
-        .access()
-        .and_then(|access| access.windows())
-        .cloned()
-        .expect("Windows root DACL facts");
-    let child_dacl_before = stage
-        .directory()
-        .open_observed_reader(Path::new("payload"), &LocalObservedReadOptions::new())
-        .expect("open child for DACL observation")
-        .security_observation(&security_options)
-        .expect("capture child DACL before mutation")
-        .access()
-        .and_then(|access| access.windows())
-        .cloned()
-        .expect("Windows child DACL facts");
+    let root_dacl_before = dacl_bytes(&native);
+    let child_dacl_before = dacl_bytes(&native.join("payload"));
     let _fault = install_test_fault("owner-policy-after-child-before-root-binding-mismatch")
         .expect("post-child/pre-root binding mismatch selector");
 
@@ -213,24 +235,8 @@ fn test_owner_policy_late_stage_binding_mismatch_blocks_root_acl_mutation() {
         qubit_local_files::outcome::LocalTreeAccessState::Mixed,
         error.access_state()
     );
-    let root_dacl_after = stage
-        .directory()
-        .security_observation(&security_options)
-        .expect("capture stage root DACL after child mutation")
-        .access()
-        .and_then(|access| access.windows())
-        .cloned()
-        .expect("Windows root DACL facts");
-    let child_dacl_after = stage
-        .directory()
-        .open_observed_reader(Path::new("payload"), &LocalObservedReadOptions::new())
-        .expect("open child for post-mutation DACL observation")
-        .security_observation(&security_options)
-        .expect("capture child DACL after mutation")
-        .access()
-        .and_then(|access| access.windows())
-        .cloned()
-        .expect("Windows child DACL facts");
+    let root_dacl_after = dacl_bytes(&native);
+    let child_dacl_after = dacl_bytes(&native.join("payload"));
     assert_eq!(root_dacl_before, root_dacl_after, "root DACL must remain unchanged");
     assert_ne!(
         child_dacl_before, child_dacl_after,
