@@ -525,6 +525,9 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     def test_windows_interrupt_stops_descendant_before_rollback_and_unlock(self):
         outputs = self.write_old_outputs()
         started = self.root / "windows-descendant-started"
+        force_interrupt = self.root / "windows-force-interrupt"
+        graceful_seen = self.root / "windows-graceful-interrupt-seen"
+        force_seen = self.root / "windows-force-interrupt-seen"
         release = self.root / "windows-descendant-release"
         done = self.root / "windows-descendant-done"
         child = (
@@ -547,6 +550,9 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         env = os.environ.copy()
         env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
         env["RLF_COVERAGE_TEST_MODE"] = "1"
+        env["RLF_COVERAGE_TEST_FORCE_INTERRUPT"] = str(force_interrupt)
+        env["RLF_COVERAGE_TEST_GRACEFUL_SEEN"] = str(graceful_seen)
+        env["RLF_COVERAGE_TEST_FORCE_SEEN"] = str(force_seen)
         wrapper = subprocess.Popen(
             [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
@@ -555,6 +561,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         try:
             self._wait_for_path(started, wrapper)
             wrapper.send_signal(signal.CTRL_BREAK_EVENT)
+            self._wait_for_path(graceful_seen, wrapper)
+            self.assertFalse(force_seen.exists(), "force branch must wait for its second interrupt")
             try:
                 stdout, stderr = wrapper.communicate(timeout=2)
             except subprocess.TimeoutExpired:
@@ -564,13 +572,10 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 concurrent = self.run_provenance()
                 self.assertNotEqual(concurrent.returncode, 0)
                 self.assertIn("another coverage provenance run is active", concurrent.stderr)
-
-                if wrapper.poll() is None:
-                    try:
-                        wrapper.send_signal(signal.CTRL_BREAK_EVENT)
-                    except OSError:
-                        pass
+                force_interrupt.touch()
+                self._wait_for_path(force_seen, wrapper)
                 stdout, stderr = wrapper.communicate(timeout=20)
+            self.assertTrue(force_seen.exists(), "the second injected interrupt must reach the force branch")
             self.assertEqual(wrapper.returncode, 130, stdout + stderr)
             self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
                              outputs["coverage-summary.md"])

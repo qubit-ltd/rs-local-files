@@ -341,9 +341,27 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
     """Join all report writers; first interrupt requests stop, next forces it."""
     interrupted = False
     force = False
+    test_force_interrupt = None
+    test_graceful_seen = None
+    test_force_seen = None
+    if os.name == "nt" and job is not None and os.environ.get("RLF_COVERAGE_TEST_MODE") == "1":
+        force_path = os.environ.get("RLF_COVERAGE_TEST_FORCE_INTERRUPT")
+        graceful_path = os.environ.get("RLF_COVERAGE_TEST_GRACEFUL_SEEN")
+        force_seen_path = os.environ.get("RLF_COVERAGE_TEST_FORCE_SEEN")
+        if force_path:
+            test_force_interrupt = Path(force_path)
+        if graceful_path:
+            test_graceful_seen = Path(graceful_path)
+        if force_seen_path:
+            test_force_seen = Path(force_seen_path)
     returncode: int | None = None
     while True:
         try:
+            if test_force_interrupt is not None and not force and test_force_interrupt.exists():
+                # Windows CTRL_BREAK broadcasts can terminate the wrapper's
+                # console group in this harness. Inject the second interrupt
+                # at this same wait-loop boundary, only in test mode.
+                raise KeyboardInterrupt
             returncode = process.poll()
             if job is None:
                 try:
@@ -367,6 +385,8 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
         except KeyboardInterrupt:
             if not interrupted:
                 interrupted = True
+                if test_graceful_seen is not None:
+                    test_graceful_seen.touch()
                 if job is None:
                     try:
                         os.killpg(process.pid, 15)
@@ -380,6 +400,8 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
                         pass
             elif not force:
                 force = True
+                if test_force_seen is not None:
+                    test_force_seen.touch()
                 if job is None:
                     try:
                         os.killpg(process.pid, 9)
