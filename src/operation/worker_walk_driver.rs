@@ -333,12 +333,14 @@ impl LocalWalkDriver for WorkerWalkDriver {
                     request_id,
                     WalkBatchTransferObservation {
                         batch_entries: result.as_ref().map_or(0, |batch| batch.as_ref().map_or(0, Vec::len)),
+                        #[cfg(unix)]
                         batch_bytes: result.as_ref().ok().and_then(Option::as_ref).map_or(0, |entries| {
                             entries
                                 .iter()
                                 .map(|path| path.as_os_str().as_encoded_bytes().len())
                                 .sum()
                         }),
+                        #[cfg(unix)]
                         lookahead_bytes: cursor_guard
                             .as_ref()
                             .and_then(|cursor| cursor.pending_entry.as_ref())
@@ -544,6 +546,7 @@ mod tests {
     use crate::operation::LocalExecutionConfig;
     use crate::operation::LocalIoExecutor;
     use crate::operation::internal::permits::PermitPool;
+    #[cfg(unix)]
     use crate::operation::stream::LOCAL_WALK_BATCH_BYTES;
 
     struct BatchWakerProbe {

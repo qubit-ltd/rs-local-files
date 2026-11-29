@@ -25,7 +25,9 @@ thread_local! {
     static BOUNDARY_METADATA: Cell<Option<usize>> = const { Cell::new(None) };
     static HOST_INSTALL_BOUNDARIES: Cell<usize> = const { Cell::new(0) };
     static ROOTED_COPY_PARENT_PREFLIGHT_CALLBACK: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    #[cfg(unix)]
     static ROOTED_COPY_DESTINATION_REVALIDATED_CALLBACK: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
+    #[cfg(unix)]
     static ROOTED_COPY_SYMLINK_BEFORE_SOURCE_METADATA_CALLBACK: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
 }
 
@@ -175,11 +177,13 @@ pub(crate) fn reach_deadline_boundary(boundary: DeadlineBoundary) {
     {
         callback();
     }
+    #[cfg(unix)]
     if boundary == DeadlineBoundary::RootedCopyDestinationRevalidated
         && let Some(callback) = ROOTED_COPY_DESTINATION_REVALIDATED_CALLBACK.take()
     {
         callback();
     }
+    #[cfg(unix)]
     if boundary == DeadlineBoundary::RootedCopySymlinkBeforeSourceMetadata
         && let Some(callback) = ROOTED_COPY_SYMLINK_BEFORE_SOURCE_METADATA_CALLBACK.take()
     {
@@ -187,6 +191,7 @@ pub(crate) fn reach_deadline_boundary(boundary: DeadlineBoundary) {
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn install_rooted_copy_symlink_before_source_metadata_callback(
     callback: impl FnOnce() + 'static,
 ) -> RootedCopySymlinkBeforeSourceMetadataCallbackGuard {
@@ -199,14 +204,17 @@ pub(crate) fn install_rooted_copy_symlink_before_source_metadata_callback(
     RootedCopySymlinkBeforeSourceMetadataCallbackGuard
 }
 
+#[cfg(unix)]
 pub(crate) struct RootedCopySymlinkBeforeSourceMetadataCallbackGuard;
 
+#[cfg(unix)]
 impl Drop for RootedCopySymlinkBeforeSourceMetadataCallbackGuard {
     fn drop(&mut self) {
         ROOTED_COPY_SYMLINK_BEFORE_SOURCE_METADATA_CALLBACK.set(None);
     }
 }
 
+#[cfg(unix)]
 pub(crate) fn install_rooted_copy_destination_revalidated_callback(
     callback: impl FnOnce() + 'static,
 ) -> RootedCopyDestinationRevalidatedCallbackGuard {
@@ -219,8 +227,10 @@ pub(crate) fn install_rooted_copy_destination_revalidated_callback(
     RootedCopyDestinationRevalidatedCallbackGuard
 }
 
+#[cfg(unix)]
 pub(crate) struct RootedCopyDestinationRevalidatedCallbackGuard;
 
+#[cfg(unix)]
 impl Drop for RootedCopyDestinationRevalidatedCallbackGuard {
     fn drop(&mut self) {
         ROOTED_COPY_DESTINATION_REVALIDATED_CALLBACK.set(None);

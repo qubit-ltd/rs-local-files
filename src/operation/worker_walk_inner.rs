@@ -50,7 +50,9 @@ pub(super) fn drop_close_waiter(waker: Option<Waker>) {
 #[cfg(test)]
 pub(super) struct WalkBatchTransferObservation {
     pub(super) batch_entries: usize,
+    #[cfg(unix)]
     pub(super) batch_bytes: usize,
+    #[cfg(unix)]
     pub(super) lookahead_bytes: usize,
 }
 
