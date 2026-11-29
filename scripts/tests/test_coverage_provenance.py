@@ -525,22 +525,22 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     def test_windows_interrupt_stops_descendant_before_rollback_and_unlock(self):
         outputs = self.write_old_outputs()
         started = self.root / "windows-descendant-started"
-        stop_seen = self.root / "windows-descendant-stop-seen"
+        stop_seen = self.root / "windows-collector-stop-request-seen"
         release = self.root / "windows-descendant-release"
         done = self.root / "windows-descendant-done"
         child = (
-            "import pathlib,signal,time,os\n"
-            f"started=pathlib.Path({str(started)!r}); stop=pathlib.Path({str(stop_seen)!r})\n"
+            "import pathlib,signal,time\n"
+            f"started=pathlib.Path({str(started)!r})\n"
             f"release=pathlib.Path({str(release)!r}); done=pathlib.Path({str(done)!r})\n"
-            "signal.signal(signal.SIGBREAK, lambda *args: stop.touch())\n"
+            "signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
             "started.touch()\n"
             "while not release.exists(): time.sleep(0.01)\n"
             "pathlib.Path('coverage-summary.md').write_bytes(b'late descendant overwrite')\n"
             "done.touch()\n"
         )
         self.coverage.write_text(
-            "import signal,subprocess,sys,time\n"
-            "signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
+            "import pathlib,signal,subprocess,sys,time\n"
+            f"signal.signal(signal.SIGBREAK, lambda *args: pathlib.Path({str(stop_seen)!r}).touch())\n"
             f"subprocess.Popen([sys.executable, '-c', {child!r}], cwd={str(self.root)!r})\n"
             "while True: time.sleep(1)\n",
             encoding="utf-8",
@@ -556,6 +556,9 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         try:
             self._wait_for_path(started, wrapper)
             wrapper.send_signal(signal.CTRL_BREAK_EVENT)
+            # The collector acknowledges the graceful request; its descendant
+            # ignores it and remains alive until the second interrupt forces
+            # the Job Object to drain before rollback and unlock.
             self._wait_for_path(stop_seen, wrapper)
 
             concurrent = self.run_provenance()
