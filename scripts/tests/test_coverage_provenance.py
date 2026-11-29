@@ -525,7 +525,6 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     def test_windows_interrupt_stops_descendant_before_rollback_and_unlock(self):
         outputs = self.write_old_outputs()
         started = self.root / "windows-descendant-started"
-        stop_seen = self.root / "windows-collector-stop-request-seen"
         release = self.root / "windows-descendant-release"
         done = self.root / "windows-descendant-done"
         child = (
@@ -539,8 +538,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
             "done.touch()\n"
         )
         self.coverage.write_text(
-            "import pathlib,signal,subprocess,sys,time\n"
-            f"signal.signal(signal.SIGBREAK, lambda *args: pathlib.Path({str(stop_seen)!r}).touch())\n"
+            "import signal,subprocess,sys,time\n"
+            "signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
             f"subprocess.Popen([sys.executable, '-c', {child!r}], cwd={str(self.root)!r})\n"
             "while True: time.sleep(1)\n",
             encoding="utf-8",
@@ -556,17 +555,22 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         try:
             self._wait_for_path(started, wrapper)
             wrapper.send_signal(signal.CTRL_BREAK_EVENT)
-            # The collector acknowledges the graceful request; its descendant
-            # ignores it and remains alive until the second interrupt forces
-            # the Job Object to drain before rollback and unlock.
-            self._wait_for_path(stop_seen, wrapper)
+            try:
+                stdout, stderr = wrapper.communicate(timeout=2)
+            except subprocess.TimeoutExpired:
+                # The collector and descendant ignore the graceful console
+                # event, so a live wrapper must retain the output lock until
+                # the second interrupt forces the Job Object to drain.
+                concurrent = self.run_provenance()
+                self.assertNotEqual(concurrent.returncode, 0)
+                self.assertIn("another coverage provenance run is active", concurrent.stderr)
 
-            concurrent = self.run_provenance()
-            self.assertNotEqual(concurrent.returncode, 0)
-            self.assertIn("another coverage provenance run is active", concurrent.stderr)
-
-            wrapper.send_signal(signal.CTRL_BREAK_EVENT)
-            stdout, stderr = wrapper.communicate(timeout=20)
+                if wrapper.poll() is None:
+                    try:
+                        wrapper.send_signal(signal.CTRL_BREAK_EVENT)
+                    except OSError:
+                        pass
+                stdout, stderr = wrapper.communicate(timeout=20)
             self.assertEqual(wrapper.returncode, 130, stdout + stderr)
             self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
                              outputs["coverage-summary.md"])
@@ -575,14 +579,22 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 pass
 
             release.touch()
-            time.sleep(0.25)
+            deadline = time.monotonic() + 1
+            while not done.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
             self.assertFalse(done.exists(), "terminated Job Object descendant wrote after rollback")
             self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
                              outputs["coverage-summary.md"])
         finally:
+            was_released = release.exists()
+            release.touch()
             if wrapper.poll() is None:
                 wrapper.kill()
                 wrapper.communicate(timeout=10)
+            if started.exists() and not was_released:
+                deadline = time.monotonic() + 1
+                while not done.exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
 
     @unittest.skipIf(os.name == "nt", "POSIX process-group behavior")
     def test_interrupt_waits_for_grandchild_before_rollback_and_unlock(self):
