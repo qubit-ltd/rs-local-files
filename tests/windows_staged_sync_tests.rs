@@ -221,7 +221,9 @@ fn test_owner_policy_late_stage_binding_mismatch_blocks_root_acl_mutation() {
         .expect("payload");
     let expected_identity = stage.identity().cloned().expect("stage identity");
     let native = scratch.path().join(stage.relative_name());
-    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0012_0189, 0x0012_0089);
+    // A nonempty stage must remain listable/traversable while the operation
+    // verifies each child, so include FILE_LIST_DIRECTORY | FILE_TRAVERSE.
+    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0012_01a9, 0x0012_0089);
     let root_dacl_before = dacl_bytes(&native);
     let child_dacl_before = dacl_bytes(&native.join("payload"));
     let _fault = install_test_fault("owner-policy-after-child-before-root-binding-mismatch")
