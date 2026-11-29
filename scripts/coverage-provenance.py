@@ -54,8 +54,11 @@ def output_root_lock(root: Path):
         if os.name == "nt":
             import msvcrt
 
-            lock.seek(0)
-            if not lock.read(1):
+            # Reading a byte range held by another process can raise
+            # PermissionError on Windows. Ensure the byte exists by checking
+            # the file length instead, which does not touch the locked byte.
+            lock.seek(0, os.SEEK_END)
+            if lock.tell() == 0:
                 lock.write(b"\0")
                 lock.flush()
             lock.seek(0)
