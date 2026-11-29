@@ -181,6 +181,24 @@ fn local_files_path_dependency(dependency_line: &str, path: &str) -> String {
     dependency_line.replace(&published_version, &format!("path = \"{path}\""))
 }
 
+fn candidate_operation_path_dependency(dependencies: &str, crate_path: &Path) -> String {
+    let dependency_line = dependencies
+        .lines()
+        .find(|line| line.trim_start().starts_with("qubit-operation ="))
+        .expect("async guide dependencies contain qubit-operation");
+    let operation_path = cargo_manifest_path(
+        &crate_path
+            .parent()
+            .expect("crate has a parent directory")
+            .join("rs-operation")
+            .to_string_lossy(),
+    );
+    dependencies.replace(
+        dependency_line,
+        &format!("qubit-operation = {{ version = \"^0.3\", path = \"{operation_path}\" }}"),
+    )
+}
+
 fn diagnose_consumer_lock_update(project: &Path) -> String {
     fn entries(lock: &str) -> Vec<String> {
         lock.replace("\r\n", "\n")
@@ -729,6 +747,7 @@ fn test_documented_async_reader_examples_execute_as_consumers() {
             dependency_line,
             &local_files_path_dependency(dependency_line, &dependency_path),
         );
+        let dependencies = candidate_operation_path_dependency(&dependencies, &crate_path);
         let fixture = workspace.path().join(format!("async-reader-fixture-{index}"));
         fs::create_dir_all(&fixture).expect("reader fixture directory is created");
         fs::write(fixture.join("input.txt"), b"reader input").expect("reader fixture input is written");
@@ -801,6 +820,7 @@ fn test_documented_async_reader_failure_executes_as_consumer() {
             dependency_line,
             &local_files_path_dependency(dependency_line, &dependency_path),
         );
+        let dependencies = candidate_operation_path_dependency(&dependencies, &crate_path);
         let code = extract_marked(guide, ASYNC_READER_FAILURE_START, ASYNC_READER_FAILURE_END, language);
         let project = workspace.path().join(format!("async-reader-failure-consumer-{index}"));
         fs::create_dir_all(project.join("src")).expect("consumer source directory is created");
@@ -864,6 +884,7 @@ fn test_documented_async_walker_preserves_dual_failures_and_recovery() {
             dependency_line,
             &local_files_path_dependency(dependency_line, &dependency_path),
         );
+        let dependencies = candidate_operation_path_dependency(&dependencies, &crate_path);
         let dependencies = dependencies.replace("features = [\"async\"]", "features = [\"async\", \"test-support\"]");
         let directory = workspace.path().join(format!("walker-fixture-{index}"));
         fs::create_dir_all(&directory).expect("walker fixture directory is created");

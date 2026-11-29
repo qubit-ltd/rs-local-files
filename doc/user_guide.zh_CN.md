@@ -951,7 +951,7 @@ Windows 不支持 Rooted `Content` 和 Host `Content` 配合 `UseStaging`。Host
 `LocalDirectoryHandle::conditional_support`，但仍须处理打开和提交错误。Linux CI 会交叉检查 Android
 `armv7-linux-androideabi` 目标，这是 Linux 主机上的编译检查。具备原生 Android shell 和可写临时目录时，有限套件还可运行结构化错误测试以及
 `error_tests` 和 `io_reader_contract_tests`；这些测试不声明 Android 通用运行时或协议支持。FreeBSD 暂不支持；其 CI 只检查编译和少量兼容性合同，
-不再运行完整行为测试套件。各 API 的失败用例和观察到的原因见[FreeBSD 兼容性说明](freebsd-compatibility.zh_CN.md)。当前 TSV 只有表头，没有 FreeBSD 同级 path dependency pin；原生 job 用 `cargo fetch --locked` 获取锁定的 registry 依赖。pin 检查器会阻止遗留的同级 checkout 准备逻辑，并在今后 TSV 加入 pin 时核对 workflow 中的 fetch 和 HEAD 断言。旧版 pin 指引只适用于实际使用这些同级依赖的历史 revision。
+不再运行完整行为测试套件。FreeBSD job 会按 `.infra/ci/local-path-dependencies.tsv` 将 `qubit-operation` 固定检出到 `../rs-operation`，并在锁定 Cargo 命令前断言准确 SHA；随后用 `cargo fetch --locked` 获取 registry 依赖。pin 检查器核对 remote、fetch 与检出后的 HEAD。历史 pin 指引仅适用于注明的 revision。各 API 的失败用例和观察到的原因见[FreeBSD 兼容性说明](freebsd-compatibility.zh_CN.md)。
 
 当应用读取文档 A、基于它准备新内容 B，并且不能覆盖其他人后来保存的版本时，使用
 条件写入。Content 成功与竞态测试仅在 Linux 和 macOS 启用，符合当前实现的平台范围；其他 Unix 的 Content
@@ -2037,13 +2037,10 @@ FreeBSD 暂不支持；原生 workflow 只做编译和少量合同检查，不�
 Linux CI 会交叉检查 Android `armv7-linux-androideabi` 目标。具备原生 Android shell 和可写 `TMPDIR` 时，有限套件运行结构化错误测试以及
 `error_tests` 和 `io_reader_contract_tests`；这些检查不构成 Android 通用运行时或协议支持声明。暂存清理及 LF-10 sealed 清理已有 Windows Server 2025 NTFS 历史原生结果，revision 为
 [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2)：默认与 `--all-features` 下各 3 项暂存测试通过；所选 sealed cleanup 测试在默认配置下 7/7、在 `--all-features` 配置下 11/11。该结果不证明实施基线 `c5639417080648da263216f698893c3a6c3c7f2d` 的覆盖；T3/T4 恢复、条件打开及 LF-09 私有资源行为不在记录范围内。详见 [Windows 暂存与清理证据](review-rlf4-windows-staging-cleanup-evidence.md)。Linux 筛选执行 0 个 Windows 测试、Windows GNU `cargo check --lib` 均不构成运行证据。
-Linux ARMv7 只做编译检查；具备原生 shell 和可写临时目录时，Android 原生套件也仅运行配置的结构化错误与 reader I/O 用例。当前 `.infra/ci/local-path-dependencies.tsv` 只有表头；FreeBSD job 获取锁定的 registry 依赖，不准备同级 checkout。CI pin 检查器会阻止遗留的同级依赖准备逻辑，并在将来有 pin 时核对 workflow 的 fetch 和 HEAD 断言。旧版 pin 指引只适用于确实使用这些依赖的历史 revision。
-本 crate CI 仅验证本 crate；下游 adapter 的兼容性和集成由 adapter 仓库或独立集成负责。
-当前 `.infra/ci/local-path-dependencies.tsv` 只有表头，FreeBSD job 获取锁定的 registry 依赖，不准备同级 checkout。
-CI pin 检查器会阻止遗留的同级依赖准备逻辑，并在将来有 pin 时核对 workflow 的 fetch 和 HEAD 断言。
-旧版 pin 指引只适用于确实使用这些依赖的历史 revision。旧 conditional-write workflow 及其重复 pin 已在
+当前 `.infra/ci/local-path-dependencies.tsv` 将 `qubit-operation` 固定到 `../rs-operation` 的指定 SHA。FreeBSD job 在锁定 Cargo 命令前准备并验证 checkout；Linux、Windows 和 macOS 源码 job 使用共享准备脚本。pin 检查器按 TSV 校验 FreeBSD workflow 的 remote、fetch 和 HEAD。旧版 pin 指引仅适用于注明的 revision。
+本 crate CI 仅验证本 crate；下游 adapter 的兼容性和集成由 adapter 仓库或独立集成负责。旧 conditional-write workflow 及其重复 pin 已在
 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。package validation 仅由
-[`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行，触发方式为 `workflow_dispatch`。更新基线时修改 TSV，并核对准备后的 checkout revision。
+[`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行（`workflow_dispatch`）；该 workflow 会先准备 TSV 固定的同级 checkout，再运行 package suite。
 `capabilities()` 返回所选 authority 的 build capability 快照；Rooted 实例在打开
 authority 时缓存该快照。`scope()` 供集成层区分两种命名空间；Rooted 实例的诊断锚点通过
 `diagnostic_root()` 单独读取。Host 命名空间的 `limits()` 返回 `SizeLimit::VariesByPath`；使用

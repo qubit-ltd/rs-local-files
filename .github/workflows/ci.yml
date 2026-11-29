@@ -43,6 +43,12 @@ jobs:
           release: "14.3"
           prepare: |
             pkg install -y bash ca_root_nss git
+            mkdir -p ../rs-operation
+            git -C ../rs-operation init
+            git -C ../rs-operation remote add origin https://github.com/qubit-ltd/rs-operation.git
+            git -C ../rs-operation fetch origin c9c4f9c5ded948d250cd930b45a8ae93263e5be0
+            git -C ../rs-operation checkout --detach FETCH_HEAD
+            test "$(git -C ../rs-operation rev-parse HEAD)" = c9c4f9c5ded948d250cd930b45a8ae93263e5be0
             toolchain_dir=$(mktemp -d)
             trap 'rm -rf "$toolchain_dir"' EXIT
             fetch -qo "$toolchain_dir/rust.tar.xz" https://static.rust-lang.org/dist/rust-1.94.0-x86_64-unknown-freebsd.tar.xz
@@ -114,6 +120,10 @@ jobs:
         with:
           toolchain: 1.94.0
           components: rust-src
+      - uses: actions/setup-python@v6
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.x'
       - name: Prepare local path dependencies
         run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Check locked source suites
@@ -136,6 +146,9 @@ jobs:
           printf '%s\n' "$output"
           count=$(printf '%s\n' "$output" | grep -Fc 'COPY_CASE_COVERAGE mode=case-insensitive passed=1')
           test "$count" -eq 1 || { echo "expected one successful case-insensitive volume marker, got $count" >&2; exit 1; }
+      - name: Run Windows coverage process-tree regression
+        if: runner.os == 'Windows'
+        run: python -B -m unittest scripts.tests.test_coverage_provenance.CoverageProvenanceTests.test_windows_interrupt_stops_descendant_before_rollback_and_unlock
       - name: Probe native macOS APFS case behavior
         if: runner.os == 'macOS'
         run: |

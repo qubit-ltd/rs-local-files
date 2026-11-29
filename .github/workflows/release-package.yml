@@ -17,6 +17,8 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.94.0
+      - name: Prepare local path dependencies
+        run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Run release package checks
         run: |
           ./.infra/bin/infra-tool.sh rs-infra-verify run --suite package

@@ -929,12 +929,12 @@ mod managed_writer_abort_tests {
             .expect("staged writer");
         Output::write_fully(&mut writer, b"staged payload").expect("staged write");
         writer.set_failure_state_for_test(crate::LocalWriteFailureState::Indeterminate);
-        let _fault = crate::test_support::install_test_fault_shared_for_path("writer-staged-abort-cleanup", &path)
+        let fault = crate::test_support::install_test_fault_shared_for_path("writer-staged-abort-cleanup", &path)
             .expect("abort cleanup fault");
         let observer = LocalFactObserver::new();
         let worker_observer = observer.clone();
-        let outcome = manager
-            .run(OperationOptions::default(), move |scope| {
+        let mut operation = manager
+            .submit(OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("writer resource capacity");
                 let owner = LocalManagedAbortResource::new(
                     executor.reserve_cleanup().expect("cleanup permit"),
@@ -970,12 +970,23 @@ mod managed_writer_abort_tests {
             })
             .expect("operation submission");
 
+        let outcome = operation.wait_outcome().expect("operation outcome");
         assert!(matches!(outcome, OperationOutcome::Succeeded(())));
         let facts = observer.snapshot();
         assert_eq!(facts.modified_count, 0);
         assert_eq!(facts.modified_bytes, 0);
         assert_eq!(facts.publication, crate::operation::LocalPublicationState::Unknown);
         assert!(facts.range_unknown);
+
+        let settlement = operation.wait_settlement().expect("operation settlement");
+        assert_eq!(settlement.recovery_count, 1);
+        assert_eq!(settlement.recoveries.len(), 1);
+        drop(fault);
+
+        let recovery = &settlement.recoveries[0];
+        let retry = recovery.try_retry().expect("retained writer recovery retry");
+        let retry_report = retry.wait().expect("recovery retry completion");
+        assert_eq!(retry_report.recovery.phase, qubit_operation::RecoveryPhase::Resolved);
     }
 }
 

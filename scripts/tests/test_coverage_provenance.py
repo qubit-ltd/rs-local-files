@@ -518,6 +518,66 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 self.assertEqual((self.root / relative).read_bytes(), content, relative)
         self.assert_old_metadata_recovery_backup(stderr)
 
+    @unittest.skipUnless(os.name == "nt", "Windows Job Object process-tree behavior")
+    def test_windows_interrupt_stops_descendant_before_rollback_and_unlock(self):
+        outputs = self.write_old_outputs()
+        started = self.root / "windows-descendant-started"
+        stop_seen = self.root / "windows-descendant-stop-seen"
+        release = self.root / "windows-descendant-release"
+        done = self.root / "windows-descendant-done"
+        child = (
+            "import pathlib,signal,time,os\n"
+            f"started=pathlib.Path({str(started)!r}); stop=pathlib.Path({str(stop_seen)!r})\n"
+            f"release=pathlib.Path({str(release)!r}); done=pathlib.Path({str(done)!r})\n"
+            "signal.signal(signal.SIGBREAK, lambda *args: stop.touch())\n"
+            "started.touch()\n"
+            "while not release.exists(): time.sleep(0.01)\n"
+            "pathlib.Path('coverage-summary.md').write_bytes(b'late descendant overwrite')\n"
+            "done.touch()\n"
+        )
+        self.coverage.write_text(
+            "import signal,subprocess,sys,time\n"
+            "signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
+            f"subprocess.Popen([sys.executable, '-c', {child!r}], cwd={str(self.root)!r})\n"
+            "while True: time.sleep(1)\n",
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
+        env["RLF_COVERAGE_TEST_MODE"] = "1"
+        wrapper = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            creationflags=0x00000200,
+        )
+        try:
+            self._wait_for_path(started, wrapper)
+            wrapper.send_signal(signal.CTRL_BREAK_EVENT)
+            self._wait_for_path(stop_seen, wrapper)
+
+            concurrent = self.run_provenance()
+            self.assertNotEqual(concurrent.returncode, 0)
+            self.assertIn("another coverage provenance run is active", concurrent.stderr)
+
+            wrapper.send_signal(signal.CTRL_BREAK_EVENT)
+            stdout, stderr = wrapper.communicate(timeout=20)
+            self.assertEqual(wrapper.returncode, 130, stdout + stderr)
+            self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
+                             outputs["coverage-summary.md"])
+            self.assertFalse((self.root / "coverage-metadata.json").exists())
+            with load_script().output_root_lock(self.root):
+                pass
+
+            release.touch()
+            time.sleep(0.25)
+            self.assertFalse(done.exists(), "terminated Job Object descendant wrote after rollback")
+            self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
+                             outputs["coverage-summary.md"])
+        finally:
+            if wrapper.poll() is None:
+                wrapper.kill()
+                wrapper.communicate(timeout=10)
+
     @unittest.skipIf(os.name == "nt", "POSIX process-group behavior")
     def test_interrupt_waits_for_grandchild_before_rollback_and_unlock(self):
         outputs = self.write_old_outputs()

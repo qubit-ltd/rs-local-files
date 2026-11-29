@@ -57,6 +57,8 @@ def validate(tsv: str, workflow: str) -> None:
 
     for path in sorted(pins):
         url, revision = pins[path]
+        if re.search(rf"git\s+-C\s+{re.escape(path)}\s+fetch\s+[^\n]*--depth(?:\s|$)", workflow):
+            raise PinError(f"{path}: shallow FreeBSD source checkouts are not allowed")
         remotes, fetches, heads = _workflow_pins(workflow, path)
         if len(remotes) != 1:
             raise PinError(f"{path}: expected exactly one FreeBSD remote URL, found {len(remotes)}")
