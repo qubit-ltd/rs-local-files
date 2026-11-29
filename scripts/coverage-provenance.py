@@ -341,26 +341,35 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
     """Join all report writers; first interrupt requests stop, next forces it."""
     interrupted = False
     force = False
+    test_graceful_interrupt = None
     test_force_interrupt = None
     test_graceful_seen = None
     test_force_seen = None
     if os.name == "nt" and job is not None and os.environ.get("RLF_COVERAGE_TEST_MODE") == "1":
+        graceful_path = os.environ.get("RLF_COVERAGE_TEST_GRACEFUL_INTERRUPT")
         force_path = os.environ.get("RLF_COVERAGE_TEST_FORCE_INTERRUPT")
-        graceful_path = os.environ.get("RLF_COVERAGE_TEST_GRACEFUL_SEEN")
+        graceful_seen_path = os.environ.get("RLF_COVERAGE_TEST_GRACEFUL_SEEN")
         force_seen_path = os.environ.get("RLF_COVERAGE_TEST_FORCE_SEEN")
+        if graceful_path:
+            test_graceful_interrupt = Path(graceful_path)
         if force_path:
             test_force_interrupt = Path(force_path)
-        if graceful_path:
-            test_graceful_seen = Path(graceful_path)
+        if graceful_seen_path:
+            test_graceful_seen = Path(graceful_seen_path)
         if force_seen_path:
             test_force_seen = Path(force_seen_path)
     returncode: int | None = None
     while True:
         try:
+            if (not interrupted and test_graceful_interrupt is not None
+                    and test_graceful_interrupt.exists()):
+                # The Windows harness cannot safely broadcast CTRL_BREAK to
+                # the wrapper without terminating its console group. Inject
+                # the first interrupt at this wait-loop boundary instead.
+                raise KeyboardInterrupt
             if test_force_interrupt is not None and not force and test_force_interrupt.exists():
-                # Windows CTRL_BREAK broadcasts can terminate the wrapper's
-                # console group in this harness. Inject the second interrupt
-                # at this same wait-loop boundary, only in test mode.
+                # Inject the second interrupt at this same boundary, only in
+                # test mode, so the native Job Object force-drain path runs.
                 raise KeyboardInterrupt
             returncode = process.poll()
             if job is None:

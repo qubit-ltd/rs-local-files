@@ -525,6 +525,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     def test_windows_interrupt_stops_descendant_before_rollback_and_unlock(self):
         outputs = self.write_old_outputs()
         started = self.root / "windows-descendant-started"
+        graceful_interrupt = self.root / "windows-graceful-interrupt"
         force_interrupt = self.root / "windows-force-interrupt"
         graceful_seen = self.root / "windows-graceful-interrupt-seen"
         force_seen = self.root / "windows-force-interrupt-seen"
@@ -550,6 +551,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         env = os.environ.copy()
         env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
         env["RLF_COVERAGE_TEST_MODE"] = "1"
+        env["RLF_COVERAGE_TEST_GRACEFUL_INTERRUPT"] = str(graceful_interrupt)
         env["RLF_COVERAGE_TEST_FORCE_INTERRUPT"] = str(force_interrupt)
         env["RLF_COVERAGE_TEST_GRACEFUL_SEEN"] = str(graceful_seen)
         env["RLF_COVERAGE_TEST_FORCE_SEEN"] = str(force_seen)
@@ -560,7 +562,11 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         )
         try:
             self._wait_for_path(started, wrapper)
-            wrapper.send_signal(signal.CTRL_BREAK_EVENT)
+            # Windows CTRL_BREAK broadcasts can terminate the wrapper's
+            # console group before Python handles the event. Inject only the
+            # wrapper's first interrupt in test mode; the real descendant
+            # remains in the native Job Object and ignores graceful signals.
+            graceful_interrupt.touch()
             self._wait_for_path(graceful_seen, wrapper)
             self.assertFalse(force_seen.exists(), "force branch must wait for its second interrupt")
             try:
