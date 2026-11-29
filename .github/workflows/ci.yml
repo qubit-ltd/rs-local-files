@@ -158,6 +158,9 @@ jobs:
           test "$count" -eq 1 || { echo "expected one successful native macOS case-mode marker, got $count" >&2; exit 1; }
       - name: Run platform assertions and Linux fuzz checks
         run: bash .infra/bin/ci-source-extra.sh
+      - name: Install nightly rustfmt for style checks
+        if: runner.os == 'Linux'
+        run: rustup component add rustfmt --toolchain nightly-2026-06-05
       - name: Run style and hook checks
         if: runner.os == 'Linux'
         run: ./.infra/bin/ci-check.sh --only=style,clippy,coverage-cfg-clippy,project-hook

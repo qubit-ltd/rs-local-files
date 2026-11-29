@@ -85,7 +85,10 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         module = load_script()
         real_rmtree = shutil.rmtree
         stderr = io.StringIO()
-        env = {"RLF_COVERAGE_TEST_MODE": "1", "RLF_COVERAGE_COMMAND": "fake-collector"}
+        env = os.environ.copy()
+        for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
+            env.pop(key, None)
+        env.update({"RLF_COVERAGE_TEST_MODE": "1", "RLF_COVERAGE_COMMAND": "fake-collector"})
         def fake_popen(command, *, cwd, **kwargs):
             if process_factory:
                 return process_factory(command, cwd=cwd, **kwargs)
@@ -102,7 +105,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 def kill(self):
                     self.returncode = -9
             return Process()
-        with (mock.patch.dict(os.environ, env, clear=False),
+        with (mock.patch.dict(os.environ, env, clear=True),
               mock.patch.object(sys, "argv", [str(SCRIPT), "--project-root", str(self.root)]),
               mock.patch.object(module, "load_configuration", return_value=({}, {})),
               mock.patch.object(module, "git_info", return_value={"head": "test", "dirty": False}),
