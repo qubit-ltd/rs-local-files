@@ -161,6 +161,9 @@ jobs:
       - name: Install nightly rustfmt for style checks
         if: runner.os == 'Linux'
         run: rustup component add rustfmt --toolchain nightly-2026-06-05
+      - name: Install nightly Clippy for CI checks
+        if: runner.os == 'Linux'
+        run: rustup component add clippy --toolchain nightly-2026-06-05
       - name: Run style and hook checks
         if: runner.os == 'Linux'
         run: ./.infra/bin/ci-check.sh --only=style,clippy,coverage-cfg-clippy,project-hook
