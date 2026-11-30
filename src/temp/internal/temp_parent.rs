@@ -184,6 +184,10 @@ pub(crate) fn rooted(
 #[inline]
 pub(crate) fn persist_install_fault() -> Option<io::Error> {
     #[cfg(feature = "test-support")]
+    if crate::local::take_test_support("temp-persist-install-indeterminate") {
+        return Some(io::Error::other("injected indeterminate persistence install failure"));
+    }
+    #[cfg(feature = "test-support")]
     if crate::local::take_test_support("temp-persist-install") {
         return Some(io::Error::new(
             io::ErrorKind::AlreadyExists,

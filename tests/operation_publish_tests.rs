@@ -345,6 +345,12 @@ fn test_staged_tree_uses_one_parent_authority_and_publishes_only_after_exact_val
         qubit_local_files::operation::LocalPublicationState::Published
     );
     assert_eq!(observer.snapshot().modified_count, 2);
+    let settlement = operation.wait_settlement().unwrap();
+    assert_eq!(settlement.effects.len(), 2);
+    assert!(settlement
+        .effects
+        .iter()
+        .all(|effect| effect.fact == qubit_operation::EffectFact::Known));
 }
 
 #[cfg(feature = "digest")]
@@ -715,7 +721,11 @@ fn test_partial_stage_write_failure_keeps_the_unpublished_stage_for_cleanup() {
         )
         .unwrap();
     match operation.wait_outcome().unwrap() {
-        OperationOutcome::Failed(LocalStagedTreePublishError::Write { mut stage, .. }) => {
+        OperationOutcome::Failed(LocalStagedTreePublishError::Write { cause, mut stage }) => {
+            assert_eq!(
+                cause.effect_state(),
+                Some(qubit_local_files::error::LocalFileEffectState::Unchanged)
+            );
             let stage_name = stage.relative_name().to_os_string();
             assert!(!stage_name.is_empty());
             assert!(stage.observation().is_ok());
@@ -744,6 +754,9 @@ fn test_partial_stage_write_failure_keeps_the_unpublished_stage_for_cleanup() {
         !observer.snapshot().range_unknown,
         "the successful first staged file has a known extent"
     );
+    let settlement = operation.wait_settlement().unwrap();
+    assert_eq!(settlement.effects.len(), 1);
+    assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
 }
 
 #[test]

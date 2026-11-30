@@ -984,6 +984,8 @@ mod managed_writer_abort_tests {
         let settlement = operation.wait_settlement().expect("operation settlement");
         assert_eq!(settlement.recovery_count, 1);
         assert_eq!(settlement.recoveries.len(), 1);
+        assert_eq!(settlement.effects.len(), 1);
+        assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Unknown);
         drop(fault);
 
         let recovery = &settlement.recoveries[0];

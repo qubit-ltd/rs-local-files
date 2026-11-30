@@ -1558,22 +1558,32 @@ fn test_complete_operation_edge_results_and_failures() {
     // A file blocking a parent component makes directory creation fail.
     let blocker = directory.path().join("blocker");
     std::fs::write(&blocker, b"file").unwrap();
-    let mut failed_create = filesystem
+    let (mut failed_create, failed_create_facts) = filesystem
         .submit_create_directory(
             &manager,
             Default::default(),
             LocalCreateDirectoryRequest {
                 path: blocker.join("child"),
-                options: Default::default(),
+                options: qubit_local_files::options::LocalCreateDirectoryOptions::new().with_recursive(),
             },
             Default::default(),
         )
-        .unwrap()
-        .0;
-    assert!(matches!(
-        failed_create.wait_outcome().unwrap(),
-        qubit_operation::OperationOutcome::Failed(_)
-    ));
+        .unwrap();
+    match failed_create.wait_outcome().unwrap() {
+        qubit_operation::OperationOutcome::Failed(error) => assert_eq!(
+            error.effect_state(),
+            Some(qubit_local_files::error::LocalFileEffectState::Unchanged)
+        ),
+        outcome => panic!("blocked recursive create must fail: {outcome:?}"),
+    }
+    assert_eq!(failed_create_facts.snapshot().modified_count, 0);
+    assert_eq!(
+        failed_create_facts.snapshot().publication,
+        qubit_local_files::operation::LocalPublicationState::NotPublished
+    );
+    let settlement = failed_create.wait_settlement().unwrap();
+    assert_eq!(settlement.effects.len(), 1);
+    assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
 
     // Recursive deletion succeeds but cannot report an exact entry count.
     let tree = directory.path().join("tree");

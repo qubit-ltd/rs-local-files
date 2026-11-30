@@ -185,6 +185,11 @@ impl LocalFileSystem {
             }
         }
         .map_err(|error| {
+            let error = if error.effect_state().is_none() {
+                error.with_effect_state(crate::error::LocalFileEffectState::Unchanged)
+            } else {
+                error
+            };
             let path = operation_failure_path(&error, self.scope(), resolved.namespace_absolute());
             operation_error(
                 error,

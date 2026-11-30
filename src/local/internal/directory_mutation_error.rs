@@ -37,6 +37,6 @@ pub(crate) fn directory_mutation_error(
             .with_effect_state(LocalFileEffectState::PartiallyApplied)
             .with_kind(LocalFileErrorKind::PublicationIncomplete)
     } else {
-        error
+        error.with_effect_state(LocalFileEffectState::Unchanged)
     }
 }

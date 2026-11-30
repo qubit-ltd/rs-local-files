@@ -724,7 +724,7 @@ impl AsyncLocalFileSystem {
                             crate::outcome::LocalTreePublication::Indeterminate => record_local_effect(
                                 scope,
                                 &observer,
-                                1,
+                                0,
                                 0,
                                 LocalPublicationState::Unknown,
                                 LocalDurabilityState::Unknown,
@@ -1235,6 +1235,99 @@ mod relative_host_publish_tests {
         std::fs::remove_file(kept.path()).unwrap();
     }
 
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn test_temp_persist_after_install_failure_keeps_published_facts() {
+        use crate::test_support::install_test_fault_shared;
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("published-before-sync-error");
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let (access, executor) = create_temp_file_access(&manager, directory.path());
+        let filesystem = AsyncLocalFileSystem::new(
+            crate::LocalFileSystem::host().unwrap(),
+            executor,
+            Some(directory.path().to_path_buf()),
+        );
+        let fault = install_test_fault_shared("temp-file-parent-sync").unwrap();
+        let (mut persist, _, facts) = filesystem
+            .submit_temp_lifecycle(
+                &manager,
+                Default::default(),
+                LocalTempLifecycleRequest {
+                    access,
+                    command: LocalTempLifecycleCommand::Persist {
+                        target: target.clone(),
+                        options: LocalPersistOptions::new().with_durability(
+                            crate::policy::LocalDurabilityRequirement::Required,
+                        ),
+                    },
+                },
+            )
+            .unwrap();
+        match block_on(persist.wait_outcome()).unwrap() {
+            OperationOutcome::Failed(LocalTempLifecycleError::Persist(error)) => {
+                assert_eq!(error.state, crate::outcome::LocalPersistFailureState::Published);
+                assert_eq!(error.stage, crate::outcome::LocalPersistStage::SynchronizeDestination);
+            }
+            _ => panic!("expected post-install persist failure"),
+        }
+        drop(fault);
+        assert!(target.exists());
+        let snapshot = facts.snapshot();
+        assert_eq!(snapshot.modified_count, 1);
+        assert_eq!(snapshot.publication, LocalPublicationState::Published);
+        assert_eq!(snapshot.durability, crate::operation::LocalDurabilityState::Failed);
+        let settlement = persist.snapshot().settlement.unwrap();
+        assert_eq!(settlement.effects.len(), 1);
+        assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn test_temp_persist_indeterminate_keeps_only_unknown_facts() {
+        use crate::test_support::install_test_fault_shared;
+
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("indeterminate-install");
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let (access, executor) = create_temp_file_access(&manager, directory.path());
+        let filesystem = AsyncLocalFileSystem::new(
+            crate::LocalFileSystem::host().unwrap(),
+            executor,
+            Some(directory.path().to_path_buf()),
+        );
+        let fault = install_test_fault_shared("temp-persist-install-indeterminate").unwrap();
+        let (mut persist, _, facts) = filesystem
+            .submit_temp_lifecycle(
+                &manager,
+                Default::default(),
+                LocalTempLifecycleRequest {
+                    access,
+                    command: LocalTempLifecycleCommand::Persist {
+                        target,
+                        options: LocalPersistOptions::new(),
+                    },
+                },
+            )
+            .unwrap();
+        match block_on(persist.wait_outcome()).unwrap() {
+            OperationOutcome::Failed(LocalTempLifecycleError::Persist(error)) => {
+                assert_eq!(error.state, crate::outcome::LocalPersistFailureState::Indeterminate);
+            }
+            _ => panic!("expected indeterminate persist failure"),
+        }
+        drop(fault);
+        let snapshot = facts.snapshot();
+        assert_eq!(snapshot.modified_count, 0);
+        assert_eq!(snapshot.modified_bytes, 0);
+        assert_eq!(snapshot.publication, LocalPublicationState::Unknown);
+        assert!(snapshot.range_unknown);
+        let settlement = persist.snapshot().settlement.unwrap();
+        assert_eq!(settlement.effects.len(), 1);
+        assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Unknown);
+    }
+
     #[test]
     fn test_temp_lifecycle_seal_preserves_resource_identity_for_read_lease() {
         let directory = tempfile::tempdir().unwrap();
@@ -1613,6 +1706,54 @@ mod relative_host_publish_tests {
         assert_eq!(settlement.effects.len(), 1);
         assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
         retained.cleanup().unwrap();
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn test_staged_publish_indeterminate_records_no_known_effect_count() {
+        use crate::operation::publish::LocalStagedTreePublishError;
+        use crate::test_support::install_test_fault_shared;
+
+        let directory = tempfile::tempdir().unwrap();
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let filesystem = filesystem(&manager, directory.path());
+        let fault = install_test_fault_shared("rooted-rename-indeterminate").unwrap();
+        let (mut operation, observer) = filesystem
+            .submit_staged_tree_publish(
+                &manager,
+                Default::default(),
+                LocalStagedTreePublishRequest {
+                    parent: PathBuf::from("."),
+                    name: "indeterminate-tree".into(),
+                    stage_options: LocalTempDirectoryOptions::new(),
+                    files: vec![LocalStagedTreeFile {
+                        path: PathBuf::from("payload"),
+                        bytes: b"staged bytes".to_vec(),
+                    }],
+                    publish_options: LocalTreePublishOptions::new(),
+                },
+                LocalOperationOptions::default(),
+            )
+            .unwrap();
+        match operation.wait_outcome().unwrap() {
+            OperationOutcome::Failed(LocalStagedTreePublishError::Publish(error)) => {
+                assert_eq!(
+                    error.publication(),
+                    crate::outcome::LocalTreePublication::Indeterminate
+                );
+            }
+            outcome => panic!("expected indeterminate tree publication, got {outcome:?}"),
+        }
+        drop(fault);
+        let facts = observer.snapshot();
+        assert_eq!(facts.modified_count, 1); // staged file is a confirmed change
+        assert_eq!(facts.modified_bytes, b"staged bytes".len() as u64);
+        assert_eq!(facts.publication, LocalPublicationState::Unknown);
+        assert!(facts.range_unknown);
+        let settlement = operation.snapshot().settlement.unwrap();
+        assert_eq!(settlement.effects.len(), 2);
+        assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+        assert_eq!(settlement.effects[1].fact, qubit_operation::EffectFact::Unknown);
     }
 
     #[test]
