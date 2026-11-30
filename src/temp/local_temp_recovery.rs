@@ -29,6 +29,17 @@ use crate::LocalFileErrorKind;
 use crate::LocalFileOperation;
 use crate::observation::LocalFileIdentity;
 
+#[cfg(feature = "async")]
+struct RetainedHandleQuota(std::sync::Arc<dyn Send + Sync>);
+
+#[cfg(feature = "async")]
+impl std::fmt::Debug for RetainedHandleQuota {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let _owners = std::sync::Arc::strong_count(&self.0);
+        formatter.write_str("RetainedHandleQuota")
+    }
+}
+
 /// Owns a private temporary object left behind by a failed operation.
 ///
 /// This value owns the cleanup responsibility. Dropping it makes one best-
@@ -89,6 +100,9 @@ pub struct LocalTempRecovery {
     /// Cleanup authority retained until cleanup succeeds or ownership
     /// transfers.
     resource: Option<RecoveryResource>,
+    /// Executor quota retained with this independently transferable owner.
+    #[cfg(feature = "async")]
+    handle_quota: Option<RetainedHandleQuota>,
 }
 
 impl LocalTempRecovery {
@@ -122,6 +136,8 @@ impl LocalTempRecovery {
             path,
             identity,
             resource: Some(RecoveryResource::LiveFile(Box::new(resource))),
+            #[cfg(feature = "async")]
+            handle_quota: None,
         }
     }
 
@@ -144,6 +160,8 @@ impl LocalTempRecovery {
             path,
             identity: entry.identity.clone(),
             resource: Some(RecoveryResource::Native(vec![(entry_path, entry)])),
+            #[cfg(feature = "async")]
+            handle_quota: None,
         }
     }
 
@@ -163,11 +181,16 @@ impl LocalTempRecovery {
     /// A recovery owner retaining the entries in cleanup order.
     pub(crate) fn from_native_entries(path: PathBuf, entries: Vec<NativePrivateEntry>) -> Self {
         let identity = entries.first().and_then(|entry| entry.identity.clone());
-        let entries = entries.into_iter().map(|entry| (path.clone(), entry)).collect();
+        let entries = entries
+            .into_iter()
+            .map(|entry| (path.clone(), entry))
+            .collect();
         Self {
             path,
             identity,
             resource: Some(RecoveryResource::Native(entries)),
+            #[cfg(feature = "async")]
+            handle_quota: None,
         }
     }
 
@@ -185,12 +208,40 @@ impl LocalTempRecovery {
     /// # Returns
     ///
     /// A recovery owner retaining each entry and its diagnostic path.
-    pub(crate) fn from_native_entries_with_paths(path: PathBuf, entries: Vec<(PathBuf, NativePrivateEntry)>) -> Self {
-        let identity = entries.first().and_then(|(_, entry)| entry.identity.clone());
+    pub(crate) fn from_native_entries_with_paths(
+        path: PathBuf,
+        entries: Vec<(PathBuf, NativePrivateEntry)>,
+    ) -> Self {
+        let identity = entries
+            .first()
+            .and_then(|(_, entry)| entry.identity.clone());
         Self {
             path,
             identity,
             resource: Some(RecoveryResource::Native(entries)),
+            #[cfg(feature = "async")]
+            handle_quota: None,
+        }
+    }
+
+    /// Retains the executor quota and returns the number of native handles
+    /// held by this recovery owner.
+    #[cfg(feature = "async")]
+    pub(crate) fn retain_handle_quota(&mut self, quota: std::sync::Arc<dyn Send + Sync>) -> usize {
+        self.handle_quota = Some(RetainedHandleQuota(quota));
+        match self.resource.as_ref() {
+            Some(RecoveryResource::LiveFile(_)) => 2,
+            Some(RecoveryResource::Native(entries)) => {
+                let mut handles = std::collections::HashSet::new();
+                for (_, entry) in entries {
+                    handles.insert(std::sync::Arc::as_ptr(&entry.parent) as usize);
+                    if let Some(file) = &entry.file {
+                        handles.insert(std::sync::Arc::as_ptr(file) as usize);
+                    }
+                }
+                handles.len()
+            }
+            None => 0,
         }
     }
 
@@ -227,7 +278,14 @@ impl LocalTempRecovery {
     /// The live file owner when present; native-entry recovery returns `None`.
     pub(crate) fn into_file(mut self) -> Option<super::LocalTempFile> {
         match self.resource.take()? {
-            RecoveryResource::LiveFile(file) => Some(*file),
+            RecoveryResource::LiveFile(file) => {
+                let mut file = *file;
+                #[cfg(feature = "async")]
+                if let Some(quota) = self.handle_quota.take() {
+                    file.retain_handle_quota(quota.0);
+                }
+                Some(file)
+            }
             RecoveryResource::Native(_) => None,
         }
     }
@@ -344,19 +402,23 @@ fn validate_native_entry<'a>(
     path: &Path,
 ) -> crate::LocalResult<(&'a std::fs::File, &'a LocalFileIdentity)> {
     let Some(file) = entry.file.as_ref() else {
-        return Err(
-            LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::Cleanup)
-                .with_path(path.to_path_buf()),
-        );
+        return Err(LocalFileError::new(
+            LocalFileErrorKind::RequirementNotMet,
+            LocalFileOperation::Cleanup,
+        )
+        .with_path(path.to_path_buf()));
     };
     let Some(expected) = entry.identity.as_ref() else {
-        return Err(
-            LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::Cleanup)
-                .with_path(path.to_path_buf()),
-        );
+        return Err(LocalFileError::new(
+            LocalFileErrorKind::RequirementNotMet,
+            LocalFileOperation::Cleanup,
+        )
+        .with_path(path.to_path_buf()));
     };
-    let observed =
-        crate::observation::query::query_observation(file, crate::observation::LocalObservationRequirement::Required)?;
+    let observed = crate::observation::query::query_observation(
+        file,
+        crate::observation::LocalObservationRequirement::Required,
+    )?;
     if observed.identity() != Some(expected) {
         return Err(LocalFileError::new(
             LocalFileErrorKind::RequirementNotMet,
@@ -402,8 +464,9 @@ fn remove_native_entry(
     let _ = file;
     #[cfg(unix)]
     {
-        let name = std::ffi::CString::new(entry.name.as_bytes())
-            .map_err(|_| LocalFileError::new(LocalFileErrorKind::InvalidPath, LocalFileOperation::Cleanup))?;
+        let name = std::ffi::CString::new(entry.name.as_bytes()).map_err(|_| {
+            LocalFileError::new(LocalFileErrorKind::InvalidPath, LocalFileOperation::Cleanup)
+        })?;
         let mut named_metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
         if unsafe {
             libc::fstatat(
@@ -425,7 +488,8 @@ fn remove_native_entry(
         let named_metadata = unsafe { named_metadata.assume_init() };
         // `dev_t` and `ino_t` are not u64 on every Unix target.
         #[allow(clippy::unnecessary_cast)]
-        let named_identity = LocalFileIdentity::unix(named_metadata.st_dev as u64, named_metadata.st_ino as u64);
+        let named_identity =
+            LocalFileIdentity::unix(named_metadata.st_dev as u64, named_metadata.st_ino as u64);
         let named_type = u64::from(named_metadata.st_mode) & u64::from(libc::S_IFMT);
         let expected_type = if entry.directory {
             u64::from(libc::S_IFDIR)
@@ -438,7 +502,11 @@ fn remove_native_entry(
                 LocalFileOperation::Cleanup,
             ));
         }
-        let flags = if entry.directory { libc::AT_REMOVEDIR } else { 0 };
+        let flags = if entry.directory {
+            libc::AT_REMOVEDIR
+        } else {
+            0
+        };
         if unsafe { libc::unlinkat(entry.parent.as_raw_fd(), name.as_ptr(), flags) } != 0 {
             return Err(LocalFileError::from_io(
                 LocalFileOperation::Cleanup,
@@ -532,16 +600,69 @@ mod tests {
         std::fs::create_dir(&sandbox).expect("create private sandbox");
         let path = sandbox.join("retained.tmp");
         let file = File::create(&path).expect("create retained file");
-        let mut live = LocalTempFile::host(path.clone(), sandbox.clone(), file, LocalSymlinkPolicy::Reject)
-            .expect("capture the live file identity");
+        let mut live = LocalTempFile::host(
+            path.clone(),
+            sandbox.clone(),
+            file,
+            LocalSymlinkPolicy::Reject,
+        )
+        .expect("capture the live file identity");
         live.disarm_cleanup_on_drop();
 
         let mut recovery = LocalTempRecovery::from_file(live);
         recovery.arm_cleanup_on_drop();
-        let returned = recovery.into_file().expect("recovery retains the live file");
+        let returned = recovery
+            .into_file()
+            .expect("recovery retains the live file");
         drop(returned);
 
-        assert!(!path.exists(), "returned live owner removes its retained file");
-        assert!(!sandbox.exists(), "returned live owner removes its private sandbox");
+        assert!(
+            !path.exists(),
+            "returned live owner removes its retained file"
+        );
+        assert!(
+            !sandbox.exists(),
+            "returned live owner removes its private sandbox"
+        );
+    }
+
+    #[test]
+    fn test_returned_live_file_retains_recovery_handle_quota_until_drop() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::atomic::Ordering;
+
+        struct QuotaToken(Arc<AtomicUsize>);
+        impl Drop for QuotaToken {
+            fn drop(&mut self) {
+                self.0.fetch_sub(2, Ordering::AcqRel);
+            }
+        }
+
+        let root = tempfile::tempdir().expect("temporary root");
+        let sandbox = root.path().join("sandbox");
+        std::fs::create_dir(&sandbox).expect("create private sandbox");
+        let path = sandbox.join("retained.tmp");
+        let file = File::create(&path).expect("create retained file");
+        let live = LocalTempFile::host(
+            path.clone(),
+            sandbox.clone(),
+            file,
+            LocalSymlinkPolicy::Reject,
+        )
+        .expect("capture the live file identity");
+        let mut recovery = LocalTempRecovery::from_file(live);
+        let used = Arc::new(AtomicUsize::new(2));
+        let retained_quota: Arc<dyn Send + Sync> = Arc::new(QuotaToken(Arc::clone(&used)));
+        assert_eq!(recovery.retain_handle_quota(retained_quota), 2);
+        assert_eq!(used.load(Ordering::Acquire), 2);
+
+        let mut returned = recovery.into_file().expect("extract the live file owner");
+        assert_eq!(used.load(Ordering::Acquire), 2, "extracted owner must retain its quota");
+        returned.cleanup().expect("cleanup releases the native handles");
+
+        assert_eq!(used.load(Ordering::Acquire), 0, "cleanup refunds the released handles");
+        assert!(!path.exists());
+        assert!(!sandbox.exists());
     }
 }

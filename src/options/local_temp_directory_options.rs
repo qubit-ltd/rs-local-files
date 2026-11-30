@@ -47,6 +47,15 @@ pub struct LocalTempDirectoryOptions {
 }
 
 impl LocalTempDirectoryOptions {
+    /// Returns the owned allocation capacity used by path and name options.
+    #[cfg(feature = "async")]
+    pub(crate) fn owned_path_bytes(&self) -> Option<usize> {
+        self.parent
+            .as_ref()
+            .map_or(Some(0), |parent| Some(parent.capacity()))?
+            .checked_add(self.prefix.as_ref().map_or(0, String::capacity))?
+            .checked_add(self.suffix.as_ref().map_or(0, String::capacity))
+    }
     /// Creates default temporary-directory options.
     ///
     /// # Returns

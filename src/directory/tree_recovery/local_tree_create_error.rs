@@ -71,7 +71,9 @@ impl LocalTreeCreateError {
             resource.retain_handle_quota(Arc::clone(&quota));
             owners += 1;
         }
-        owners.saturating_mul(2)
+        let retained_roots = owners.saturating_mul(2);
+        let cause_handles = self.cause.retain_recovery_handle_quota(quota);
+        retained_roots.saturating_add(cause_handles)
     }
 
     /// Creates an error with the cause and cleanup owners retained after
@@ -140,8 +142,16 @@ impl LocalTreeCreateError {
         self.stage
             .as_ref()
             .and_then(LocalStagedDirectory::identity)
-            .or_else(|| self.retained.first().and_then(LocalTreeRetainedResource::identity))
-            .or_else(|| self.cause.temp_recovery().and_then(crate::LocalTempRecovery::identity))
+            .or_else(|| {
+                self.retained
+                    .first()
+                    .and_then(LocalTreeRetainedResource::identity)
+            })
+            .or_else(|| {
+                self.cause
+                    .temp_recovery()
+                    .and_then(crate::LocalTempRecovery::identity)
+            })
     }
     /// Transfers all retained resources to the caller.
     ///

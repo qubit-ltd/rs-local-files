@@ -109,6 +109,20 @@ pub struct LocalTreePublishOptions {
     owner_access_policy: Option<LocalOwnerAccessPolicy>,
 }
 impl LocalTreePublishOptions {
+    /// Installs an async publisher's manifest without cloning caller options.
+    #[cfg(feature = "async")]
+    pub(crate) fn with_generated_entries(
+        mut self,
+        entries: Vec<super::super::directory::LocalTreeEntry>,
+    ) -> Self {
+        let validation = self
+            .validation
+            .take()
+            .unwrap_or_default()
+            .with_generated_entries(entries);
+        self.validation = Some(validation);
+        self
+    }
     /// Creates no-replace options that preserve access and request no
     /// synchronization.
     ///

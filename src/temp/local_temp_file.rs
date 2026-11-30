@@ -143,6 +143,9 @@ pub struct LocalTempFile {
     /// Whether dropping this wrapper should attempt cleanup. Cleanup anchors
     /// disable this while remaining explicitly cleanable.
     cleanup_on_drop: bool,
+    /// Executor quota retained while this independently owned file handle lives.
+    #[cfg(feature = "async")]
+    handle_quota: Option<std::sync::Arc<dyn Send + Sync>>,
 }
 
 impl std::fmt::Debug for LocalTempFile {
@@ -207,6 +210,8 @@ impl LocalTempFile {
             access_state: LocalTempAccessState::Writable,
             file_identity,
             cleanup_on_drop: true,
+            #[cfg(feature = "async")]
+            handle_quota: None,
         })
     }
 
@@ -261,7 +266,15 @@ impl LocalTempFile {
             access_state: LocalTempAccessState::Writable,
             file_identity,
             cleanup_on_drop: true,
+            #[cfg(feature = "async")]
+            handle_quota: None,
         })
+    }
+
+    /// Retains an executor quota with this native file owner.
+    #[cfg(feature = "async")]
+    pub(crate) fn retain_handle_quota(&mut self, quota: std::sync::Arc<dyn Send + Sync>) {
+        self.handle_quota = Some(quota);
     }
 
     /// Clones only the bound authority and identity needed to retry cleanup.
@@ -275,6 +288,7 @@ impl LocalTempFile {
             access_state: self.access_state,
             file_identity: self.file_identity.clone(),
             cleanup_on_drop: false,
+            handle_quota: None,
         }
     }
 
@@ -464,6 +478,10 @@ impl LocalTempFile {
                 }
             })?;
             self.core.state = LocalTempResourceState::Released;
+        }
+        #[cfg(feature = "async")]
+        {
+            self.handle_quota = None;
         }
         Ok(())
     }
