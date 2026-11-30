@@ -261,7 +261,11 @@ fn test_empty_staged_create_not_started_refunds_disk_quota_while_error_lives() {
     assert!(matches!(second.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
 
     let (create_error, reservation) = error.into_parts();
-    assert_eq!(reservation.bytes(), 0, "empty no-mutation errors keep the zero-byte diagnostic shape");
+    assert_eq!(
+        reservation.bytes(),
+        0,
+        "empty no-mutation errors keep the zero-byte diagnostic shape"
+    );
     let (_cause, _stage, retained) = create_error.into_parts();
     assert!(retained.is_empty());
 }

@@ -103,19 +103,17 @@ fn shrink_staged_handle_quota(quota: &Mutex<Permit>, retained_handles: usize) {
 }
 
 /// Maps writer failure certainty to publication and durability facts.
-fn writer_failure_facts(
-    state: crate::LocalWriteFailureState,
-) -> (LocalPublicationState, LocalDurabilityState) {
+///
+/// # Parameters
+///
+/// * `state` is the writer failure certainty to map.
+fn writer_failure_facts(state: crate::LocalWriteFailureState) -> (LocalPublicationState, LocalDurabilityState) {
     match state {
         crate::LocalWriteFailureState::NotPublished => {
             (LocalPublicationState::NotPublished, LocalDurabilityState::Unknown)
         }
-        crate::LocalWriteFailureState::Published => {
-            (LocalPublicationState::Published, LocalDurabilityState::Failed)
-        }
-        crate::LocalWriteFailureState::Indeterminate => {
-            (LocalPublicationState::Unknown, LocalDurabilityState::Unknown)
-        }
+        crate::LocalWriteFailureState::Published => (LocalPublicationState::Published, LocalDurabilityState::Failed),
+        crate::LocalWriteFailureState::Indeterminate => (LocalPublicationState::Unknown, LocalDurabilityState::Unknown),
     }
 }
 
@@ -1359,8 +1357,22 @@ mod relative_host_publish_tests {
         assert_eq!(resolved_target.exists(), supports_required);
         let snapshot = facts.snapshot();
         assert_eq!(snapshot.modified_count, u64::from(supports_required));
-        assert_eq!(snapshot.publication, if supports_required { LocalPublicationState::Published } else { LocalPublicationState::NotPublished });
-        assert_eq!(snapshot.durability, if supports_required { crate::operation::LocalDurabilityState::Failed } else { crate::operation::LocalDurabilityState::Unknown });
+        assert_eq!(
+            snapshot.publication,
+            if supports_required {
+                LocalPublicationState::Published
+            } else {
+                LocalPublicationState::NotPublished
+            }
+        );
+        assert_eq!(
+            snapshot.durability,
+            if supports_required {
+                crate::operation::LocalDurabilityState::Failed
+            } else {
+                crate::operation::LocalDurabilityState::Unknown
+            }
+        );
         let settlement = block_on(persist.wait_settlement());
         assert_eq!(settlement.effects.len(), usize::from(supports_required));
         if supports_required {
@@ -1425,7 +1437,11 @@ mod relative_host_publish_tests {
         use crate::test_support::install_test_fault_shared_for_path;
 
         let cases = [
-            ("temp-seal-file-sync-before", crate::LocalTempAccessState::Writable, None),
+            (
+                "temp-seal-file-sync-before",
+                crate::LocalTempAccessState::Writable,
+                None,
+            ),
             (
                 "temp-seal-access-change",
                 crate::LocalTempAccessState::Indeterminate,
@@ -1501,11 +1517,7 @@ mod relative_host_publish_tests {
                 }
             }
             if expected_access == crate::LocalTempAccessState::ReadOnly {
-                let fault = install_test_fault_shared_for_path(
-                    "temp-seal-file-sync-before",
-                    &temp_path,
-                )
-                .unwrap();
+                let fault = install_test_fault_shared_for_path("temp-seal-file-sync-before", &temp_path).unwrap();
                 let (mut retry, _, retry_facts) = filesystem
                     .submit_temp_lifecycle(
                         &manager,

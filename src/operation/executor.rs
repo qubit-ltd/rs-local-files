@@ -27,9 +27,9 @@ pub use local_io_executor::LocalIoExecutor;
 #[cfg(test)]
 mod tests {
     use std::io;
-    use std::sync::mpsc;
     use std::sync::Arc;
     use std::sync::Mutex;
+    use std::sync::mpsc;
     use std::time::Duration;
 
     use qubit_operation::ManagerOptions;
@@ -77,13 +77,7 @@ mod tests {
         std::fs::create_dir(&sandbox).unwrap();
         let path = sandbox.join("retained.tmp");
         let file = File::create(&path).unwrap();
-        let live = LocalTempFile::host(
-            PathBuf::from(&path),
-            sandbox,
-            file,
-            LocalSymlinkPolicy::Reject,
-        )
-        .unwrap();
+        let live = LocalTempFile::host(PathBuf::from(&path), sandbox, file, LocalSymlinkPolicy::Reject).unwrap();
         let mut recovery = LocalTempRecovery::from_file(live);
         let permit = executor.reserve_handles(2).expect("reserve both handles");
         let quota: Arc<dyn Send + Sync> = Arc::new(RetainedHandlePermit {

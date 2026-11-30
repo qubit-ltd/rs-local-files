@@ -1,5 +1,14 @@
+// =============================================================================
+//    Copyright (c) 2026 Haixing Hu.
+//
+//    SPDX-License-Identifier: Apache-2.0
+//
+//    Licensed under the Apache License, Version 2.0.
+// =============================================================================
+
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
 
 pub(crate) fn select_cargo_target_dir(explicit: Option<&OsStr>, fixture_target: &Path) -> PathBuf {
@@ -7,35 +16,30 @@ pub(crate) fn select_cargo_target_dir(explicit: Option<&OsStr>, fixture_target: 
 }
 
 #[cfg(test)]
-pub(crate) fn configure_cargo_target(
-    command: &mut Command,
-    explicit: Option<&OsStr>,
-    fixture_target: &Path,
-) {
+pub(crate) fn configure_cargo_target(command: &mut Command, explicit: Option<&OsStr>, fixture_target: &Path) {
     let target = select_cargo_target_dir(explicit, fixture_target);
     command.env("CARGO_TARGET_DIR", target);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{configure_cargo_target, select_cargo_target_dir};
     use std::ffi::OsStr;
     use std::path::Path;
     use std::process::Command;
 
+    use super::configure_cargo_target;
+    use super::select_cargo_target_dir;
+
     #[test]
-    fn explicit_target_is_inherited_without_replacement() {
+    fn test_explicit_target_is_inherited_without_replacement() {
         assert_eq!(
-            select_cargo_target_dir(
-                Some(OsStr::new("caller-target")),
-                Path::new("fixture-target")
-            ),
+            select_cargo_target_dir(Some(OsStr::new("caller-target")), Path::new("fixture-target")),
             Path::new("caller-target")
         );
     }
 
     #[test]
-    fn missing_target_uses_fixture_target_and_sets_child_environment() {
+    fn test_missing_target_uses_fixture_target_and_sets_child_environment() {
         assert_eq!(
             select_cargo_target_dir(None, Path::new("fixture-target")),
             Path::new("fixture-target")

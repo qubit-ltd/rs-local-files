@@ -691,6 +691,7 @@ fn test_rooted_copy_deadline_overrides_failed_facade_target_identity_probe() {
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn test_rooted_file_copy_deadline_overrides_failed_source_handle_metadata() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
@@ -714,6 +715,7 @@ fn test_rooted_file_copy_deadline_overrides_failed_source_handle_metadata() {
     assert!(!fixture.path().join("target/file").exists());
 }
 
+#[cfg(feature = "test-support")]
 #[test]
 fn test_rooted_file_copy_deadline_overrides_failed_destination_metadata() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
@@ -722,7 +724,8 @@ fn test_rooted_file_copy_deadline_overrides_failed_destination_metadata() {
     let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
     let _fault = crate::test_support::install_test_fault("rooted-copy-destination-metadata")
         .expect("destination metadata fault should install");
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyFileDestinationMetadataInspected);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyFileDestinationMetadataInspected);
 
     let failure = filesystem
         .copy_with_options(
@@ -1052,7 +1055,8 @@ fn test_rooted_symlink_copy_deadline_overrides_failed_source_metadata_probe() {
         fs::remove_file(removed_link).expect("enumerated source link should be removable");
     });
     let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopySymlinkSourceMetadataInspected);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopySymlinkSourceMetadataInspected);
 
     let failure = filesystem
         .copy_with_options(

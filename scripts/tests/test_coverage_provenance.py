@@ -64,7 +64,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.temp.cleanup()
         lock_path.unlink(missing_ok=True)
 
-    def run_provenance(self, extra_env=None):
+    def run_provenance(self, extra_env=None, timeout=None):
         env = os.environ.copy()
         for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
             env.pop(key, None)
@@ -78,6 +78,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
             capture_output=True,
             env=env,
             check=False,
+            timeout=timeout,
         )
 
     def run_inline(self, *, replace_side_effect=None, collector_side_effect=None,
@@ -1075,7 +1076,7 @@ while True:
         env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
         env["RLF_COVERAGE_TEST_MODE"] = "1"
         baseline_result = subprocess.run(
-            ["git", "show", "HEAD:scripts/coverage-provenance.py"],
+            ["git", "show", "4fc6a118c871329f44b7c19becfc03f8d936e417:scripts/coverage-provenance.py"],
             cwd=SCRIPT.parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
         )
         self.assertEqual(baseline_result.returncode, 0, baseline_result.stderr.decode(errors="replace"))
@@ -1099,7 +1100,12 @@ while True:
                 time.sleep(0.01)
             self.assertTrue(stat_path.exists(), "baseline descendant should remain a zombie")
             self.assertEqual(stat_path.read_text().split()[2], "Z")
-            concurrent = self.run_provenance()
+            import fcntl
+            lock_path = self.root.parent / f".{self.root.name}.coverage-provenance.lock"
+            with lock_path.open("a+b") as lock:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            concurrent = self.run_provenance(timeout=10)
             self.assertNotEqual(concurrent.returncode, 0)
             self.assertIn("another coverage provenance run is active", concurrent.stderr)
             os.waitpid(baseline_child_pid, 0)

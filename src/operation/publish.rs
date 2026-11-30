@@ -475,10 +475,13 @@ pub(super) fn record_local_effect(
     record_local_effect_with_fact(
         scope,
         observer,
-        modified_count,
-        bytes,
-        publication,
-        durability,
+        LocalFactSnapshot {
+            modified_count,
+            modified_bytes: bytes,
+            publication,
+            durability,
+            ..LocalFactSnapshot::default()
+        },
         fact,
         "local writer publication",
     );
@@ -488,13 +491,18 @@ pub(super) fn record_local_effect(
 ///
 /// Temporary-file access can be uncertain even though no destination has been
 /// published.
+///
+/// # Parameters
+///
+/// * `scope` is the operation scope that records the effect.
+/// * `observer` receives the updated local effect facts.
+/// * `snapshot` contains the effect state to record.
+/// * `fact` is the certainty of the recorded effect.
+/// * `description` describes the local operation effect.
 fn record_local_effect_with_fact(
     scope: &qubit_operation::OperationScope,
     observer: &LocalFactObserver,
-    modified_count: u64,
-    bytes: u64,
-    publication: LocalPublicationState,
-    durability: LocalDurabilityState,
+    snapshot: LocalFactSnapshot,
     fact: EffectFact,
     description: &'static str,
 ) {
@@ -506,7 +514,13 @@ fn record_local_effect_with_fact(
             description: DiagnosticSummary::new(description),
         })
         .err();
-    update_writer_effect_observer(observer, modified_count, bytes, publication, durability);
+    update_writer_effect_observer(
+        observer,
+        snapshot.modified_count,
+        snapshot.modified_bytes,
+        snapshot.publication,
+        snapshot.durability,
+    );
     if let Some(effect_record_error) = effect_record_error {
         let mut snapshot = observer.snapshot();
         snapshot.effect_record_error = Some(effect_record_error);
@@ -797,20 +811,26 @@ pub(super) fn record_temp_failure(
             crate::outcome::LocalTempAccessState::Indeterminate => record_local_effect_with_fact(
                 scope,
                 observer,
-                0,
-                0,
-                LocalPublicationState::NotPublished,
-                LocalDurabilityState::Unknown,
+                LocalFactSnapshot {
+                    modified_count: 0,
+                    modified_bytes: 0,
+                    publication: LocalPublicationState::NotPublished,
+                    durability: LocalDurabilityState::Unknown,
+                    ..LocalFactSnapshot::default()
+                },
                 EffectFact::Unknown,
                 "temporary-file access after failed sealing is indeterminate",
             ),
             crate::outcome::LocalTempAccessState::ReadOnly => record_local_effect_with_fact(
                 scope,
                 observer,
-                0,
-                0,
-                LocalPublicationState::NotPublished,
-                LocalDurabilityState::Unknown,
+                LocalFactSnapshot {
+                    modified_count: 0,
+                    modified_bytes: 0,
+                    publication: LocalPublicationState::NotPublished,
+                    durability: LocalDurabilityState::Unknown,
+                    ..LocalFactSnapshot::default()
+                },
                 EffectFact::Known,
                 "temporary file is read-only after failed sealing",
             ),
