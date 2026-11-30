@@ -260,7 +260,11 @@ impl LocalFileError {
     ///
     /// A structured invalid-encoding error retaining `source`.
     #[inline]
-    pub(crate) fn from_utf8(operation: LocalFileOperation, path: Option<PathBuf>, source: FromUtf8Error) -> Self {
+    pub(crate) fn from_utf8(
+        operation: LocalFileOperation,
+        path: Option<PathBuf>,
+        source: FromUtf8Error,
+    ) -> Self {
         Self {
             kind: LocalFileErrorKind::InvalidEncoding,
             operation,
@@ -300,7 +304,9 @@ impl LocalFileError {
             return Some(self.kind);
         }
         match self.source.as_ref() {
-            Some(LocalFileErrorSource::InvalidEncoding(_)) => Some(LocalFileErrorKind::InvalidEncoding),
+            Some(LocalFileErrorSource::InvalidEncoding(_)) => {
+                Some(LocalFileErrorKind::InvalidEncoding)
+            }
             Some(LocalFileErrorSource::Recovery(error)) => error.cause_kind(),
             Some(LocalFileErrorSource::Io(source)) => Some(classify_io_error(source)),
             Some(LocalFileErrorSource::ResourceLimit(_)) => Some(LocalFileErrorKind::ResourceLimit),
@@ -353,7 +359,9 @@ impl LocalFileError {
             return Some(effect_state);
         }
         match self.kind {
-            LocalFileErrorKind::PublicationIncomplete => Some(LocalFileEffectState::PartiallyApplied),
+            LocalFileErrorKind::PublicationIncomplete => {
+                Some(LocalFileEffectState::PartiallyApplied)
+            }
             LocalFileErrorKind::Indeterminate => Some(LocalFileEffectState::Indeterminate),
             _ => None,
         }
@@ -486,6 +494,23 @@ impl LocalFileError {
     #[inline]
     pub fn temp_recovery(&self) -> Option<&LocalTempRecovery> {
         self.temp_recovery.as_deref()
+    }
+
+    /// Returns the mutable recovery owner for async executor-quota attachment.
+    #[cfg(feature = "async")]
+    pub(crate) fn temp_recovery_mut(&mut self) -> Option<&mut LocalTempRecovery> {
+        self.temp_recovery.as_deref_mut()
+    }
+
+    /// Couples any independently transferable recovery owner to its executor
+    /// handle quota and reports its retained native-handle count.
+    #[cfg(feature = "async")]
+    pub(crate) fn retain_recovery_handle_quota(
+        &mut self,
+        quota: std::sync::Arc<dyn Send + Sync>,
+    ) -> usize {
+        self.temp_recovery_mut()
+            .map_or(0, |recovery| recovery.retain_handle_quota(quota))
     }
 
     /// Returns the typed source retained from the originating failure.
@@ -806,9 +831,9 @@ fn standard_io_error_kind(error: &LocalFileError) -> io::ErrorKind {
         Some(LocalFileErrorSource::ReadLimit(_)) => io::ErrorKind::Other,
         None => match error.kind {
             LocalFileErrorKind::AlreadyExists => io::ErrorKind::AlreadyExists,
-            LocalFileErrorKind::InvalidPath | LocalFileErrorKind::InvalidOptions | LocalFileErrorKind::InvalidState => {
-                io::ErrorKind::InvalidInput
-            }
+            LocalFileErrorKind::InvalidPath
+            | LocalFileErrorKind::InvalidOptions
+            | LocalFileErrorKind::InvalidState => io::ErrorKind::InvalidInput,
             LocalFileErrorKind::NotDirectory => io::ErrorKind::NotADirectory,
             LocalFileErrorKind::IsDirectory => io::ErrorKind::IsADirectory,
             LocalFileErrorKind::NotFound => io::ErrorKind::NotFound,
@@ -816,7 +841,9 @@ fn standard_io_error_kind(error: &LocalFileError) -> io::ErrorKind {
             LocalFileErrorKind::ResourceLimit => io::ErrorKind::Other,
             LocalFileErrorKind::DataCorruption => io::ErrorKind::InvalidData,
             LocalFileErrorKind::InvalidEncoding => io::ErrorKind::InvalidData,
-            LocalFileErrorKind::RequirementNotMet | LocalFileErrorKind::Unsupported => io::ErrorKind::Unsupported,
+            LocalFileErrorKind::RequirementNotMet | LocalFileErrorKind::Unsupported => {
+                io::ErrorKind::Unsupported
+            }
             _ => io::ErrorKind::Other,
         },
     }
@@ -835,7 +862,11 @@ impl fmt::Display for LocalFileError {
     /// `Ok(())` after writing the error, or the formatter's error if writing
     /// fails.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{:?} failed with {:?}", self.operation, self.kind)?;
+        write!(
+            formatter,
+            "{:?} failed with {:?}",
+            self.operation, self.kind
+        )?;
         if let Some(reason) = self.reason {
             write!(formatter, ": {reason}")?;
         }
@@ -926,7 +957,9 @@ mod recovery_source_tests {
         assert_eq!(Some(LocalFileErrorKind::ResourceLimit), error.cause_kind());
         assert_eq!(
             Some(5),
-            error.resource_limit_error().map(LocalResourceLimitError::requested)
+            error
+                .resource_limit_error()
+                .map(LocalResourceLimitError::requested)
         );
         assert_eq!(std::io::ErrorKind::Other, error.io_error_kind());
         assert!(error.io_error().is_none());
@@ -938,7 +971,10 @@ mod recovery_source_tests {
             std::io::Error::from(std::io::ErrorKind::PermissionDenied),
         );
         let error = with_recovery_source(LocalFileErrorKind::Indeterminate, nested);
-        assert_eq!(Some(LocalFileErrorKind::PermissionDenied), error.cause_kind());
+        assert_eq!(
+            Some(LocalFileErrorKind::PermissionDenied),
+            error.cause_kind()
+        );
         assert_eq!(
             Some(std::io::ErrorKind::PermissionDenied),
             error.io_error().map(std::io::Error::kind)
@@ -948,12 +984,18 @@ mod recovery_source_tests {
 
     #[test]
     fn test_recovery_source_forwards_read_limit_and_invalid_encoding_facts() {
-        let nested = LocalFileError::from_read_limit(LocalFileOperation::Read, None, LocalReadLimitError::new(4, 7));
+        let nested = LocalFileError::from_read_limit(
+            LocalFileOperation::Read,
+            None,
+            LocalReadLimitError::new(4, 7),
+        );
         let error = with_recovery_source(LocalFileErrorKind::PublicationIncomplete, nested);
         assert_eq!(Some(LocalFileErrorKind::ResourceLimit), error.cause_kind());
         assert_eq!(
             Some((4, 7)),
-            error.read_limit_error().map(|limit| (limit.limit(), limit.observed()))
+            error
+                .read_limit_error()
+                .map(|limit| (limit.limit(), limit.observed()))
         );
         assert_eq!(std::io::ErrorKind::Other, error.io_error_kind());
 
@@ -963,7 +1005,10 @@ mod recovery_source_tests {
             String::from_utf8(vec![0xff]).unwrap_err(),
         );
         let error = with_recovery_source(LocalFileErrorKind::Indeterminate, nested);
-        assert_eq!(Some(LocalFileErrorKind::InvalidEncoding), error.cause_kind());
+        assert_eq!(
+            Some(LocalFileErrorKind::InvalidEncoding),
+            error.cause_kind()
+        );
         assert_eq!(std::io::ErrorKind::InvalidData, error.io_error_kind());
     }
 }

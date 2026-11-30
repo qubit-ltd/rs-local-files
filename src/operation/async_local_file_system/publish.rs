@@ -423,7 +423,8 @@ impl AsyncLocalFileSystem {
             .checked_mul(std::mem::size_of::<LocalStagedTreeFile>())
             .and_then(|bytes| bytes.checked_add(parent_path.capacity()))
             .and_then(|bytes| bytes.checked_add(request.parent.capacity()))
-            .and_then(|bytes| bytes.checked_add(request.name.capacity()));
+            .and_then(|bytes| bytes.checked_add(request.name.capacity()))
+            .and_then(|bytes| bytes.checked_add(request.stage_options.owned_path_bytes()?));
         for file in &request.files {
             owned_bytes = owned_bytes
                 .and_then(|bytes| bytes.checked_add(file.bytes.capacity()))
@@ -459,8 +460,7 @@ impl AsyncLocalFileSystem {
                     exact_entries
                         .iter()
                         .try_fold(bytes, |total, entry| total.checked_add(entry.relative_path_capacity()))
-                })
-                .and_then(|bytes| bytes.checked_mul(3));
+                });
             owned_bytes = owned_bytes.and_then(|bytes| bytes.checked_add(exact_bytes?));
         }
         let Some(owned_bytes) = owned_bytes else {
@@ -522,6 +522,7 @@ impl AsyncLocalFileSystem {
         };
         let reservation = LocalStagedTreeDiskReservation(Arc::new(disk));
         let filesystem = self.filesystem.clone();
+        let executor = self.executor.clone();
         #[cfg(feature = "test-support")]
         let authority_identity = Arc::as_ptr(&filesystem.core) as usize;
         self.submit_owned_with_bytes(
@@ -543,6 +544,29 @@ impl AsyncLocalFileSystem {
                 if let Some(stop) = stop_report(scope) {
                     return OperationOutcome::Stopped(stop);
                 }
+                // Async publication requires direct children. Validate all
+                // paths before opening the destination parent or creating a stage.
+                let invalid_path = request.files.iter().find(|file| {
+                    crate::LocalRelativePath::new(file.path.as_path()).is_err()
+                        || file.path.components().count() != 1
+                });
+                if let Some(file) = invalid_path {
+                    shrink_staged_handle_quota(&handle_quota, 0);
+                    drop(reservation);
+                    let cause = LocalFileError::new(
+                        crate::error::LocalFileErrorKind::InvalidPath,
+                        crate::LocalFileOperation::ValidateName,
+                    )
+                    .with_path(file.path.clone());
+                    let error = crate::directory::LocalTreeCreateError::new(
+                        cause, None, Vec::new(), crate::LocalTreeMutationState::NotStarted,
+                    );
+                    let empty = executor.reserve_disk(0).expect("zero-byte disk reservation is available");
+                    let zero = LocalStagedTreeDiskReservation(Arc::new(empty));
+                    return OperationOutcome::Failed(LocalStagedTreePublishError::Create(
+                        LocalStagedTreeReservedError::new(error, zero),
+                    ));
+                }
                 #[cfg(feature = "test-support")]
                 crate::test_support::hit_test_gate_for_authority(
                     "lf10-staged-publish-after-admission",
@@ -556,10 +580,12 @@ impl AsyncLocalFileSystem {
                         return OperationOutcome::Failed(LocalStagedTreePublishError::Parent(error));
                     }
                 };
-                let stage_options = request
-                    .stage_options
-                    .clone()
-                    .with_privacy(crate::policy::LocalPrivacyRequirement::Required);
+                let mut request = request;
+                let stage_options = std::mem::replace(
+                    &mut request.stage_options,
+                    crate::options::LocalTempDirectoryOptions::new(),
+                )
+                .with_privacy(crate::policy::LocalPrivacyRequirement::Required);
                 let mut stage = match parent.create_staged_directory(&stage_options) {
                     Ok(stage) => stage,
                     Err(mut error) => {
@@ -585,8 +611,11 @@ impl AsyncLocalFileSystem {
                     let entry =
                         match crate::directory::LocalTreeEntry::new(file.path.clone(), crate::LocalFileKind::File) {
                             Ok(entry) => entry,
-                            Err(cause) => {
-                                shrink_staged_handle_quota(&handle_quota, 2);
+                            Err(mut cause) => {
+                                let retained = 2_usize.saturating_add(
+                                    cause.retain_recovery_handle_quota(handle_quota.clone()),
+                                );
+                                shrink_staged_handle_quota(&handle_quota, retained);
                                 return OperationOutcome::Failed(LocalStagedTreePublishError::Write {
                                     cause,
                                     stage: LocalStagedTreeRecovery::new(stage, reservation.clone()),
@@ -594,8 +623,11 @@ impl AsyncLocalFileSystem {
                             }
                         };
                     let mut input = file.bytes.as_slice();
-                    if let Err(cause) = stage.write_file_new(&file.path, &mut input, file.bytes.len() as u64) {
-                        shrink_staged_handle_quota(&handle_quota, 2);
+                    if let Err(mut cause) = stage.write_file_new(&file.path, &mut input, file.bytes.len() as u64) {
+                        let retained = 2_usize.saturating_add(
+                            cause.retain_recovery_handle_quota(handle_quota.clone()),
+                        );
+                        shrink_staged_handle_quota(&handle_quota, retained);
                         if matches!(
                             cause.effect_state(),
                             Some(
@@ -618,13 +650,11 @@ impl AsyncLocalFileSystem {
                     );
                     expected.push(entry);
                 }
-                let validation = request
-                    .publish_options
-                    .validation()
-                    .cloned()
-                    .unwrap_or_default()
-                    .with_generated_entries(expected);
-                let publish_options = request.publish_options.clone().with_validation(validation);
+                let publish_options = std::mem::replace(
+                    &mut request.publish_options,
+                    crate::options::LocalTreePublishOptions::new(),
+                )
+                .with_generated_entries(expected);
                 if let Some(stop) = stop_report(scope) {
                     return match stage.cleanup() {
                         Ok(()) => OperationOutcome::Stopped(stop),

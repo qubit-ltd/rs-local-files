@@ -142,7 +142,9 @@ impl LocalTreePublishError {
             resource.retain_handle_quota(std::sync::Arc::clone(&quota));
             owners += 1;
         }
-        owners.saturating_mul(2)
+        owners
+            .saturating_mul(2)
+            .saturating_add(self.cause.retain_recovery_handle_quota(quota))
     }
 
     /// Creates a publication error while retaining any stage owner for
@@ -291,7 +293,11 @@ impl LocalTreePublishError {
         Option<LocalStagedDirectory>,
         Vec<LocalTreeRetainedResource>,
     ) {
-        (self.cause, self.stage.take(), std::mem::take(&mut self.retained))
+        (
+            self.cause,
+            self.stage.take(),
+            std::mem::take(&mut self.retained),
+        )
     }
     /// Adds a cleanup owner produced while handling the publication failure.
     ///
@@ -371,10 +377,9 @@ mod recovery_ownership_tests {
 
     fn stage(parent: &LocalDirectoryHandle) -> LocalStagedDirectory {
         let mut stage = parent
-            .create_staged_directory(
-                &LocalTempDirectoryOptions::new()
-                    .with_owner_access_policy(LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600)),
-            )
+            .create_staged_directory(&LocalTempDirectoryOptions::new().with_owner_access_policy(
+                LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600),
+            ))
             .expect("stage with owner policy");
         stage
             .write_file_new(Path::new("payload"), &mut &b"tracked"[..], 7)
@@ -387,13 +392,22 @@ mod recovery_ownership_tests {
         let path = stage.directory().diagnostic_path().to_path_buf();
         let owner = stage.owner.take().expect("stage cleanup owner");
         drop(stage);
-        assert!(path.exists(), "moving its owner must preserve the staged tree");
+        assert!(
+            path.exists(),
+            "moving its owner must preserve the staged tree"
+        );
         (owner, path)
     }
 
     fn cause(path: &Path) -> LocalFileError {
-        let source = std::fs::File::open(path.join("missing")).expect_err("fixture has no missing entry");
-        LocalFileError::from_io(LocalFileOperation::OpenRoot, Some(path.to_path_buf()), None, source)
+        let source =
+            std::fs::File::open(path.join("missing")).expect_err("fixture has no missing entry");
+        LocalFileError::from_io(
+            LocalFileOperation::OpenRoot,
+            Some(path.to_path_buf()),
+            None,
+            source,
+        )
     }
 
     #[test]
@@ -461,10 +475,15 @@ mod recovery_ownership_tests {
         assert_eq!(1, error.retained_resources().len());
         let source = error.source().expect("primary structured source");
         assert!(std::ptr::eq(
-            source.downcast_ref::<LocalFileError>().expect("structured cause"),
+            source
+                .downcast_ref::<LocalFileError>()
+                .expect("structured cause"),
             error.cause()
         ));
-        assert_eq!(format!("tree publish failed: {}", error.cause()), error.to_string());
+        assert_eq!(
+            format!("tree publish failed: {}", error.cause()),
+            error.to_string()
+        );
         assert_eq!(
             Some(&LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600)),
             error.owner_access_policy()
@@ -485,7 +504,10 @@ mod recovery_ownership_tests {
             "extracted owner keeps its tree alive"
         );
         drop(owners);
-        assert!(!retained_path.exists(), "transferred owner remains cleanup-armed");
+        assert!(
+            !retained_path.exists(),
+            "transferred owner remains cleanup-armed"
+        );
     }
 
     #[test]
@@ -547,8 +569,13 @@ mod recovery_ownership_tests {
         ));
         let stage = error.into_stage().expect("stage transferred");
         assert!(stage_path.join("payload").exists());
-        assert!(!retained_path.exists(), "unextracted retained owner is cleaned");
-        stage.cleanup().expect("extracted stage can be explicitly cleaned");
+        assert!(
+            !retained_path.exists(),
+            "unextracted retained owner is cleaned"
+        );
+        stage
+            .cleanup()
+            .expect("extracted stage can be explicitly cleaned");
         assert!(!stage_path.exists());
     }
 

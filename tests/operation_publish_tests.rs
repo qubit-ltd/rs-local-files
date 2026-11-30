@@ -201,6 +201,113 @@ fn test_staged_tree_disk_quota_rejection_returns_the_original_request() {
 }
 
 #[test]
+fn test_staged_tree_rejects_nested_paths_before_creating_a_stage() {
+    use qubit_local_files::LocalTreeMutationState;
+    use qubit_local_files::error::LocalFileErrorKind;
+    use qubit_local_files::operation::publish::{
+        LocalStagedTreeFile, LocalStagedTreePublishError, LocalStagedTreePublishRequest,
+    };
+    use qubit_local_files::options::{LocalTempDirectoryOptions, LocalTreePublishOptions};
+    use qubit_local_files::policy::LocalOwnerAccessPolicy;
+
+    for owner_policy in [false, true] {
+        for position in 0..3 {
+            let nested = LocalStagedTreeFile { path: "nested/item".into(), bytes: b"x".to_vec() };
+            let files = match position {
+                0 => vec![nested],
+                1 => vec![LocalStagedTreeFile { path: "first".into(), bytes: b"x".to_vec() }, nested],
+                _ => vec![nested, LocalStagedTreeFile { path: "last".into(), bytes: b"y".to_vec() }],
+            };
+            let directory = tempfile::tempdir().unwrap();
+            let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+            let filesystem = facade(&manager);
+            let mut stage_options = LocalTempDirectoryOptions::new();
+            if owner_policy {
+                stage_options = stage_options.with_owner_access_policy(LocalOwnerAccessPolicy::new());
+            }
+            let (mut operation, _) = filesystem.submit_staged_tree_publish(
+                &manager,
+                Default::default(),
+                LocalStagedTreePublishRequest {
+                    parent: directory.path().into(), name: "published".into(), stage_options, files,
+                    publish_options: LocalTreePublishOptions::new(),
+                },
+                LocalOperationOptions { max_open_handles: Some(5), ..LocalOperationOptions::default() },
+            ).unwrap();
+            match operation.wait_outcome().unwrap() {
+                OperationOutcome::Failed(LocalStagedTreePublishError::Create(error)) => {
+                    assert_eq!(error.cause().kind(), LocalFileErrorKind::InvalidPath);
+                    assert_eq!(error.mutation_state(), LocalTreeMutationState::NotStarted);
+                    let (error, reservation) = error.into_parts();
+                    assert_eq!(reservation.bytes(), 0);
+                    let (_, stage, retained) = error.into_parts();
+                    assert!(stage.is_none());
+                    assert!(retained.is_empty());
+                }
+                result => panic!("expected invalid nested path rejection, got {result:?}"),
+            }
+            assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+            let (mut accepted, _) = filesystem.submit_staged_tree_publish(
+                &manager,
+                Default::default(),
+                LocalStagedTreePublishRequest {
+                    parent: directory.path().into(), name: "reused".into(),
+                    stage_options: LocalTempDirectoryOptions::new(),
+                    files: vec![LocalStagedTreeFile { path: "item".into(), bytes: b"ok".to_vec() }],
+                    publish_options: LocalTreePublishOptions::new(),
+                },
+                LocalOperationOptions { max_open_handles: Some(5), ..LocalOperationOptions::default() },
+            ).unwrap();
+            assert!(matches!(accepted.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        }
+    }
+}
+
+#[test]
+fn test_staged_publish_accounts_for_stage_option_and_request_vector_capacity() {
+    use qubit_local_files::operation::LocalSubmitRejection;
+    use qubit_local_files::operation::publish::{LocalStagedTreeFile, LocalStagedTreePublishRequest};
+    use qubit_local_files::options::{LocalTempDirectoryOptions, LocalTreePublishOptions};
+
+    let directory = tempfile::tempdir().unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let filesystem = facade(&manager);
+    let large_prefix = "p".repeat(5_000);
+    let request = LocalStagedTreePublishRequest {
+        parent: directory.path().into(), name: "prefix-budget".into(),
+        stage_options: LocalTempDirectoryOptions::new().with_prefix(&large_prefix),
+        files: vec![LocalStagedTreeFile { path: "item".into(), bytes: b"x".to_vec() }],
+        publish_options: LocalTreePublishOptions::new(),
+    };
+    let rejected = match filesystem.submit_staged_tree_publish(
+        &manager, Default::default(), request,
+        LocalOperationOptions { max_owned_bytes: Some(4_096), ..LocalOperationOptions::default() },
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("the owned prefix allocation must be charged"),
+    };
+    assert_eq!(rejected.rejection(), LocalSubmitRejection::CapacityExceeded);
+    assert_eq!(rejected.into_request().stage_options.prefix(), Some(large_prefix.as_str()));
+
+    let mut files = Vec::with_capacity(10_000);
+    files.push(LocalStagedTreeFile { path: "item".into(), bytes: b"x".to_vec() });
+    let request = LocalStagedTreePublishRequest {
+        parent: directory.path().into(), name: "vec-budget".into(),
+        stage_options: LocalTempDirectoryOptions::new(), files,
+        publish_options: LocalTreePublishOptions::new(),
+    };
+    let rejected = match filesystem.submit_staged_tree_publish(
+        &manager, Default::default(), request,
+        LocalOperationOptions { max_owned_bytes: Some(4_096), ..LocalOperationOptions::default() },
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("the actual request Vec capacity must be charged"),
+    };
+    assert_eq!(rejected.rejection(), LocalSubmitRejection::CapacityExceeded);
+    assert_eq!(rejected.into_request().files.capacity(), 10_000);
+}
+
+#[test]
 fn test_staged_tree_uses_one_parent_authority_and_publishes_only_after_exact_validation() {
     use qubit_local_files::operation::publish::LocalStagedTreeFile;
     use qubit_local_files::operation::publish::LocalStagedTreePublishRequest;
