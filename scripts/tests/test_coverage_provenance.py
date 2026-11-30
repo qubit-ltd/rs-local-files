@@ -580,6 +580,14 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                          / "coverage-provenance.log")
         wrapper_stdout_file = wrapper_stdout.open("w", encoding="utf-8")
         wrapper_stderr_file = wrapper_stderr.open("w", encoding="utf-8")
+        def read_wrapper_output():
+            wrapper_stdout_file.flush()
+            wrapper_stderr_file.flush()
+            return (
+                wrapper_stdout.read_text(encoding="utf-8", errors="replace"),
+                wrapper_stderr.read_text(encoding="utf-8", errors="replace"),
+            )
+
         try:
             wrapper = subprocess.Popen(
                 [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
@@ -594,12 +602,11 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
             try:
                 self._wait_for_path(started, wrapper)
             except AssertionError as error:
-                wrapper_stdout_file.flush()
-                wrapper_stderr_file.flush()
+                stdout_text, stderr_text = read_wrapper_output()
                 details = [
                     f"wrapper returncode: {wrapper.poll()}",
-                    f"wrapper stdout:\n{wrapper_stdout.read_text(encoding='utf-8', errors='replace')}",
-                    f"wrapper stderr:\n{wrapper_stderr.read_text(encoding='utf-8', errors='replace')}",
+                    f"wrapper stdout:\n{stdout_text}",
+                    f"wrapper stderr:\n{stderr_text}",
                     f"child reached pre-handler marker: {before_handler.exists()}",
                     f"child spawn error: {spawn_error.read_text(encoding='utf-8', errors='replace') if spawn_error.exists() else '<none>'}",
                     f"child exit: {child_exit.read_text(encoding='ascii') if child_exit.exists() else '<still running or not started>'}",
@@ -615,7 +622,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
             self._wait_for_path(graceful_seen, wrapper)
             self.assertFalse(force_seen.exists(), "force branch must wait for its second interrupt")
             try:
-                stdout, stderr = wrapper.communicate(timeout=2)
+                wrapper.communicate(timeout=2)
             except subprocess.TimeoutExpired:
                 # The collector and descendant ignore the graceful console
                 # event, so a live wrapper must retain the output lock until
@@ -625,9 +632,9 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 self.assertIn("another coverage provenance run is active", concurrent.stderr)
                 force_interrupt.touch()
                 self._wait_for_path(force_seen, wrapper)
-                stdout, stderr = wrapper.communicate(timeout=20)
+                wrapper.communicate(timeout=20)
             self.assertTrue(force_seen.exists(), "the second injected interrupt must reach the force branch")
-            self.assertEqual(wrapper.returncode, 130, stdout + stderr)
+            self.assertEqual(wrapper.returncode, 130, "\n".join(read_wrapper_output()))
             self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
                              outputs["coverage-summary.md"])
             self.assertFalse((self.root / "coverage-metadata.json").exists())
