@@ -44,7 +44,7 @@ ALLOWED_CONFIG = {"scope", "exclude_packages", "source_dirs", "threshold_exempt_
 
 
 @contextlib.contextmanager
-def output_root_lock(root: Path):
+def output_root_lock(root: Path, requests: Any = None):
     """Exclusively lock a coverage output root until collection and rollback finish."""
     lock_path = root.parent / f".{root.name}.coverage-provenance.lock"
     try:
@@ -76,6 +76,12 @@ def output_root_lock(root: Path):
                 raise RuntimeError("another coverage provenance run is active for this output root") from error
         yield
     finally:
+        if requests is not None and requests.count and requests.summary_restore is not None:
+            try:
+                _rollback_step_summary(requests)
+            except OSError as error:
+                print(f"coverage provenance: could not roll back interrupted GitHub step summary: {error}",
+                      file=sys.stderr)
         lock.close()
 
 
@@ -288,6 +294,7 @@ class _SignalRequests:
     def __init__(self) -> None:
         self.count = 0
         self.previous: dict[int, Any] = {}
+        self.summary_restore: tuple[Path, int, bool] | None = None
 
     def __enter__(self):
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -306,6 +313,50 @@ class _SignalRequests:
 def _raise_for_signal_request(requests: _SignalRequests) -> None:
     if requests.count:
         raise KeyboardInterrupt
+
+
+def _rollback_step_summary(requests: _SignalRequests) -> None:
+    restore = requests.summary_restore
+    if restore is None:
+        return
+    path, original_size, existed = restore
+    if existed:
+        with path.open("r+b") as summary:
+            summary.truncate(original_size)
+            summary.flush()
+            os.fsync(summary.fileno())
+    else:
+        path.unlink(missing_ok=True)
+    requests.summary_restore = None
+
+
+def _append_step_summary(path: Path, report_path: Path, requests: _SignalRequests) -> None:
+    report = report_path.read_bytes()
+    report.decode("utf-8")
+    if requests.count:
+        return
+    existed = path.exists()
+    original_size = path.stat().st_size if existed else 0
+    requests.summary_restore = (path, original_size, existed)
+    descriptor = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o666)
+    try:
+        offset = 0
+        while offset < len(report):
+            written = os.write(descriptor, report[offset:])
+            if written <= 0:
+                raise OSError("summary append made no progress")
+            offset += written
+            if requests.count:
+                _rollback_step_summary(requests)
+                return
+        os.fsync(descriptor)
+        if requests.count:
+            _rollback_step_summary(requests)
+    except BaseException:
+        _rollback_step_summary(requests)
+        raise
+    finally:
+        os.close(descriptor)
 
 
 def _collector_process(command: list[str], *, cwd: Path, env: dict[str, str], log: Any):
@@ -705,7 +756,7 @@ def main() -> int:
     root = options.project_root.resolve()
     with _SignalRequests() as requests:
         try:
-            with output_root_lock(root):
+            with output_root_lock(root, requests):
                 result = _run_locked(options, root, requests)
         except (RuntimeError, KeyboardInterrupt) as error:
             if isinstance(error, KeyboardInterrupt) or requests.count:
@@ -713,6 +764,12 @@ def main() -> int:
                 return 130
             print(f"coverage provenance: {error}", file=sys.stderr)
             return 2
+        if requests.count and requests.summary_restore is not None:
+            try:
+                _rollback_step_summary(requests)
+            except OSError as error:
+                print(f"coverage provenance: could not roll back interrupted GitHub step summary: {error}",
+                      file=sys.stderr)
         if requests.count and result == 0:
             print("coverage provenance: interrupted after report commit", file=sys.stderr)
             return 130
@@ -926,8 +983,7 @@ def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalReques
         return 130
     if summary_path:
         try:
-            with Path(summary_path).open("a", encoding="utf-8") as summary:
-                summary.write((root / "coverage-summary.md").read_text(encoding="utf-8"))
+            _append_step_summary(Path(summary_path), root / "coverage-summary.md", requests)
         except (OSError, UnicodeError) as error:
             print(f"coverage provenance: verified artifacts committed, but GitHub step summary "
                   f"could not be appended: {error}", file=sys.stderr)

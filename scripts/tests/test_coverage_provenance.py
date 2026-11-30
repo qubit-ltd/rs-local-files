@@ -81,7 +81,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
 
     def run_inline(self, *, replace_side_effect=None, collector_side_effect=None,
                    rmtree_side_effect=None, capture_source_side_effect=None, process_factory=None,
-                   killpg_side_effect=None, validate_side_effect=None):
+                   killpg_side_effect=None, validate_side_effect=None, summary_path=None,
+                   write_side_effect=None):
         module = load_script()
         real_rmtree = shutil.rmtree
         stderr = io.StringIO()
@@ -89,6 +90,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
             env.pop(key, None)
         env.update({"RLF_COVERAGE_TEST_MODE": "1", "RLF_COVERAGE_COMMAND": "fake-collector"})
+        if summary_path is not None:
+            env["GITHUB_STEP_SUMMARY"] = str(summary_path)
         def fake_popen(command, *, cwd, **kwargs):
             if process_factory:
                 return process_factory(command, cwd=cwd, **kwargs)
@@ -120,6 +123,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
               mock.patch.object(module, "output", return_value="tool version"),
               mock.patch.object(module, "validate_artifacts", side_effect=validate_side_effect)
               if validate_side_effect else nullcontext(),
+              mock.patch.object(module.os, "write", side_effect=write_side_effect)
+              if write_side_effect else nullcontext(),
               mock.patch.object(module.shutil, "which", return_value="rustup"),
               mock.patch.object(module.os, "replace", side_effect=replace_side_effect),
               mock.patch.object(module.shutil, "move", side_effect=replace_side_effect),
@@ -499,6 +504,33 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertEqual(result, 130, stderr)
         self.assertEqual((self.root / "coverage-summary.md").read_bytes(), outputs["coverage-summary.md"])
         self.assertEqual((self.root / "coverage.json").read_bytes(), outputs["coverage.json"])
+
+    def test_signal_during_step_summary_write_restores_prior_summary_bytes(self):
+        summary = self.root / "github-step-summary.md"
+        previous = b"previous summary bytes\n"
+        summary.write_bytes(previous)
+        real_write = os.write
+        signaled = False
+
+        def write_then_signal(fd, data):
+            nonlocal signaled
+            written = real_write(fd, data)
+            if not signaled and os.fstat(fd).st_ino == summary.stat().st_ino:
+                signaled = True
+                os.kill(os.getpid(), signal.SIGINT)
+            return written
+
+        result, stderr = self.run_inline(
+            replace_side_effect=os.replace,
+            collector_side_effect=self.fake_collection(),
+            summary_path=summary,
+            write_side_effect=write_then_signal,
+        )
+        self.assertEqual(result, 130, stderr)
+        self.assertTrue(signaled, "signal must be delivered from the actual append write")
+        self.assertEqual(summary.read_bytes(), previous)
+        self.assertTrue((self.root / "coverage-metadata.json").is_file())
+        self.assertTrue((self.root / "coverage.json").is_file())
 
     def test_artifact_validator_rejects_hash_and_workflow_identity_mismatch(self):
         module = load_script()
