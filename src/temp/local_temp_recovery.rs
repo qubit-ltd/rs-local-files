@@ -365,6 +365,8 @@ impl LocalTempRecovery {
         };
         if result.is_ok() {
             self.resource.take();
+            #[cfg(feature = "async")]
+            self.handle_quota.take();
         }
         result
     }

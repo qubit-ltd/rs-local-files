@@ -28,6 +28,8 @@ pub use local_io_executor::LocalIoExecutor;
 mod tests {
     use std::io;
     use std::sync::mpsc;
+    use std::sync::Arc;
+    use std::sync::Mutex;
     use std::time::Duration;
 
     use qubit_operation::ManagerOptions;
@@ -44,6 +46,60 @@ mod tests {
     use crate::operation::LocalFactObserver;
     use crate::operation::internal::prepared_local_job::PreparedLocalJob;
     use crate::operation::internal::worker::WorkerQueue;
+
+    #[cfg(feature = "async")]
+    struct RetainedHandlePermit {
+        _permit: Mutex<Option<crate::operation::internal::permits::Permit>>,
+    }
+
+    #[cfg(feature = "async")]
+    #[test]
+    fn test_local_temp_recovery_cleanup_releases_handle_quota_while_wrapper_lives() {
+        use std::fs::File;
+        use std::path::PathBuf;
+
+        use crate::LocalTempFile;
+        use crate::LocalTempRecovery;
+        use crate::operation::LocalExecutionConfig;
+        use crate::policy::LocalSymlinkPolicy;
+
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(
+            manager,
+            LocalExecutionConfig {
+                max_open_handles: 2,
+                ..LocalExecutionConfig::default()
+            },
+        )
+        .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let sandbox = root.path().join("sandbox");
+        std::fs::create_dir(&sandbox).unwrap();
+        let path = sandbox.join("retained.tmp");
+        let file = File::create(&path).unwrap();
+        let live = LocalTempFile::host(
+            PathBuf::from(&path),
+            sandbox,
+            file,
+            LocalSymlinkPolicy::Reject,
+        )
+        .unwrap();
+        let mut recovery = LocalTempRecovery::from_file(live);
+        let permit = executor.reserve_handles(2).expect("reserve both handles");
+        let quota: Arc<dyn Send + Sync> = Arc::new(RetainedHandlePermit {
+            _permit: Mutex::new(Some(permit)),
+        });
+        assert_eq!(recovery.retain_handle_quota(quota), 2);
+        assert!(executor.reserve_handles(2).is_none());
+
+        recovery.cleanup().unwrap();
+        assert!(
+            executor.reserve_handles(2).is_some(),
+            "successful cleanup releases handles even while recovery remains alive"
+        );
+        assert!(!path.exists());
+        drop(recovery);
+    }
 
     #[test]
     fn test_executor_config_rejects_each_zero_limit_and_exposes_shutdown() {

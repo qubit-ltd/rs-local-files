@@ -595,8 +595,22 @@ impl AsyncLocalFileSystem {
                 let mut stage = match parent.create_staged_directory(&stage_options) {
                     Ok(stage) => stage,
                     Err(mut error) => {
+                        let no_recovery_owner = error.mutation_state() == crate::LocalTreeMutationState::NotStarted
+                            && error.stage_name().is_none()
+                            && error.retained_resources().is_empty()
+                            && error.cause().temp_recovery().is_none();
                         let retained_owners = error.retain_handle_quota(handle_quota.clone());
                         shrink_staged_handle_quota(&handle_quota, retained_owners);
+                        if no_recovery_owner {
+                            drop(reservation);
+                            let empty = executor
+                                .reserve_disk(0)
+                                .expect("zero-byte disk reservation is available");
+                            let zero = LocalStagedTreeDiskReservation(Arc::new(empty));
+                            return OperationOutcome::Failed(LocalStagedTreePublishError::Create(
+                                LocalStagedTreeReservedError::new(error, zero),
+                            ));
+                        }
                         return OperationOutcome::Failed(LocalStagedTreePublishError::Create(
                             LocalStagedTreeReservedError::new(error, reservation.clone()),
                         ));
