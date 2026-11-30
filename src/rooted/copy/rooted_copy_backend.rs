@@ -359,7 +359,21 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                     })?;
                     #[cfg(test)]
                     crate::tests::rooted::support::resolution_observation_tests::record_metadata();
-                    let resolved_metadata = match self.root.symlink_metadata(&resolved) {
+                    let resolved_metadata_result = self.root.symlink_metadata(&resolved);
+                    #[cfg(test)]
+                    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+                        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyFollowedLinkIdentityInspected,
+                    );
+                    budget.check_deadline().map_err(|source_error| {
+                        error(
+                            Stage::InspectSourceEntry,
+                            &source_child,
+                            &destination_child,
+                            *stats,
+                            source_error,
+                        )
+                    })?;
+                    let resolved_metadata = match resolved_metadata_result {
                         Ok(metadata) => metadata,
                         Err(source_error) if source_error.kind() == ErrorKind::NotFound => {
                             *stats = copy_symlink(
@@ -382,19 +396,6 @@ impl CopyTreeBackend for RootedCopyBackend<'_> {
                             ));
                         }
                     };
-                    #[cfg(test)]
-                    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
-                        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyFollowedLinkIdentityInspected,
-                    );
-                    budget.check_deadline().map_err(|source_error| {
-                        error(
-                            Stage::InspectSourceEntry,
-                            &source_child,
-                            &destination_child,
-                            *stats,
-                            source_error,
-                        )
-                    })?;
                     if resolved_metadata.kind() == EntryKind::Directory {
                         validate_source_directory(
                             self.root,

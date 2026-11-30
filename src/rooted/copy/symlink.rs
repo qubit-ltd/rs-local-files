@@ -65,9 +65,7 @@ pub(super) fn copy_symlink(
     budget
         .check_deadline()
         .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
-    let source_metadata = root
-        .symlink_metadata(source)
-        .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
+    let source_metadata_result = root.symlink_metadata(source);
     #[cfg(test)]
     crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopySymlinkSourceMetadataInspected,
@@ -75,7 +73,17 @@ pub(super) fn copy_symlink(
     budget
         .check_deadline()
         .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
-    let destination_metadata = match optional_metadata(root, destination) {
+    let source_metadata = source_metadata_result
+        .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
+    let destination_metadata_result = optional_metadata(root, destination);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopySymlinkDestinationMetadataInspected,
+    );
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
+    let destination_metadata = match destination_metadata_result {
         Ok(metadata) => metadata,
         Err(source_error) => {
             return Err(error(
@@ -87,13 +95,6 @@ pub(super) fn copy_symlink(
             ));
         }
     };
-    #[cfg(test)]
-    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
-        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopySymlinkDestinationMetadataInspected,
-    );
-    budget
-        .check_deadline()
-        .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
     if destination_metadata
         .as_ref()
         .is_some_and(|metadata| source_metadata.is_same_file(metadata))

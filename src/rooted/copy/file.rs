@@ -105,30 +105,34 @@ pub(super) fn copy_file(
     };
     #[cfg(not(feature = "test-support"))]
     let source_metadata_result = Metadata::from_open_file(&reader);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyFileSourceMetadataInspected,
+    );
+    budget
+        .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
     let source_metadata = source_metadata_result
         .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
     budget
         .check_deadline()
-        .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
+        .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
     #[cfg(feature = "test-support")]
-    {
-        if crate::local::test_support_enabled("rooted-copy-destination-metadata") {
-            return Err(error(
-                Stage::PrepareDestination,
-                source,
-                destination,
-                statistics,
-                io::Error::from(ErrorKind::PermissionDenied),
-            ));
-        }
-    }
+    let destination_metadata_result = if crate::local::test_support_enabled("rooted-copy-destination-metadata") {
+        Err(io::Error::from(ErrorKind::PermissionDenied))
+    } else {
+        optional_metadata(root, destination)
+    };
+    #[cfg(not(feature = "test-support"))]
+    let destination_metadata_result = optional_metadata(root, destination);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyFileDestinationMetadataInspected,
+    );
     budget
         .check_deadline()
         .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
-    let destination_metadata = optional_metadata(root, destination)
-        .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
-    budget
-        .check_deadline()
+    let destination_metadata = destination_metadata_result
         .map_err(|source_error| error(Stage::PrepareDestination, source, destination, statistics, source_error))?;
     if destination_metadata
         .as_ref()

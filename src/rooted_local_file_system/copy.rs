@@ -117,16 +117,15 @@ impl RootedLocalFileSystem {
         budget
             .check_deadline()
             .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
-        let source_metadata = self
-            .root
-            .symlink_metadata(&source_path)
-            .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, source, error)))?;
+        let source_metadata_result = self.root.symlink_metadata(&source_path);
         #[cfg(test)]
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopySourceIdentityInspected,
         );
         budget
             .check_deadline()
+            .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, source, error)))?;
+        let source_metadata = source_metadata_result
             .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, source, error)))?;
         let source_kind = super::rooted_metadata(source_metadata).kind();
         let directory = source_kind == crate::LocalFileKind::Directory;
@@ -168,7 +167,15 @@ impl RootedLocalFileSystem {
                     .with_target(target.to_path_buf()),
             ));
         }
-        let target_metadata = match self.root.symlink_metadata(&target_path) {
+        let target_metadata_result = self.root.symlink_metadata(&target_path);
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyTargetIdentityInspected,
+        );
+        budget
+            .check_deadline()
+            .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
+        let target_metadata = match target_metadata_result {
             Ok(metadata) => Some(metadata),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => {
@@ -179,9 +186,6 @@ impl RootedLocalFileSystem {
                 )));
             }
         };
-        budget
-            .check_deadline()
-            .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
         let target_is_directory = target_metadata
             .as_ref()
             .is_some_and(|metadata| metadata.kind() == crate::rooted::EntryKind::Directory);

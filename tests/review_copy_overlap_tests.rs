@@ -296,7 +296,12 @@ fn test_rooted_copy_case_volume_matches_strict_expectation() {
     {
         let source = fixture.path().join("active-source");
         std::fs::create_dir(&source).expect("active source");
-        if create_directory_link(std::path::Path::new("."), &source.join("cycle")) {
+        let active_source_link_target = if case_insensitive {
+            std::path::Path::new("../ACTIVE-SOURCE")
+        } else {
+            std::path::Path::new(".")
+        };
+        if create_directory_link(active_source_link_target, &source.join("cycle")) {
             let failure = rooted
                 .copy_with_options(
                     std::path::Path::new("active-source"),
