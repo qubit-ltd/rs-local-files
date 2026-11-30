@@ -359,6 +359,62 @@ fn test_host_symlink_copy_deadline_after_kind_inspection_prevents_creation() {
 
 #[cfg(unix)]
 #[test]
+fn test_host_symlink_copy_deadline_after_parent_preparation_reports_partial_effect() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let source = fixture.path().join("source-link");
+    let target = fixture.path().join("new-parent/target-link");
+    symlink("stored-target", &source).expect("source link");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyParentPreparationComplete);
+
+    let failure = LocalFileSystem::host()
+        .expect("host filesystem should open")
+        .copy_with_options(
+            &source,
+            &target,
+            &LocalCopyOptions::new()
+                .with_create_parent()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("expiry after parent preparation must report the created parent");
+
+    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(crate::LocalCopyFailureState::PartiallyPublished, failure.state());
+    assert!(fixture.path().join("new-parent").is_dir());
+    assert!(!target.exists());
+    assert_eq!(0, failure.partial_stats().files());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_host_symlink_copy_deadline_after_existing_parent_preparation_is_unchanged() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let source = fixture.path().join("source-link");
+    let parent = fixture.path().join("existing-parent");
+    let target = parent.join("target-link");
+    symlink("stored-target", &source).expect("source link");
+    fs::create_dir(&parent).expect("existing target parent");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyParentPreparationComplete);
+
+    let failure = LocalFileSystem::host()
+        .expect("host filesystem should open")
+        .copy_with_options(
+            &source,
+            &target,
+            &LocalCopyOptions::new()
+                .with_create_parent()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after a no-op parent preparation must remain unchanged");
+
+    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
+    assert!(!target.exists());
+    assert!(parent.is_dir());
+    assert_eq!(0, failure.partial_stats().files());
+}
+
+#[cfg(unix)]
+#[test]
 fn test_host_tree_symlink_copy_deadline_after_kind_inspection_prevents_creation() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
     let source = fixture.path().join("source-tree");

@@ -551,6 +551,18 @@ fn copy_symlink_entry(
             });
         }
     };
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyParentPreparationComplete,
+    );
+    if let Err(error) = budget.check_deadline() {
+        let failure = copy_failure_unchanged(copy_io_error(source, target, error));
+        return Err(if parent_dirs_to_sync.is_empty() {
+            failure
+        } else {
+            failure.with_state(crate::LocalCopyFailureState::PartiallyPublished)
+        });
+    }
     let mut destination_removed = false;
     if action == CopyDestinationAction::Replace {
         let (delete_options, started_at) = budget.deletion_options();

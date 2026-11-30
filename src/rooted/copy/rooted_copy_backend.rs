@@ -95,7 +95,7 @@ pub(super) fn copy_tree(
     budget
         .check_deadline()
         .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
-    let root_identity = directory_reader_metadata(&root_frame.reader).map_err(|source_error| {
+    let root_identity = directory_reader_metadata(&root_frame.reader, budget).map_err(|source_error| {
         error(
             Stage::ReadSourceDirectory,
             source,
@@ -646,7 +646,7 @@ fn enter_directory(
     budget
         .check_deadline()
         .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
-    let reader_metadata = directory_reader_metadata(&reader).map_err(|source_error| {
+    let reader_metadata = directory_reader_metadata(&reader, budget).map_err(|source_error| {
         error(
             Stage::ReadSourceDirectory,
             source,
@@ -725,7 +725,7 @@ fn validate_source_directory(
     budget
         .check_deadline()
         .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
-    let source_metadata = directory_metadata(root, source)
+    let source_metadata = directory_metadata(root, source, budget)
         .map_err(|source_error| error(Stage::InspectSource, source, destination, statistics, source_error))?;
     #[cfg(test)]
     crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
@@ -784,9 +784,21 @@ fn validate_source_directory(
 ///
 /// Returns an I/O error when the handle cannot be cloned or has no native
 /// identity.
-fn directory_reader_metadata(reader: &DirectoryReader) -> io::Result<Metadata> {
-    let handle = reader.try_clone_directory()?;
-    let metadata = Metadata::from_open_file(&handle)?;
+fn directory_reader_metadata(reader: &DirectoryReader, budget: &CopyBudget) -> io::Result<Metadata> {
+    let handle_result = reader.try_clone_directory();
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyIdentityHandleOpened,
+    );
+    budget.check_deadline()?;
+    let handle = handle_result?;
+    let metadata_result = Metadata::from_open_file(&handle);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyIdentityHandleMetadataRead,
+    );
+    budget.check_deadline()?;
+    let metadata = metadata_result?;
     if metadata.native_identity().is_none() {
         return Err(io::Error::new(
             ErrorKind::Unsupported,
@@ -807,9 +819,11 @@ fn directory_reader_metadata(reader: &DirectoryReader) -> io::Result<Metadata> {
 ///
 /// Returns an I/O error when opening the directory or reading native identity
 /// fails.
-fn directory_metadata(root: &Root, path: &Path) -> io::Result<Metadata> {
+fn directory_metadata(root: &Root, path: &Path, budget: &CopyBudget) -> io::Result<Metadata> {
     if path.as_path().as_os_str().is_empty() {
-        let metadata = root.metadata()?;
+        let metadata_result = root.metadata();
+        budget.check_deadline()?;
+        let metadata = metadata_result?;
         return if metadata.native_identity().is_some() {
             Ok(metadata)
         } else {
@@ -819,8 +833,20 @@ fn directory_metadata(root: &Root, path: &Path) -> io::Result<Metadata> {
             ))
         };
     }
-    let handle = root.open_probe_file(path)?;
-    let metadata = Metadata::from_open_file(&handle)?;
+    let handle_result = root.open_probe_file(path);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyIdentityHandleOpened,
+    );
+    budget.check_deadline()?;
+    let handle = handle_result?;
+    let metadata_result = Metadata::from_open_file(&handle);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyIdentityHandleMetadataRead,
+    );
+    budget.check_deadline()?;
+    let metadata = metadata_result?;
     if metadata.native_identity().is_none() {
         return Err(io::Error::new(
             ErrorKind::Unsupported,
@@ -854,13 +880,27 @@ fn directory_ancestor_metadata(root: &Root, path: &Path, budget: &CopyBudget) ->
         };
         budget.check_deadline()?;
         let metadata = match relative.as_ref() {
-            None => root.metadata()?,
-            Some(relative) => match root.symlink_metadata(relative) {
-                Ok(metadata) if metadata.kind() == EntryKind::Directory => directory_metadata(root, relative)?,
-                Ok(_) => continue,
-                Err(source_error) if source_error.kind() == ErrorKind::NotFound => continue,
-                Err(source_error) => return Err(source_error),
-            },
+            None => {
+                let metadata_result = root.metadata();
+                budget.check_deadline()?;
+                metadata_result?
+            }
+            Some(relative) => {
+                let result = root.symlink_metadata(relative);
+                #[cfg(test)]
+                crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+                    crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyDestinationAncestorLstatInspected,
+                );
+                budget.check_deadline()?;
+                match result {
+                    Ok(metadata) if metadata.kind() == EntryKind::Directory => {
+                        directory_metadata(root, relative, budget)?
+                    }
+                    Ok(_) => continue,
+                    Err(source_error) if source_error.kind() == ErrorKind::NotFound => continue,
+                    Err(source_error) => return Err(source_error),
+                }
+            }
         };
         if metadata.native_identity().is_none() {
             return Err(io::Error::new(

@@ -137,6 +137,8 @@ jobs:
           printf '%s\n' "$output"
           count=$(printf '%s\n' "$output" | grep -Fc 'COPY_CASE_COVERAGE mode=case-sensitive passed=1')
           test "$count" -eq 1 || { echo "expected one successful case-sensitive volume marker, got $count" >&2; exit 1; }
+          count=$(printf '%s\n' "$output" | grep -Fc 'COPY_CASE_COVERAGE mode=case-sensitive-active-source passed=1')
+          test "$count" -eq 1 || { echo "expected one successful case-sensitive active-source marker, got $count" >&2; exit 1; }
       - name: Verify native NTFS case-insensitive Windows fixture volume
         if: runner.os == 'Windows'
         env:
@@ -146,6 +148,8 @@ jobs:
           printf '%s\n' "$output"
           count=$(printf '%s\n' "$output" | grep -Fc 'COPY_CASE_COVERAGE mode=case-insensitive passed=1')
           test "$count" -eq 1 || { echo "expected one successful case-insensitive volume marker, got $count" >&2; exit 1; }
+          count=$(printf '%s\n' "$output" | grep -Fc 'COPY_CASE_COVERAGE mode=case-insensitive-active-source passed=1')
+          test "$count" -eq 1 || { echo "expected one successful case-insensitive active-source marker, got $count" >&2; exit 1; }
       - name: Run Windows coverage process-tree regression
         if: runner.os == 'Windows'
         run: python -B -m unittest scripts.tests.test_coverage_provenance.CoverageProvenanceTests.test_windows_interrupt_stops_descendant_before_rollback_and_unlock
@@ -156,6 +160,8 @@ jobs:
           printf '%s\n' "$output"
           count=$(printf '%s\n' "$output" | grep -Ec 'COPY_CASE_COVERAGE mode=case-(sensitive|insensitive) passed=1')
           test "$count" -eq 1 || { echo "expected one successful native macOS case-mode marker, got $count" >&2; exit 1; }
+          count=$(printf '%s\n' "$output" | grep -Ec 'COPY_CASE_COVERAGE mode=case-(sensitive|insensitive)-active-source passed=1')
+          test "$count" -eq 1 || { echo "expected one successful native macOS active-source marker, got $count" >&2; exit 1; }
       - name: Run platform assertions and Linux fuzz checks
         run: bash .infra/bin/ci-source-extra.sh
       - name: Install nightly rustfmt for style checks

@@ -292,6 +292,27 @@ fn test_rooted_copy_case_volume_matches_strict_expectation() {
         assert_eq!(b"keep", std::fs::read(target_alias.join("payload")).unwrap().as_slice());
     }
     eprintln!("COPY_CASE_COVERAGE mode={actual_mode} passed=1");
+
+    {
+        let source = fixture.path().join("active-source");
+        std::fs::create_dir(&source).expect("active source");
+        if create_directory_link(std::path::Path::new("."), &source.join("cycle")) {
+            let failure = rooted
+                .copy_with_options(
+                    std::path::Path::new("active-source"),
+                    std::path::Path::new("active-target"),
+                    &overlap_options().with_symlink_policy(
+                        qubit_local_files::policy::LocalSymlinkPolicy::FollowWithinScope,
+                    ),
+                )
+                .expect_err("active-source cycle must be rejected on the probed volume");
+            assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+            assert!(!fixture.path().join("active-target/cycle").exists());
+            eprintln!("COPY_CASE_COVERAGE mode={actual_mode}-active-source passed=1");
+        } else {
+            assert!(std::env::var("RS_LOCAL_FILES_EXPECT_CASE_VOLUME").is_err(), "strict volume mode requires an active-source symlink fixture");
+        }
+    }
 }
 
 #[test]
@@ -399,7 +420,7 @@ fn test_rooted_copy_rejects_symlink_alias_of_same_directory_identity() {
         .expect_err("two rooted path spellings for one directory must be rejected");
 
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
-    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind(), "{}", failure.error());
     assert_eq!(b"keep", std::fs::read(source.join("payload")).unwrap().as_slice());
 }
 
@@ -494,6 +515,57 @@ fn test_rooted_file_skip_rejects_hard_link_alias() {
     assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
     assert_eq!(b"keep", std::fs::read(&source).unwrap().as_slice());
     assert_eq!(b"keep", std::fs::read(&target).unwrap().as_slice());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_rooted_directory_type_skip_rejects_native_source_ancestor_alias() {
+    use std::os::unix::fs::symlink;
+
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("container/source");
+    std::fs::create_dir_all(&source).expect("source directory");
+    std::fs::write(source.join("payload"), b"keep").expect("source child");
+    std::fs::write(source.join("existing-file"), b"preserve").expect("conflicting destination");
+    symlink("container/source", fixture.path().join("alias")).expect("ancestor alias");
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+
+    let failure = rooted
+        .copy_with_options(
+            std::path::Path::new("container/source"),
+            std::path::Path::new("alias/existing-file"),
+            &overlap_options()
+                .with_type_conflict(LocalCopyTypeConflictPolicy::Skip)
+                .with_symlink_policy(qubit_local_files::policy::LocalSymlinkPolicy::FollowWithinScope),
+        )
+        .expect_err("ancestor identity overlap must be rejected before type-conflict Skip");
+
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind(), "{}", failure.error());
+    assert_eq!(b"preserve", std::fs::read(source.join("existing-file")).unwrap().as_slice());
+}
+
+#[test]
+fn test_rooted_directory_type_skip_preserves_unlike_destination() {
+    let fixture = tempdir().expect("fixture");
+    let source = fixture.path().join("source");
+    let target = fixture.path().join("target-file");
+    std::fs::create_dir(&source).expect("source directory");
+    std::fs::write(source.join("payload"), b"copy").expect("source child");
+    std::fs::write(&target, b"preserve").expect("unlike destination");
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+
+    let outcome = rooted
+        .copy_with_options(
+            std::path::Path::new("source"),
+            std::path::Path::new("target-file"),
+            &overlap_options().with_type_conflict(LocalCopyTypeConflictPolicy::Skip),
+        )
+        .expect("an unlike destination should be skipped");
+
+    assert_eq!(1, outcome.stats().skipped());
+    assert_eq!(b"preserve", std::fs::read(target).unwrap().as_slice());
+    assert!(!fixture.path().join("target-file/payload").exists());
 }
 
 #[cfg(unix)]
