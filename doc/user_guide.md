@@ -941,6 +941,17 @@ supplied, their relative paths and entry kinds must match; conflicting
 manifests return `InvalidOptions`. If the manifests agree but the observed
 tree differs, validation returns `RequirementNotMet`.
 
+Async staged-tree submission reserves at least five native handles for private
+stage creation and verification before the operation is admitted. A requested
+owner-access policy or final-access change can raise the peak further to cover
+the staged entries it retains (and an additional Windows root handle). This
+reservation comes from the executor's shared handle pool and must also fit the
+operation's `max_open_handles` limit. If submission returns
+`CapacityExceeded`, increase the operation limit and executor pool when either
+is too small; if both have enough configured capacity, another accepted
+operation may currently hold the shared permits, so wait for it to finish and
+retry. The rejected submission returns the original request.
+
 `publish_new()` avoids a recursive scan with its defaults: no validation,
 `file_sync = NotRequired`, preserved access, and no owner policy. Validation
 walks the complete tree. Setting `file_sync` to `Preferred` or `Required`
