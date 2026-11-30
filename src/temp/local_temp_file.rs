@@ -681,7 +681,7 @@ impl LocalTempFile {
             }
             if options.file_sync() != LocalFileSyncRequirement::NotRequired {
                 #[cfg(feature = "test-support")]
-                if crate::local::take_test_support("temp-seal-file-sync-before") {
+                if crate::local::take_test_support_for_path("temp-seal-file-sync-before", self.path()) {
                     return Err(crate::local::test_fault_error());
                 }
                 match file.sync_all() {
@@ -694,7 +694,7 @@ impl LocalTempFile {
             }
             self.access_state = LocalTempAccessState::Indeterminate;
             #[cfg(feature = "test-support")]
-            if crate::local::take_test_support("temp-seal-access-change") {
+            if crate::local::take_test_support_for_path("temp-seal-access-change", self.path()) {
                 return Err(crate::local::test_fault_error());
             }
             #[cfg(unix)]
@@ -726,7 +726,7 @@ impl LocalTempFile {
             self.access_state = LocalTempAccessState::ReadOnly;
             if options.file_sync() == LocalFileSyncRequirement::Required {
                 #[cfg(feature = "test-support")]
-                if crate::local::take_test_support("temp-seal-file-sync-after-access") {
+                if crate::local::take_test_support_for_path("temp-seal-file-sync-after-access", self.path()) {
                     return Err(crate::local::test_fault_error());
                 }
                 file.sync_all()?;
