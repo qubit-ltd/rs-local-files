@@ -156,15 +156,21 @@ impl LocalStagedDirectory {
                         .with_effect_state(crate::error::LocalFileEffectState::Applied),
                 );
             }
-            self.directory().observe_entry(&relative)?
+            self.directory().observe_entry(&relative).map_err(|error| {
+                error.with_effect_state(crate::error::LocalFileEffectState::Applied)
+            })?
         };
         let identity = observation
             .identity()
-            .ok_or_else(|| LocalFileError::new(LocalFileErrorKind::Unsupported, LocalFileOperation::Metadata))?;
+            .ok_or_else(|| {
+                LocalFileError::new(LocalFileErrorKind::Unsupported, LocalFileOperation::Metadata)
+                    .with_effect_state(crate::error::LocalFileEffectState::Applied)
+            })?;
         self.owner
             .as_mut()
             .expect("stage cleanup owner is present")
-            .record_entry(&relative, identity)?;
+            .record_entry(&relative, identity)
+            .map_err(|error| error.with_effect_state(crate::error::LocalFileEffectState::Applied))?;
         Ok(observation)
     }
 

@@ -2307,7 +2307,7 @@ fn test_staged_write_observation_failure_records_applied_stage_and_retains_recov
 
     let facts = observer.snapshot();
     assert_eq!(facts.modified_count, 1);
-    assert_eq!(facts.modified_bytes, 0);
+    assert_eq!(facts.modified_bytes, b"known staged bytes".len() as u64);
     assert_eq!(
         facts.publication,
         qubit_local_files::operation::LocalPublicationState::NotPublished

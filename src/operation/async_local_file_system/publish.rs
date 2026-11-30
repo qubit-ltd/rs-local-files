@@ -635,7 +635,18 @@ impl AsyncLocalFileSystem {
                                     | crate::error::LocalFileEffectState::Applied
                             )
                         ) {
-                            record_stage_write(scope, &observer, 0, EffectFact::Known);
+                            let bytes = if cause.effect_state()
+                                == Some(crate::error::LocalFileEffectState::Applied)
+                            {
+                                file.bytes.len() as u64
+                            } else {
+                                0
+                            };
+                            record_stage_write(scope, &observer, bytes, EffectFact::Known);
+                        } else if cause.effect_state().is_none()
+                            || cause.effect_state() == Some(crate::error::LocalFileEffectState::Indeterminate)
+                        {
+                            record_stage_write(scope, &observer, 0, EffectFact::Unknown);
                         }
                         return OperationOutcome::Failed(LocalStagedTreePublishError::Write {
                             cause,

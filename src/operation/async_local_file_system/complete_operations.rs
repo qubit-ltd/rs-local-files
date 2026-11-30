@@ -950,23 +950,28 @@ impl AsyncLocalFileSystem {
                         })
                     }
                     Err(error) => {
-                        let partial = error.effect_state() == Some(LocalFileEffectState::PartiallyApplied);
+                        let (modified_count, publication, fact) = match error.effect_state() {
+                            Some(LocalFileEffectState::Unchanged) => {
+                                (0, LocalPublicationState::NotPublished, EffectFact::Known)
+                            }
+                            Some(LocalFileEffectState::PartiallyApplied) => {
+                                (1, LocalPublicationState::Unknown, EffectFact::Known)
+                            }
+                            Some(LocalFileEffectState::Applied) => {
+                                (1, LocalPublicationState::Published, EffectFact::Known)
+                            }
+                            Some(LocalFileEffectState::Indeterminate) | None => {
+                                (0, LocalPublicationState::Unknown, EffectFact::Unknown)
+                            }
+                        };
                         record_local_effect(
                             scope,
                             &observer,
-                            u64::from(partial),
+                            modified_count,
                             0,
-                            if partial {
-                                LocalPublicationState::NotPublished
-                            } else {
-                                LocalPublicationState::Unknown
-                            },
+                            publication,
                             LocalDurabilityState::Unknown,
-                            if partial {
-                                EffectFact::Known
-                            } else {
-                                EffectFact::Unknown
-                            },
+                            fact,
                             "local directory creation failed; partial parent state is unknown",
                         );
                         OperationOutcome::Failed(error)

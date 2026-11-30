@@ -509,8 +509,10 @@ pub(super) fn record_stage_write(
         })
         .err();
     let mut snapshot = observer.snapshot();
-    snapshot.modified_count = snapshot.modified_count.saturating_add(1);
-    snapshot.modified_bytes = snapshot.modified_bytes.saturating_add(bytes);
+    if fact == EffectFact::Known {
+        snapshot.modified_count = snapshot.modified_count.saturating_add(1);
+        snapshot.modified_bytes = snapshot.modified_bytes.saturating_add(bytes);
+    }
     snapshot.modified_range = None;
     snapshot.range_unknown |= fact == EffectFact::Unknown;
     snapshot.publication = LocalPublicationState::NotPublished;
