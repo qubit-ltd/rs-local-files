@@ -1377,6 +1377,9 @@ fn test_copy_rename_create_and_delete_retain_structured_results_and_facts() {
         qubit_operation::OperationOutcome::Succeeded(result) if result.outcome.created()));
     assert_eq!(create_facts.snapshot().modified_count, 1);
     assert!(created.is_dir());
+    let settlement = create.wait_settlement().unwrap();
+    assert_eq!(settlement.effects.len(), 1);
+    assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
 
     let (mut missing_copy, missing_copy_facts) = filesystem
         .submit_copy(
