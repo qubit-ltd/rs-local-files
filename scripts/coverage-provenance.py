@@ -11,6 +11,7 @@ import json
 import os
 import platform
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -281,6 +282,27 @@ class _WindowsCollectorJob:
             self.handle = None
 
 
+class _SignalRequests:
+    """Record stop requests without interrupting collector ownership code."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.previous: dict[int, Any] = {}
+
+    def __enter__(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.previous[sig] = signal.getsignal(sig)
+            signal.signal(sig, self._record)
+        return self
+
+    def _record(self, _sig: int, _frame: Any) -> None:
+        self.count += 1
+
+    def __exit__(self, *_exc: Any) -> None:
+        for sig, handler in self.previous.items():
+            signal.signal(sig, handler)
+
+
 def _collector_process(command: list[str], *, cwd: Path, env: dict[str, str], log: Any):
     """Start a collector in a tree whose lifetime can be joined before rollback."""
     if os.name != "nt":
@@ -340,7 +362,8 @@ def _collector_process(command: list[str], *, cwd: Path, env: dict[str, str], lo
         raise
 
 
-def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJob | None) -> int:
+def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJob | None,
+                         requests: _SignalRequests | None = None) -> int:
     """Join all report writers; first interrupt requests stop, next forces it."""
     interrupted = False
     force = False
@@ -362,6 +385,7 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
         if force_seen_path:
             test_force_seen = Path(force_seen_path)
     returncode: int | None = None
+    handled_requests = 0
     while True:
         try:
             if (not interrupted and test_graceful_interrupt is not None
@@ -374,6 +398,30 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
                 # Inject the second interrupt at this same boundary, only in
                 # test mode, so the native Job Object force-drain path runs.
                 raise KeyboardInterrupt
+            requested = requests.count if requests is not None else 0
+            while handled_requests < requested:
+                handled_requests += 1
+                if not interrupted:
+                    interrupted = True
+                    if job is None:
+                        try:
+                            os.killpg(process.pid, 15)
+                        except OSError:
+                            pass
+                    else:
+                        try:
+                            process.send_signal(1)
+                        except OSError:
+                            pass
+                elif not force:
+                    force = True
+                    if job is None:
+                        try:
+                            os.killpg(process.pid, 9)
+                        except OSError:
+                            pass
+                    else:
+                        job.stop(force=True)
             returncode = process.poll()
             if job is None:
                 try:
@@ -395,6 +443,11 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
                 return returncode
             time.sleep(0.02)
         except KeyboardInterrupt:
+            if requests is not None:
+                # Preserve compatibility with injected/legacy asynchronous
+                # exceptions while the real handlers only record requests.
+                requests.count += 1
+                continue
             if not interrupted:
                 interrupted = True
                 if test_graceful_seen is not None:
@@ -719,19 +772,19 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
             cargo = output(["cargo", "--version"], root)
             llvm = output(["cargo", "llvm-cov", "--version"], root)
         env = os.environ.copy()
-        if test_mode:
-            env.pop("GITHUB_STEP_SUMMARY", None)
+        summary_path = env.pop("GITHUB_STEP_SUMMARY", None)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("w", encoding="utf-8") as log:
             collection_started = True
-            collector, collector_job = _collector_process(command, cwd=root, env=env, log=log)
-            try:
-                result = subprocess.CompletedProcess(command, _wait_collector_tree(collector, collector_job))
-            except KeyboardInterrupt:
-                raise
-            finally:
-                if collector_job is not None:
-                    collector_job.close()
+            with _SignalRequests() as requests:
+                collector, collector_job = _collector_process(command, cwd=root, env=env, log=log)
+                try:
+                    result = subprocess.CompletedProcess(
+                        command, _wait_collector_tree(collector, collector_job, requests),
+                    )
+                finally:
+                    if collector_job is not None:
+                        collector_job.close()
         if result.returncode:
             raise RuntimeError(f"coverage command failed with exit code {result.returncode}")
         required = ["coverage-summary.md", "coverage.json", "lcov.info", "coverage.txt",
@@ -744,8 +797,8 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
             run = {"kind": "local"}
         host = next((line.removeprefix("host: ") for line in (rustc or "").splitlines()
                      if line.startswith("host: ")), platform.machine())
-        with (root / "coverage-summary.md").open("a", encoding="utf-8") as summary:
-            summary.write("\n- Provenance: `coverage-metadata.json` (same-run metadata).\n")
+        with (root / "coverage-summary.md").open("a", encoding="utf-8") as report:
+            report.write("\n- Provenance: `coverage-metadata.json` (same-run metadata).\n")
         hashes = artifact_hashes(root, required, log_path)
         metadata = {
             "schema": 1,
@@ -847,6 +900,13 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         print(f"coverage provenance: new reports are ready but backup cleanup failed: {error}; "
               f"recovery files retained in {backup}", file=sys.stderr)
         return 1
+    if summary_path:
+        try:
+            with Path(summary_path).open("a", encoding="utf-8") as summary:
+                summary.write((root / "coverage-summary.md").read_text(encoding="utf-8"))
+        except OSError as error:
+            print(f"coverage provenance: verified artifacts committed, but GitHub step summary "
+                  f"could not be appended: {error}", file=sys.stderr)
     print(f"coverage artifacts and provenance written under {root}")
     return 0
 

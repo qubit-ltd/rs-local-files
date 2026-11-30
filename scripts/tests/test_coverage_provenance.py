@@ -394,6 +394,37 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 relative,
             )
 
+    def test_github_step_summary_is_appended_once_only_after_verified_success(self):
+        summary = self.root / "github-step-summary.md"
+        summary.write_text("prior step\n", encoding="utf-8")
+        self.coverage.write_text(
+            self.coverage.read_text(encoding="utf-8")
+            + "\nimport os\n"
+            + "assert 'GITHUB_STEP_SUMMARY' not in os.environ\n",
+            encoding="utf-8",
+        )
+        result = self.run_provenance({"GITHUB_STEP_SUMMARY": str(summary)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = summary.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("prior step\n"))
+        self.assertEqual(text.count("## New coverage"), 1)
+
+    def test_failed_collection_does_not_append_github_step_summary(self):
+        summary = self.root / "github-step-summary.md"
+        summary.write_text("prior step\n", encoding="utf-8")
+        result = self.run_provenance({"GITHUB_STEP_SUMMARY": str(summary), "FAKE_COVERAGE_FAIL": "1"})
+        self.assertEqual(result.returncode, 17)
+        self.assertEqual(summary.read_text(encoding="utf-8"), "prior step\n")
+
+    def test_summary_append_error_is_reported_after_artifacts_commit(self):
+        summary = self.root / "missing-parent" / "step-summary.md"
+        result = self.run_provenance({"GITHUB_STEP_SUMMARY": str(summary)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("verified artifacts committed, but GitHub step summary could not be appended",
+                      result.stderr)
+        self.assertTrue((self.root / "coverage-metadata.json").is_file())
+        self.assertTrue((self.root / "coverage.json").is_file())
+
     def test_artifact_validator_rejects_hash_and_workflow_identity_mismatch(self):
         module = load_script()
         required = ["coverage.json"]
@@ -670,6 +701,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     @unittest.skipIf(os.name == "nt", "POSIX process-group behavior")
     def test_interrupt_waits_for_grandchild_before_rollback_and_unlock(self):
         outputs = self.write_old_outputs()
+        github_summary = self.root / "github-step-summary.md"
+        github_summary.write_text("previous body\n", encoding="utf-8")
         started = self.root.with_suffix(".grandchild-started")
         stop_seen = self.root.with_suffix(".grandchild-stop-seen")
         fifo = self.root.with_suffix(".grandchild-gate")
@@ -697,6 +730,7 @@ while True:
         env["FAKE_GRANDCHILD_STARTED"] = str(started)
         env["FAKE_GRANDCHILD_STOP"] = str(stop_seen)
         env["FAKE_GRANDCHILD_FIFO"] = str(fifo)
+        env["GITHUB_STEP_SUMMARY"] = str(github_summary)
         wrapper = subprocess.Popen(
             [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
@@ -716,6 +750,7 @@ while True:
             stdout, stderr = wrapper.communicate(timeout=10)
             self.assertEqual(wrapper.returncode, 130, stdout + stderr)
             self.assertEqual((self.root / "coverage-summary.md").read_bytes(), outputs["coverage-summary.md"])
+            self.assertEqual(github_summary.read_text(encoding="utf-8"), "previous body\n")
             with load_script().output_root_lock(self.root):
                 pass
         finally:
