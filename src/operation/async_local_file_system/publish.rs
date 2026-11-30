@@ -1249,7 +1249,7 @@ mod relative_host_publish_tests {
     #[cfg(feature = "test-support")]
     #[test]
     fn test_temp_persist_after_install_failure_keeps_published_facts() {
-        use crate::test_support::install_test_fault_shared;
+        use crate::test_support::install_test_fault_shared_for_path;
 
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("published-before-sync-error");
@@ -1260,7 +1260,7 @@ mod relative_host_publish_tests {
             executor,
             Some(directory.path().to_path_buf()),
         );
-        let fault = install_test_fault_shared("temp-file-parent-sync").unwrap();
+        let fault = install_test_fault_shared_for_path("temp-file-parent-sync", &target).unwrap();
         let (mut persist, _, facts) = filesystem
             .submit_temp_lifecycle(
                 &manager,
@@ -1733,7 +1733,7 @@ mod relative_host_publish_tests {
         let filesystem = AsyncLocalFileSystem::new(
             crate::LocalFileSystem::rooted(directory.path()).unwrap(),
             executor,
-            Some(directory.path().to_path_buf()),
+            None,
         );
         let target = directory.path().join("indeterminate-tree");
         let fault = install_test_fault_shared_for_path("rooted-rename-indeterminate", &target).unwrap();
@@ -1742,7 +1742,7 @@ mod relative_host_publish_tests {
                 &manager,
                 Default::default(),
                 LocalStagedTreePublishRequest {
-                    parent: PathBuf::from("/"),
+                    parent: PathBuf::from("."),
                     name: "indeterminate-tree".into(),
                     stage_options: LocalTempDirectoryOptions::new(),
                     files: vec![LocalStagedTreeFile {

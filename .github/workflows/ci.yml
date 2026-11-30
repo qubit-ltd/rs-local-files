@@ -127,6 +127,8 @@ jobs:
       - name: Prepare local path dependencies
         run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Check locked source suites
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/rs-local-files-cargo-target
         run: ./.infra/project-ci-check.local.sh
       - name: Verify native case-sensitive Linux fixture volume
         if: runner.os == 'Linux'

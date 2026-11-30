@@ -1491,7 +1491,7 @@ fn synchronize_host_publication(
     created_parents: &[PathBuf],
     durability: LocalDurabilityRequirement,
 ) -> Result<bool> {
-    synchronize_destination(durability, || {
+    synchronize_destination(durability, target, || {
         crate::local::sync_parent_dir(source)?;
         crate::local::sync_parent_dir(target)?;
         for directory in created_parents.iter().rev() {
@@ -1522,7 +1522,7 @@ fn synchronize_rooted_publication(
     target: &LocalRelativePath,
     durability: LocalDurabilityRequirement,
 ) -> Result<bool> {
-    synchronize_destination(durability, || {
+    synchronize_destination(durability, target.as_path(), || {
         root.sync_parent(source)?;
         let mut current = target.as_path();
         loop {
@@ -1560,10 +1560,12 @@ fn synchronize_rooted_publication(
 /// failure when test support requests one.
 fn synchronize_destination(
     durability: LocalDurabilityRequirement,
+    _target: &Path,
     synchronize: impl FnOnce() -> Result<()>,
 ) -> Result<bool> {
     #[cfg(feature = "test-support")]
-    if durability != LocalDurabilityRequirement::NotRequired && crate::local::take_test_support("temp-file-parent-sync")
+    if durability != LocalDurabilityRequirement::NotRequired
+        && crate::local::take_test_support_for_path("temp-file-parent-sync", _target)
     {
         return Err(crate::local::test_fault_error());
     }
@@ -1815,7 +1817,10 @@ mod sync_identity_tests {
                 .write_vectored(&buffers)
                 .expect("vectored write should succeed")
         );
-        assert_eq!(directory.path(), temporary.creation_parent());
+        assert_eq!(
+            fs::canonicalize(directory.path()).expect("temporary directory should canonicalize"),
+            fs::canonicalize(temporary.creation_parent()).expect("creation parent should canonicalize")
+        );
         let outcome = temporary.persist(&target).expect("default persistence should succeed");
         assert_eq!(
             b"persist defaults",
