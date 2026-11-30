@@ -68,6 +68,35 @@ fn lock_documentation_consumer() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+fn shared_cargo_target_dir() -> std::path::PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR")
+        .map(std::path::PathBuf::from)
+        .expect("documentation consumers inherit the explicitly configured Cargo target")
+}
+
+#[test]
+fn test_ordinary_source_entry_runs_source_suites_without_package_validation() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let entry = fs::read_to_string(root.join(".infra/project-ci-check.local.sh"))
+        .expect("ordinary source entry is available");
+    assert!(entry.contains("lock check"), "ordinary source entry checks the lockfile");
+    for suite in ["build", "test", "doc"] {
+        assert!(
+            entry.contains(&format!("run --suite {suite}")),
+            "ordinary source entry includes the {suite} suite"
+        );
+    }
+    assert!(!entry.contains("package"), "ordinary source entry excludes package validation");
+
+    let workflow = fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .expect("source workflow is available");
+    assert!(workflow.contains("run: ./.infra/project-ci-check.local.sh"));
+    assert!(workflow.contains("ci-source-extra.sh"));
+    let package_workflow = fs::read_to_string(root.join(".github/workflows/release-package.yml"))
+        .expect("package validation has its independent workflow entry");
+    assert!(package_workflow.contains("name: Release package validation"));
+}
+
 #[test]
 fn test_readme_quick_start_runs_as_a_consumer() {
     let _guard = lock_documentation_consumer();
@@ -75,7 +104,7 @@ fn test_readme_quick_start_runs_as_a_consumer() {
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     for (index, (language, readme)) in [
         ("English", include_str!("../README.md")),
         ("中文", include_str!("../README.zh_CN.md")),
@@ -273,7 +302,7 @@ fn test_documented_conditional_write_runs_as_a_consumer_without_a_digest_feature
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
     let consumer_lock = consumer_lock::lock_with_parent_sources(CONSUMER_LOCK, &parent_lock);
     for (index, (language, guide)) in GUIDES.into_iter().enumerate() {
@@ -365,7 +394,7 @@ fn test_documented_failed_seal_cleanup_retains_owner_for_retry() {
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
     let consumer_lock = consumer_lock::lock_with_parent_sources(CONSUMER_LOCK, &parent_lock);
 
@@ -501,7 +530,7 @@ fn test_documented_inspection_cleanup_retains_owner_for_retry() {
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
     let consumer_lock = consumer_lock::lock_with_parent_sources(CONSUMER_LOCK, &parent_lock);
 
@@ -672,7 +701,7 @@ fn test_documented_tree_sync_compiles_with_introductory_dependencies() {
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
     let consumer_lock = consumer_lock::lock_with_parent_sources(INTRO_CONSUMER_LOCK, &parent_lock);
 
@@ -732,7 +761,7 @@ fn test_documented_async_reader_examples_execute_as_consumers() {
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
     let consumer_lock = consumer_lock::lock_with_parent_sources(ASYNC_WALKER_CONSUMER_LOCK, &parent_lock);
 
@@ -805,7 +834,7 @@ fn test_documented_async_reader_failure_executes_as_consumer() {
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
     let consumer_lock = consumer_lock::lock_with_parent_sources(ASYNC_WALKER_CONSUMER_LOCK, &parent_lock);
 
@@ -869,7 +898,7 @@ fn test_documented_async_walker_preserves_dual_failures_and_recovery() {
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
     let consumer_lock = consumer_lock::lock_with_parent_sources(ASYNC_WALKER_CONSUMER_LOCK, &parent_lock);
 
@@ -963,7 +992,7 @@ fn test_documented_readonly_stage_recovery_preserves_destination() {
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
     let consumer_lock = consumer_lock::lock_with_parent_sources(INTRO_CONSUMER_LOCK, &parent_lock);
 
@@ -1032,7 +1061,7 @@ fn test_documented_export_runs_twice_in_existing_output_directory() {
         .canonicalize()
         .expect("the tested crate path is canonicalized");
     let workspace = tempdir().expect("consumer workspace is created");
-    let target = workspace.path().join("target");
+    let target = shared_cargo_target_dir();
     let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
     let consumer_lock = consumer_lock::lock_with_parent_sources(INTRO_CONSUMER_LOCK, &parent_lock);
     let mut failures = Vec::new();

@@ -358,16 +358,19 @@ walk.
 
 ## Platform Scope
 
-The [source CI workflow](.github/workflows/ci.yml) defines current checks:
-FreeBSD compatibility checks run separately, while the reusable Rust CI workflow
-verifies Linux, Windows, and macOS. Its source verification routes through
-[`.infra/bin/ci-check.sh`](.infra/bin/ci-check.sh) and
-[`.infra/ci/ci.toml`](.infra/ci/ci.toml). Reproduce source verification locally with
-`./.infra/bin/ci-check.sh --only=verify`. The current workflow
-does not check out `rs-json` or `rs-redact`. Package validation runs separately
-through the [`release-package.yml` workflow](.github/workflows/release-package.yml),
-which is triggered by `workflow_dispatch`. Historical workflow behavior is
-revision-scoped. FreeBSD is temporarily unsupported: its current native checks cover
+The [source CI workflow](.github/workflows/ci.yml) prepares its pinned local
+path dependencies, then runs the ordinary locked source suites through
+`.infra/project-ci-check.local.sh`. That entry bootstraps the managed
+infrastructure hook, which runs lock, build, test, and documentation checks;
+the ordinary source selector does not run package validation. Reproduce those
+four suites locally with `./.infra/project-ci-check.local.sh` after preparing
+any required sibling checkout with
+`./.infra/bin/prepare-local-path-dependencies.sh`. The workflow also runs
+managed extra checks from `.infra/bin/ci-source-extra.sh` and platform-specific
+steps outside that entry. Package validation remains separate in the
+[`release-package.yml` workflow](.github/workflows/release-package.yml),
+triggered by `workflow_dispatch`. Historical workflow behavior is revision-scoped.
+FreeBSD is temporarily unsupported: its current native checks cover
 compilation and selected compatibility contracts, not the complete behavioral suite. See the detailed
 [FreeBSD compatibility status](doc/freebsd-compatibility.md). On Linux, CI
 cross-compiles Android `armv7-linux-androideabi`; this does not run Android

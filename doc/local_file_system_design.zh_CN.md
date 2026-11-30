@@ -1276,6 +1276,7 @@ pub enum LocalCopyFailureState {
 失败状态也包括 `with_create_parent()` 创建父目录产生的命名空间副作用。若本次操作创建了父目录后才失败，
 状态为 `PartiallyPublished`，即使目标仍不存在、复制条目统计为零。部分统计不计入这些辅助目录；库不会回滚它们，
 以免影响可能已开始使用它们的并发操作。若失败前没有创建父目录或更改目标条目，可以报告 `Unchanged`。
+若完整目标已发布后才发生失败，应保留更强的 `Published` 状态；原生结果无法确定目标状态时则报告 `Indeterminate`。
 
 ### 16.2 Failure 内容
 
@@ -2242,8 +2243,9 @@ backend 负责原生 I/O、发布操作、经 `CopyBudget` 扣减实际字节，
 也不展开通过 alias 可见的子项；特殊条目默认允许，只有显式拒绝规则才会失败。观测可检测已检查条目
 的 identity 变化，但不是抵御并发修改的原子快照。
 显式 expected entries、配置的 exact entries 和异步发布器生成的 manifest 按相对路径与条目类型匹配；
-多个输入集合冲突时返回 `InvalidOptions`，实际观测树不匹配时返回 `RequirementNotMet`。
-默认发布只检查 stage 根目录；显式传给 `verify_entries()` 的 expected slice 仍执行精确比较。
+异步发布始终生成并验证该 manifest，包括空 manifest。多个 manifest 冲突时返回 `InvalidOptions`；
+彼此一致的 manifest 与实际观测树不匹配时返回 `RequirementNotMet`。
+默认同步发布只检查 stage 根目录；显式传给 `verify_entries()` 的 expected slice 仍执行精确比较。
 
 ## 26. 验证策略
 
@@ -2447,15 +2449,17 @@ Host 和 Rooted 都会在创建目标 parent 前返回 `RequirementNotMet`。混
 不支持问题，以及 all-features 下 8 个 doctest 失败。FreeBSD 现标记为暂不支持；完整失败清单和调整后的原生检查见
 [FreeBSD 兼容性说明](freebsd-compatibility.zh_CN.md)。
 
-[当前源码 CI workflow](../.github/workflows/ci.yml) 会单独运行 FreeBSD 兼容性检查，并委托可复用的 Rust CI
-在 Linux、Windows 和 macOS 验证。源码验证由 [`.infra/ci/ci.toml`](../.infra/ci/ci.toml) 与
-[`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh) 配置；本地可运行
-`./.infra/bin/ci-check.sh --only=verify` 重现源码套件。历史 revision
+[当前源码 CI workflow](../.github/workflows/ci.yml) 会先准备固定版本的本地 path 依赖，再通过
+`.infra/project-ci-check.local.sh` 运行普通锁定源码套件。该入口会启动托管基础设施 hook，依次执行
+lock、build、test 和文档检查；普通源码选择器排除 package validation。需要准备同级源码时，先运行
+`./.infra/bin/prepare-local-path-dependencies.sh`，再用 `./.infra/project-ci-check.local.sh` 执行这四类检查。
+workflow 还会单独运行 `.infra/bin/ci-source-extra.sh` 中的托管附加检查和平台专属步骤。
+历史 revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca) 中，`conditional-write.yml` 只在 `windows-latest` 为 Windows rollback recovery contract check checkout
 `rs-json` 和 `rs-redact`；该测试命令只运行 `rs-local-files`。workflow 的其他步骤会另行准备跨仓库源码，
 checkout 使用 `ref: main`，没有固定同级仓库 revision。跨仓库源码集成检查在
 [`600c02062ec5b561f1520f8b9e711306c76f48c1`](https://github.com/qubit-ltd/rs-local-files/commit/600c02062ec5b561f1520f8b9e711306c76f48c1) 移除。revision
-[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1) 将 verify-only 检查路由到 lock、build、test 和文档套件；package validation 仅由 [`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行，触发方式为 `workflow_dispatch`。历史记录只适用于标注的 revision，当前行为以链接的 workflow 和脚本为准。Darwin ACL 与 Windows 安全观测/owner policy 仍按上表标为待验证；编译成功不能替代原生运行证据。
+[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1) 将 verify-only 检查路由到 lock、build、test 和文档套件。当前普通源码入口仍是 `./.infra/project-ci-check.local.sh`，包含 lock、build、test 和文档检查，不包含 package validation；workflow 托管的附加检查由 `.infra/bin/ci-source-extra.sh` 单独运行。package validation 仅由 [`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行（`workflow_dispatch`）。历史记录只适用于标注的 revision，当前行为以链接的 workflow 和脚本为准。Darwin ACL 与 Windows 安全观测/owner policy 仍按上表标为待验证；编译成功不能替代原生运行证据。
 
 ## 30. 暂存目录树同步与发布
 

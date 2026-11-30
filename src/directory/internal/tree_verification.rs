@@ -1070,12 +1070,38 @@ mod missing_path_tests {
     }
 
     #[test]
+    #[cfg(feature = "test-support")]
+    fn test_default_tree_validation_does_not_enter_entry_traversal() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let mut stage = rooted_staged_directory(fixture.path());
+        stage
+            .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
+            .expect("write staged file");
+        let _fault = crate::test_support::install_test_fault("walker-rooted-entry-resolution")
+            .expect("entry-resolution fault should install");
+
+        verify_tree(&stage, None, &LocalTreeValidationOptions::new())
+            .expect("unconstrained validation checks only the stage root");
+        assert!(
+            crate::local::take_test_support("walker-rooted-entry-resolution"),
+            "default root validation must not enter the walker"
+        );
+        drop(_fault);
+        stage.cleanup().expect("cleanup stage");
+    }
+
+    #[test]
     fn test_tree_validation_reports_unexpected_entries_and_kind_mismatches() {
         let fixture = tempfile::tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
             .expect("write staged file");
+
+        let empty_manifest_error = verify_tree(&stage, Some(&[]), &LocalTreeValidationOptions::new())
+            .expect_err("an empty exact manifest must still be compared with observed entries");
+        assert_eq!(crate::LocalFileErrorKind::RequirementNotMet, empty_manifest_error.kind());
+        assert_eq!(Some("unexpected tree entry"), empty_manifest_error.reason());
 
         let unexpected =
             LocalTreeEntry::new(Path::new("other").to_path_buf(), LocalFileKind::File).expect("expected entry");

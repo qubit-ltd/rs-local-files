@@ -766,9 +766,9 @@ fn inspect_access(root: &std::path::Path) -> Result<(), Box<dyn std::error::Erro
 
 发布时使用默认 validation options，只会检查 stage 根目录，不会递归检查其中的条目。
 即使 options 保持默认值，显式传给 `verify_entries()` 的 expected slice 仍会触发精确集合比较。
-配置的 exact set 和异步发布器生成的 manifest 也都是精确集合；多个集合同时提供时，必须按相对路径
-和条目类型完全一致，否则返回 `InvalidOptions`。这些输入彼此一致、但实际观测到的树不同，则返回
-`RequirementNotMet`。
+配置的 exact set 和异步发布器生成的 manifest 也都是精确集合。异步发布始终会生成并验证 manifest，
+即使文件列表为空也一样。多个 manifest 同时提供时，必须按相对路径和条目类型完全一致；manifest 彼此冲突时
+返回 `InvalidOptions`。manifest 相互一致但实际观测到的树不同，则返回 `RequirementNotMet`。
 `publish_new()` 只有在默认设置下（无验证、`file_sync = NotRequired`、保留访问策略且不配置 owner policy）才不会递归扫描。
 配置验证会遍历完整树；`file_sync` 设为 `Preferred` 或 `Required` 时会按所选限制遍历普通文件，`NotRequired` 跳过此阶段。
 `sync_tree_with_options()` 会单独遍历完整目录树，同步文件、目录、stage 根目录和创建它的 parent。访问策略也会遍历待修改条目；
@@ -1137,7 +1137,8 @@ deadline 是协作式的，不能中断已经开始的原生操作。
 如果后续步骤失败，这些辅助目录会保留；它们不代表目标内容已经发布。若本次复制创建了父目录后才失败，
 状态为 `PartiallyPublished`，即使目标仍不存在、复制条目计数为零。创建父目录属于命名空间副作用，
 `partial_stats()` 不会统计它。若没有创建父目录且目标条目未变化，`Unchanged` 才仍可能准确。库不会自动删除
-这些目录，因为其他并发操作可能已经开始使用它们。
+这些目录，因为其他并发操作可能已经开始使用它们。若完整目标在后续失败前已经发布，应保留 `Published`；
+原生操作结果无法确认目标状态时则使用 `Indeterminate`。
 
 ### 复制源模式
 
@@ -2027,12 +2028,14 @@ Rooted metadata 等操作对不含链接的普通路径使用一个私有的解�
 
 CI 配置了 Linux、Windows 和 macOS 运行时测试；具体修改的验证状态以实际 CI 结果为准。当前配置见
 [源码 CI workflow](../.github/workflows/ci.yml)、[`.infra/ci/ci.toml`](../.infra/ci/ci.toml) 和
-[`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh)。本地可用
-`./.infra/bin/ci-check.sh --only=verify` 重现源码验证。历史 `conditional-write.yml` workflow 在 revision
+[`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh)。本地可先用
+`./.infra/bin/prepare-local-path-dependencies.sh` 准备所需源码，再运行
+`./.infra/project-ci-check.local.sh` 执行 lock、build、test 和文档检查；普通源码选择器不包含 package validation。
+workflow 还会通过 `.infra/bin/ci-source-extra.sh` 运行托管附加检查，并执行平台专属步骤。历史 `conditional-write.yml` workflow 在 revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca) 中只在 `windows-latest` 为 Windows rollback recovery contract check checkout `rs-json` 和 `rs-redact`；该测试命令只运行本 crate。其他 workflow 步骤会单独准备跨仓库源码，checkout 使用浮动的 `ref: main`，没有固定同级仓库 revision。
 跨仓库源码集成检查在
 [`600c02062ec5b561f1520f8b9e711306c76f48c1`](https://github.com/qubit-ltd/rs-local-files/commit/600c02062ec5b561f1520f8b9e711306c76f48c1) 移除；revision
-[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1) 将 verify-only 检查路由到 lock、build、test 和文档套件。package validation 仅由 [`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行，触发方式为 `workflow_dispatch`。历史行为只适用于注明的 revision，当前以链接的 workflow 为准。
+[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1) 将 verify-only 检查路由到 lock、build、test 和文档套件。当前普通源码入口是 `./.infra/project-ci-check.local.sh`，会依次运行 lock、build、test 和文档检查，并排除 package validation；workflow 托管的附加检查由 `.infra/bin/ci-source-extra.sh` 单独执行。package validation 仍仅由 [`release-package.yml` workflow](../.github/workflows/release-package.yml) 负责（`workflow_dispatch`）。历史行为只适用于注明的 revision，当前以链接的 workflow 和脚本为准。
 FreeBSD 暂不支持；原生 workflow 只做编译和少量合同检查，不运行完整行为套件。详细失败 API 和用例见[兼容性说明](freebsd-compatibility.zh_CN.md)。
 Linux CI 会交叉检查 Android `armv7-linux-androideabi` 目标。具备原生 Android shell 和可写 `TMPDIR` 时，有限套件运行结构化错误测试以及
 `error_tests` 和 `io_reader_contract_tests`；这些检查不构成 Android 通用运行时或协议支持声明。暂存清理及 LF-10 sealed 清理已有 Windows Server 2025 NTFS 历史原生结果，revision 为

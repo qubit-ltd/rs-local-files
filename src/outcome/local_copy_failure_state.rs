@@ -24,6 +24,9 @@
 /// Observer counts describe completed copy entries; they do not count helper
 /// parent creation, so a partial state can accompany zero copied files or
 /// directories.
+/// A later failure does not weaken stronger evidence: a complete destination
+/// remains [`Published`](Self::Published), while an unresolved native result
+/// remains [`Indeterminate`](Self::Indeterminate).
 ///
 /// # Examples
 ///

@@ -262,13 +262,14 @@ Host 目录复制预检可能跟随已有的最终目标链接来判断重叠。
 
 ## 平台范围
 
-[当前源码 CI workflow](.github/workflows/ci.yml) 定义验证流程：FreeBSD 兼容性检查单独运行，
-可复用的 Rust CI workflow 在 Linux、Windows 和 macOS 执行验证。源码验证由
-[`.infra/bin/ci-check.sh`](.infra/bin/ci-check.sh) 和 [`.infra/ci/ci.toml`](.infra/ci/ci.toml) 配置。
-本地可运行 `./.infra/bin/ci-check.sh --only=verify`。当前 workflow 不会 checkout
-`rs-json` 或 `rs-redact`。package validation 单独由
-[`release-package.yml` workflow](.github/workflows/release-package.yml) 执行，触发方式是 `workflow_dispatch`。
-历史 workflow 行为仅适用于对应 revision，详见设计文档的历史说明。
+[当前源码 CI workflow](.github/workflows/ci.yml) 会先准备固定版本的本地 path 依赖，再通过
+`.infra/project-ci-check.local.sh` 运行普通源码套件。该入口会启动托管基础设施 hook，依次执行
+lock、build、test 和文档检查；普通源码选择器不包含 package validation。准备好所需的同级仓库后，
+本地运行 `./.infra/project-ci-check.local.sh` 即可执行这四类检查；需要准备依赖时使用
+`./.infra/bin/prepare-local-path-dependencies.sh`。workflow 还会通过
+`.infra/bin/ci-source-extra.sh` 运行托管附加检查，并执行各平台专属步骤，这些不属于上述本地入口。
+package validation 仍由独立的 [`release-package.yml` workflow](.github/workflows/release-package.yml)
+负责，触发方式为 `workflow_dispatch`。历史 workflow 行为仅适用于对应 revision，详见设计文档。
 FreeBSD 暂不支持：当前原生检查只覆盖编译和少量兼容性合同，不运行完整行为测试套件。
 Linux 上的 CI 会交叉编译 Android `armv7-linux-androideabi`，不运行 Android 代码。只有具备原生 Android shell
 和可写临时目录时，才会运行独立且范围有限的 Android 原生测试套件。两类检查的配置见

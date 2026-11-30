@@ -1101,7 +1101,9 @@ the operation created a parent and later fails, it reports
 statistics are zero. Those helper directories are not counted by partial
 statistics and are not rolled back because concurrent operations may already
 use them. A failure before any parent or destination entry changes can report
-`Unchanged`.
+`Unchanged`. If the complete target was published before a later failure,
+`Published` remains the stronger fact; when native results cannot establish the
+target state, report `Indeterminate`.
 
 Tree-copy preparation can remove an incompatible destination before installing
 replacement entries. A later failure reports `PartiallyPublished` when that
@@ -1968,11 +1970,12 @@ into alias children. Special entries are allowed unless explicitly rejected.
 Tree observations detect identity changes at checked entries, but are not an
 atomic snapshot against concurrent mutation. Explicit expected entries,
 configured exact entries, and an async publisher's generated manifest match by
-relative path and entry kind. Conflicting supplied manifests return
-`InvalidOptions`; a mismatch with the observed tree returns
-`RequirementNotMet`. Default publication checks only the stage root, while an
-explicit expected slice passed to `verify_entries()` still performs exact
-comparison.
+relative path and entry kind. Async publication always generates and validates
+that manifest, including an empty one. Conflicting supplied manifests return
+`InvalidOptions`; a mismatch between agreeing manifests and the observed tree
+returns `RequirementNotMet`. Default synchronous publication checks only the
+stage root, while an explicit expected slice passed to `verify_entries()` still
+performs exact comparison.
 
 ### Temporary failure adaptation
 
@@ -2352,12 +2355,16 @@ well as eight all-features doctest failures. FreeBSD is now temporarily
 unsupported; the failure inventory and revised native checks are recorded in
 the [FreeBSD compatibility report](freebsd-compatibility.md).
 
-The [current source CI workflow](../.github/workflows/ci.yml) runs separate
-FreeBSD compatibility checks and delegates reusable Rust CI for Linux, Windows,
-and macOS. Source verification uses [`.infra/ci/ci.toml`](../.infra/ci/ci.toml)
-and [`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh); run
-`./.infra/bin/ci-check.sh --only=verify` to reproduce the
-source suite locally. At historical revision
+The [current source CI workflow](../.github/workflows/ci.yml) prepares pinned
+local path dependencies and runs the ordinary locked source suites through
+`.infra/project-ci-check.local.sh`. That entry bootstraps the managed
+infrastructure hook, which runs lock, build, test, and documentation checks;
+the ordinary source selector excludes package validation. After preparing any
+required sibling checkout with
+`./.infra/bin/prepare-local-path-dependencies.sh`, run
+`./.infra/project-ci-check.local.sh` locally to execute those suites. CI also
+runs managed extra checks from `.infra/bin/ci-source-extra.sh` and platform
+specific steps outside this entry. At historical revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca), the `conditional-write.yml` workflow checked out
 `rs-json` and `rs-redact` only on `windows-latest` for the Windows rollback
 recovery contract check; that test command ran only `rs-local-files`. Its other
@@ -2365,7 +2372,7 @@ steps separately prepared cross-repository sources. The workflow used
 `ref: main`, so it did not pin sibling revisions. Cross-repository
 source integration checks were removed at
 [`600c02062ec5b561f1520f8b9e711306c76f48c1`](https://github.com/qubit-ltd/rs-local-files/commit/600c02062ec5b561f1520f8b9e711306c76f48c1). Revision
-[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1) routed verify-only checks through lock, build, test, and documentation suites. Package validation runs only from the [`release-package.yml` workflow](../.github/workflows/release-package.yml), triggered by `workflow_dispatch`. Historical notes apply only to their named revisions; current behavior is defined by the linked workflow and scripts. Native Darwin ACL interpretation and Windows security/owner-policy results remain blocked as listed above; compile-only evidence is not runtime evidence.
+[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1) routed verify-only checks through lock, build, test, and documentation suites. The current ordinary source entry remains `./.infra/project-ci-check.local.sh` and excludes package validation; workflow-managed extra checks run separately from `.infra/bin/ci-source-extra.sh`. Package validation runs only from the [`release-package.yml` workflow](../.github/workflows/release-package.yml), triggered by `workflow_dispatch`. Historical notes apply only to their named revisions; current behavior is defined by the linked workflow and scripts. Native Darwin ACL interpretation and Windows security/owner-policy results remain blocked as listed above; compile-only evidence is not runtime evidence.
 
 ## 30. Staged Tree Synchronization and Publication
 

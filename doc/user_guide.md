@@ -935,10 +935,11 @@ With default validation options, publication checks the stage root without
 recursively walking its entries. An explicit expected slice passed to
 `verify_entries()` always requests exact comparison, including when options
 use defaults. A configured exact set and an async publisher's generated
-manifest are also exact sets. When multiple sets are supplied, their relative
-paths and entry kinds must match; conflicting inputs return `InvalidOptions`.
-If the inputs agree but the observed tree differs, validation returns
-`RequirementNotMet`.
+manifest are also exact sets. Async publication always generates and validates
+its manifest, including for an empty file list. When multiple sets are
+supplied, their relative paths and entry kinds must match; conflicting
+manifests return `InvalidOptions`. If the manifests agree but the observed
+tree differs, validation returns `RequirementNotMet`.
 
 `publish_new()` avoids a recursive scan with its defaults: no validation,
 `file_sync = NotRequired`, preserved access, and no owner policy. Validation
@@ -1409,7 +1410,9 @@ opening the source and publishing the requested destination. If a later step
 fails, those helper directories remain. The library leaves them in place
 because another operation may already be using them. If this copy created a
 parent before failing, its state is `PartiallyPublished` even when the target
-is missing and copied-entry counts are zero. Parent creation is a namespace
+itself is still absent and copied-entry counts are zero. A complete destination
+already published before a later failure remains `Published`; an unresolved
+native result remains `Indeterminate`. Parent creation is a namespace
 side effect and is not counted by `partial_stats()`; if no parent was created
 and no destination entry changed, `Unchanged` can still be correct.
 
@@ -2577,14 +2580,19 @@ configuration in caller code.
 
 ## Tests and performance baselines
 
-The [current source CI workflow](../.github/workflows/ci.yml) runs FreeBSD
-compatibility checks and delegates reusable Rust CI for Linux, Windows, and
-macOS. Source verification is configured in [`.infra/ci/ci.toml`](../.infra/ci/ci.toml)
-and routed by [`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh); reproduce
-the source suite locally with `./.infra/bin/ci-check.sh --only=verify`. At historical revision
+The [current source CI workflow](../.github/workflows/ci.yml) prepares pinned
+local path dependencies and runs the ordinary locked source suites through
+`.infra/project-ci-check.local.sh`. That entry bootstraps the managed
+infrastructure hook, which runs lock, build, test, and documentation checks;
+the ordinary source selector excludes package validation. After preparing any
+required sibling checkout with
+`./.infra/bin/prepare-local-path-dependencies.sh`, run
+`./.infra/project-ci-check.local.sh` locally to execute those suites. CI also
+runs managed extra checks from `.infra/bin/ci-source-extra.sh` and platform
+specific steps outside this entry. At historical revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca), the `conditional-write.yml` workflow checked out `rs-json` and `rs-redact` only on `windows-latest` for its Windows rollback recovery contract check; that test command ran only `rs-local-files`. Other workflow steps separately prepared cross-repository sources, and the checkout used floating `ref: main`. Cross-repository source integration checks were removed
 at [`600c02062ec5b561f1520f8b9e711306c76f48c1`](https://github.com/qubit-ltd/rs-local-files/commit/600c02062ec5b561f1520f8b9e711306c76f48c1). At
-[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1), verify-only checks were routed through lock, build, test, and documentation suites. Package validation runs only from the [`release-package.yml` workflow](../.github/workflows/release-package.yml), which is triggered by `workflow_dispatch`. These historical facts apply only to their named revisions; current behavior is defined by the linked workflow and scripts.
+[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1), verify-only checks were routed through lock, build, test, and documentation suites. The current ordinary source entry remains `./.infra/project-ci-check.local.sh` and excludes package validation; workflow-managed extra checks run separately from `.infra/bin/ci-source-extra.sh`. Package validation runs only from the [`release-package.yml` workflow](../.github/workflows/release-package.yml), triggered by `workflow_dispatch`. Historical facts apply only to their named revisions; current behavior is defined by the linked workflow and scripts.
 
 Registry dependencies are resolved with versions and checksums in `Cargo.lock`.
 This crate's CI validates this crate's own package and does not run downstream
