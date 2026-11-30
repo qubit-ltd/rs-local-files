@@ -100,7 +100,13 @@ pub(crate) fn copy_file_with_options(
             dst,
             stats,
         )?;
-        if same_native_entry(&source_metadata, destination_metadata, src, dst) {
+        if with_copy_context(
+            same_native_entry(&source_metadata, destination_metadata, src, dst),
+            LocalCopyDirStage::PrepareDestination,
+            src,
+            dst,
+            stats,
+        )? {
             return Err(copy_dir_error(
                 LocalCopyDirStage::PrepareDestination,
                 src,
@@ -234,23 +240,28 @@ pub(super) fn same_native_entry(
     _right: &std::fs::Metadata,
     _left_path: &Path,
     _right_path: &Path,
-) -> bool {
+) -> std::io::Result<bool> {
+    #[cfg(test)]
+    crate::tests::native_io_fault_tests::check(crate::tests::native_io_fault_tests::NativeIoPoint::HostTreeEntryIdentity)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        _left.dev() == _right.dev() && _left.ino() == _right.ino()
+        Ok(_left.dev() == _right.dev() && _left.ino() == _right.ino())
     }
     #[cfg(windows)]
     {
-        windows_entry_identity(_left_path)
-            .ok()
-            .zip(windows_entry_identity(_right_path).ok())
-            .is_some_and(|(left_identity, right_identity)| left_identity == right_identity)
+        let left_identity = windows_entry_identity(_left_path)?;
+        let right_identity = match windows_entry_identity(_right_path) {
+            Ok(identity) => identity,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        Ok(left_identity == right_identity)
     }
     #[cfg(not(any(unix, windows)))]
     {
         let _ = (_left, _right);
-        false
+        Ok(false)
     }
 }
 
@@ -267,9 +278,9 @@ pub(super) fn same_native_entry(
 ///
 /// # Errors
 ///
-/// Returns an I/O error when the entry cannot be opened or inspected. The
-/// caller treats unavailable identity as unknown, matching the prior optional
-/// metadata identity behavior.
+/// Returns an I/O error when the entry cannot be opened or inspected. A
+/// destination that disappeared after metadata inspection is treated as a
+/// distinct entry so normal race reconciliation can proceed.
 #[cfg(windows)]
 fn windows_entry_identity(path: &Path) -> std::io::Result<(u32, u64)> {
     use std::fs::File;
@@ -376,7 +387,13 @@ pub(crate) fn copy_symlink_with_options(
             dst,
             stats,
         )?;
-        if same_native_entry(&source_metadata, destination_metadata, src, dst) {
+        if with_copy_context(
+            same_native_entry(&source_metadata, destination_metadata, src, dst),
+            LocalCopyDirStage::PrepareDestination,
+            src,
+            dst,
+            stats,
+        )? {
             return Err(copy_dir_error(
                 LocalCopyDirStage::PrepareDestination,
                 src,
@@ -610,6 +627,38 @@ mod symlink_source_read_tests {
                 std::fs::read(&destination).expect("destination retained").as_slice()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod destination_identity_failure_tests {
+    use crate::LocalCopyOptions;
+    use crate::LocalFileSystem;
+    use crate::tests::native_io_fault_tests::NativeIoFaultGuard;
+    use crate::tests::native_io_fault_tests::NativeIoPoint;
+
+    #[test]
+    fn test_host_tree_destination_identity_failure_keeps_cause_and_coordinates() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let source = fixture.path().join("source");
+        let target = fixture.path().join("target");
+        std::fs::create_dir(&source).expect("source tree");
+        std::fs::create_dir(&target).expect("destination tree");
+        std::fs::write(source.join("item"), b"source").expect("source item");
+        std::fs::write(target.join("item"), b"existing").expect("destination item");
+        let fault = NativeIoFaultGuard::fail_on(NativeIoPoint::HostTreeEntryIdentity, 1);
+
+        let failure = LocalFileSystem::host()
+            .expect("host filesystem")
+            .copy_with_options(&source, &target, &LocalCopyOptions::new().with_tree_source())
+            .expect_err("destination identity probe failure must propagate");
+
+        assert!(fault.fired());
+        assert_eq!(Some(source.join("item").as_path()), failure.failed_source_path());
+        assert_eq!(Some(target.join("item").as_path()), failure.failed_target_path());
+        assert_eq!(std::io::ErrorKind::Other, failure.error().io_error_kind());
+        assert!(failure.error().to_string().contains("injected native I/O contract failure"));
+        assert_eq!(b"existing", std::fs::read(target.join("item")).unwrap().as_slice());
     }
 }
 

@@ -199,6 +199,10 @@ impl RootedLocalFileSystem {
         budget
             .check_deadline()
             .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
+        if directory {
+            reject_rooted_copy_identity_overlap(&self.root, &source_path, &target_path, target_is_directory, &budget)
+                .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
+        }
         let destination_action = crate::local::decide_copy_destination(
             directory,
             target_metadata
@@ -234,10 +238,6 @@ impl RootedLocalFileSystem {
                     .with_path(source.to_path_buf())
                     .with_target(target.to_path_buf()),
             ));
-        }
-        if directory {
-            reject_rooted_copy_identity_overlap(&self.root, &source_path, &target_path, target_is_directory, &budget)
-                .map_err(|error| copy_failure_unchanged(rooted_io_error(LocalFileOperation::Copy, target, error)))?;
         }
         if crate::local::copy_file_replace_requires_atomicity(
             directory,
