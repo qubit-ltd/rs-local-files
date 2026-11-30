@@ -14,8 +14,10 @@ use tempfile::tempdir;
 
 mod support {
     pub(crate) mod consumer_lock;
+    pub(crate) mod consumer_target;
 }
 use support::consumer_lock;
+use support::consumer_target;
 
 fn copy_fixture(source: &Path, destination: &Path) {
     fs::create_dir_all(destination).expect("consumer directory should be created");
@@ -56,7 +58,10 @@ fn test_tree_publish_outcome_must_use_in_external_consumer() {
     let reviewed_lock =
         consumer_lock::lock_with_parent_sources(include_str!("fixtures/tree_outcome_lint/Cargo.lock"), &parent_lock);
     fs::write(&lock, &reviewed_lock).expect("reviewed consumer lock should be written");
-    let target = temporary.path().join("target");
+    let target = consumer_target::select_cargo_target_dir(
+        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        &temporary.path().join("target"),
+    );
 
     let accepted = Command::new("cargo")
         .current_dir(temporary.path())

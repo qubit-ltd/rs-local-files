@@ -114,6 +114,19 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
             self.assertIn(f"run --suite {suite}", project_hook)
         self.assertNotIn("--suite package", project_hook)
 
+    def test_ordinary_source_entry_runs_source_suites_without_package_validation(self):
+        entry = (ROOT / ".infra/project-ci-check.local.sh").read_text(encoding="utf-8")
+        self.assertIn("lock check", entry)
+        for suite in ("build", "test", "doc"):
+            self.assertIn(f"run --suite {suite}", entry)
+        self.assertNotIn("package", entry)
+
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("run: ./.infra/project-ci-check.local.sh", workflow)
+        self.assertIn("ci-source-extra.sh", workflow)
+        package_workflow = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn("name: Release package validation", package_workflow)
+
 
 if __name__ == "__main__":
     unittest.main()
