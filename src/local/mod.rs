@@ -34,6 +34,8 @@ pub(crate) use internal::test_support::is_enabled_for_path as test_support_enabl
 #[cfg(feature = "test-support")]
 pub(crate) use internal::test_support::take as take_test_support;
 #[cfg(feature = "test-support")]
+pub(crate) use internal::test_support::take_for_path as take_test_support_for_path;
+#[cfg(feature = "test-support")]
 pub(crate) use internal::test_support::take_on_nth as take_test_support_on_nth;
 #[cfg(feature = "test-support")]
 pub(crate) use internal::test_support::take_repeated as take_repeated_test_support;

@@ -143,7 +143,8 @@ pub struct LocalTempFile {
     /// Whether dropping this wrapper should attempt cleanup. Cleanup anchors
     /// disable this while remaining explicitly cleanable.
     cleanup_on_drop: bool,
-    /// Executor quota retained while this independently owned file handle lives.
+    /// Executor quota retained while this independently owned file handle
+    /// lives.
     #[cfg(feature = "async")]
     handle_quota: Option<std::sync::Arc<dyn Send + Sync>>,
 }
@@ -272,6 +273,11 @@ impl LocalTempFile {
     }
 
     /// Retains an executor quota with this native file owner.
+    ///
+    /// # Parameters
+    ///
+    /// * `quota` is the shared token that keeps the executor's handle charge
+    ///   alive with this owner.
     #[cfg(feature = "async")]
     pub(crate) fn retain_handle_quota(&mut self, quota: std::sync::Arc<dyn Send + Sync>) {
         self.handle_quota = Some(quota);
@@ -1027,7 +1033,7 @@ impl LocalTempFile {
                     });
                 }
             };
-            let result = match super::internal::persist_install_fault() {
+            let result = match super::internal::persist_install_fault(&namespace_target) {
                 Some(error) => Err(error),
                 None if options.overwrites() => crate::local::replace_file(&self.core.path, &target),
                 None => crate::local::move_file_without_replacing(&self.core.path, &target),
@@ -1135,7 +1141,7 @@ impl LocalTempFile {
                 });
             }
         };
-        let result = match super::internal::persist_install_fault() {
+        let result = match super::internal::persist_install_fault(&namespace_target) {
             Some(error) => Err(error),
             None if options.overwrites() => rooted.root.rename(&source, &destination),
             None => rooted.root.rename_without_replacing(&source, &destination),
@@ -1688,6 +1694,7 @@ fn sync_identity_error() -> Error {
 mod sync_identity_tests {
     use std::ffi::CString;
     use std::fs;
+    use std::io::IoSlice;
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::FileTypeExt;
     use std::path::Path;
@@ -1787,6 +1794,46 @@ mod sync_identity_tests {
                         .as_slice(),
                 );
             }
+        }
+
+        let directory = tempfile::tempdir().expect("private parent should be created");
+        let filesystem = LocalFileSystem::host().expect("host filesystem should open");
+        let target = directory.path().join("persist-default-options");
+        let mut temporary = filesystem
+            .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(directory.path()))
+            .expect("temporary source should be created");
+        let debug = format!("{temporary:?}");
+        assert!(debug.contains("LocalTempFile"));
+        assert!(
+            !debug.contains(directory.path().to_string_lossy().as_ref()),
+            "temporary file debug output must redact its native parent path"
+        );
+        let buffers = [IoSlice::new(b"persist "), IoSlice::new(b"defaults")];
+        assert_eq!(
+            16,
+            temporary
+                .write_vectored(&buffers)
+                .expect("vectored write should succeed")
+        );
+        assert_eq!(directory.path(), temporary.creation_parent());
+        let outcome = temporary.persist(&target).expect("default persistence should succeed");
+        assert_eq!(
+            b"persist defaults",
+            fs::read(target).expect("published file").as_slice()
+        );
+        drop(outcome);
+
+        #[cfg(feature = "async")]
+        {
+            let mut owner = filesystem
+                .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(directory.path()))
+                .expect("quota owner should be created");
+            let quota = std::sync::Arc::new(());
+            let retained = std::sync::Arc::downgrade(&quota);
+            owner.retain_handle_quota(quota);
+            assert_eq!(1, retained.strong_count());
+            drop(owner);
+            assert!(retained.upgrade().is_none());
         }
     }
 

@@ -11,8 +11,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 #[cfg(test)]
-static ASYNC_NATIVE_STAGE_OBSERVATION_FAULT: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static ASYNC_NATIVE_STAGE_OBSERVATION_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 use std::sync::MutexGuard;
 
 use qubit_io::Output;
@@ -553,8 +552,7 @@ impl AsyncLocalFileSystem {
                 // Async publication requires direct children. Validate all
                 // paths before opening the destination parent or creating a stage.
                 let invalid_path = request.files.iter().find(|file| {
-                    crate::LocalRelativePath::new(file.path.as_path()).is_err()
-                        || file.path.components().count() != 1
+                    crate::LocalRelativePath::new(file.path.as_path()).is_err() || file.path.components().count() != 1
                 });
                 if let Some(file) = invalid_path {
                     shrink_staged_handle_quota(&handle_quota, 0);
@@ -565,9 +563,14 @@ impl AsyncLocalFileSystem {
                     )
                     .with_path(file.path.clone());
                     let error = crate::directory::LocalTreeCreateError::new(
-                        cause, None, Vec::new(), crate::LocalTreeMutationState::NotStarted,
+                        cause,
+                        None,
+                        Vec::new(),
+                        crate::LocalTreeMutationState::NotStarted,
                     );
-                    let empty = executor.reserve_disk(0).expect("zero-byte disk reservation is available");
+                    let empty = executor
+                        .reserve_disk(0)
+                        .expect("zero-byte disk reservation is available");
                     let zero = LocalStagedTreeDiskReservation(Arc::new(empty));
                     return OperationOutcome::Failed(LocalStagedTreePublishError::Create(
                         LocalStagedTreeReservedError::new(error, zero),
@@ -587,11 +590,8 @@ impl AsyncLocalFileSystem {
                     }
                 };
                 let mut request = request;
-                let stage_options = std::mem::replace(
-                    &mut request.stage_options,
-                    crate::options::LocalTempDirectoryOptions::new(),
-                )
-                .with_privacy(crate::policy::LocalPrivacyRequirement::Required);
+                let stage_options = std::mem::take(&mut request.stage_options)
+                    .with_privacy(crate::policy::LocalPrivacyRequirement::Required);
                 let mut stage = match parent.create_staged_directory(&stage_options) {
                     Ok(stage) => stage,
                     Err(mut error) => {
@@ -618,9 +618,8 @@ impl AsyncLocalFileSystem {
                         match crate::directory::LocalTreeEntry::new(file.path.clone(), crate::LocalFileKind::File) {
                             Ok(entry) => entry,
                             Err(mut cause) => {
-                                let retained = 2_usize.saturating_add(
-                                    cause.retain_recovery_handle_quota(handle_quota.clone()),
-                                );
+                                let retained =
+                                    2_usize.saturating_add(cause.retain_recovery_handle_quota(handle_quota.clone()));
                                 shrink_staged_handle_quota(&handle_quota, retained);
                                 return OperationOutcome::Failed(LocalStagedTreePublishError::Write {
                                     cause,
@@ -644,9 +643,7 @@ impl AsyncLocalFileSystem {
                     #[cfg(test)]
                     drop(_native_observation_fault);
                     if let Err(mut cause) = write_result {
-                        let retained = 2_usize.saturating_add(
-                            cause.retain_recovery_handle_quota(handle_quota.clone()),
-                        );
+                        let retained = 2_usize.saturating_add(cause.retain_recovery_handle_quota(handle_quota.clone()));
                         shrink_staged_handle_quota(&handle_quota, retained);
                         if matches!(
                             cause.effect_state(),
@@ -655,9 +652,7 @@ impl AsyncLocalFileSystem {
                                     | crate::error::LocalFileEffectState::Applied
                             )
                         ) {
-                            let bytes = if cause.effect_state()
-                                == Some(crate::error::LocalFileEffectState::Applied)
-                            {
+                            let bytes = if cause.effect_state() == Some(crate::error::LocalFileEffectState::Applied) {
                                 file.bytes.len() as u64
                             } else {
                                 0
@@ -681,11 +676,7 @@ impl AsyncLocalFileSystem {
                     );
                     expected.push(entry);
                 }
-                let publish_options = std::mem::replace(
-                    &mut request.publish_options,
-                    crate::options::LocalTreePublishOptions::new(),
-                )
-                .with_generated_entries(expected);
+                let publish_options = std::mem::take(&mut request.publish_options).with_generated_entries(expected);
                 if let Some(stop) = stop_report(scope) {
                     return match stage.cleanup() {
                         Ok(()) => OperationOutcome::Stopped(stop),
@@ -1143,6 +1134,24 @@ mod relative_host_publish_tests {
         assert!(executor.reserve_handles(5).is_some());
     }
 
+    #[test]
+    fn test_staged_publish_quota_shrink_recovers_poisoned_mutex() {
+        let pool = Arc::new(crate::operation::internal::permits::PermitPool::new(4));
+        let quota = Arc::new(Mutex::new(pool.try_acquire(4).expect("reserve staged handles")));
+        let quota_to_poison = Arc::clone(&quota);
+        let poison = std::thread::spawn(move || {
+            let _guard = quota_to_poison.lock().expect("quota mutex starts healthy");
+            panic!("simulate a worker panic while holding the staged quota");
+        });
+        assert!(poison.join().is_err(), "the worker panic poisons the quota mutex");
+        assert_eq!(4, pool.used());
+
+        super::shrink_staged_handle_quota(&quota, 1);
+        assert_eq!(1, pool.used(), "only handles retained for recovery stay charged");
+        drop(quota);
+        assert_eq!(0, pool.used(), "dropping the reservation releases its remainder");
+    }
+
     fn create_temp_file_access(
         manager: &OperationManager,
         root: &std::path::Path,
@@ -1260,9 +1269,8 @@ mod relative_host_publish_tests {
                     access,
                     command: LocalTempLifecycleCommand::Persist {
                         target: target.clone(),
-                        options: LocalPersistOptions::new().with_durability(
-                            crate::policy::LocalDurabilityRequirement::Required,
-                        ),
+                        options: LocalPersistOptions::new()
+                            .with_durability(crate::policy::LocalDurabilityRequirement::Required),
                     },
                 },
             )
@@ -1280,7 +1288,7 @@ mod relative_host_publish_tests {
         assert_eq!(snapshot.modified_count, 1);
         assert_eq!(snapshot.publication, LocalPublicationState::Published);
         assert_eq!(snapshot.durability, crate::operation::LocalDurabilityState::Failed);
-        let settlement = persist.snapshot().settlement.unwrap();
+        let settlement = block_on(persist.wait_settlement());
         assert_eq!(settlement.effects.len(), 1);
         assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
     }
@@ -1288,46 +1296,52 @@ mod relative_host_publish_tests {
     #[cfg(feature = "test-support")]
     #[test]
     fn test_temp_persist_indeterminate_keeps_only_unknown_facts() {
-        use crate::test_support::install_test_fault_shared;
+        use crate::operation::publish::LocalTempPersistFailure;
+        use crate::test_support::install_test_fault_shared_for_path;
 
         let directory = tempfile::tempdir().unwrap();
         let target = directory.path().join("indeterminate-install");
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let (access, executor) = create_temp_file_access(&manager, directory.path());
-        let filesystem = AsyncLocalFileSystem::new(
-            crate::LocalFileSystem::host().unwrap(),
-            executor,
-            Some(directory.path().to_path_buf()),
-        );
-        let fault = install_test_fault_shared("temp-persist-install-indeterminate").unwrap();
-        let (mut persist, _, facts) = filesystem
-            .submit_temp_lifecycle(
-                &manager,
-                Default::default(),
-                LocalTempLifecycleRequest {
-                    access,
-                    command: LocalTempLifecycleCommand::Persist {
-                        target,
-                        options: LocalPersistOptions::new(),
-                    },
-                },
-            )
+        let temporary = crate::LocalFileSystem::host()
+            .unwrap()
+            .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(directory.path()))
             .unwrap();
-        match block_on(persist.wait_outcome()).unwrap() {
-            OperationOutcome::Failed(LocalTempLifecycleError::Persist(error)) => {
-                assert_eq!(error.state, crate::outcome::LocalPersistFailureState::Indeterminate);
-            }
-            _ => panic!("expected indeterminate persist failure"),
-        }
+        let fault = install_test_fault_shared_for_path("temp-persist-install-indeterminate", &target).unwrap();
+        let error = temporary
+            .persist_with(&target, LocalPersistOptions::new())
+            .expect_err("injected install failure is indeterminate");
         drop(fault);
-        let snapshot = facts.snapshot();
+        let parts = error.into_parts();
+        assert_eq!(parts.state, crate::outcome::LocalPersistFailureState::Indeterminate);
+        assert_eq!(parts.source_state, crate::outcome::LocalTempSourceState::Indeterminate);
+        drop(parts.resource);
+        let failure = LocalTempPersistFailure {
+            error: parts.error,
+            requested_target: parts.requested_target,
+            resolved_target: parts.resolved_target,
+            stage: parts.stage,
+            state: parts.state,
+            source_state: parts.source_state,
+        };
+        let error = LocalTempLifecycleError::Persist(failure);
+        let observer = super::LocalFactObserver::new();
+        let observer_for_task = observer.clone();
+        let completion = manager
+            .run_and_settle(Default::default(), move |scope| {
+                super::record_temp_failure(&scope, &observer_for_task, &error);
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        let snapshot = observer.snapshot();
         assert_eq!(snapshot.modified_count, 0);
         assert_eq!(snapshot.modified_bytes, 0);
         assert_eq!(snapshot.publication, LocalPublicationState::Unknown);
         assert!(snapshot.range_unknown);
-        let settlement = persist.snapshot().settlement.unwrap();
-        assert_eq!(settlement.effects.len(), 1);
-        assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Unknown);
+        assert_eq!(completion.settlement.effects.len(), 1);
+        assert_eq!(
+            completion.settlement.effects[0].fact,
+            qubit_operation::EffectFact::Unknown
+        );
     }
 
     #[test]
@@ -1663,8 +1677,8 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_native_stage_observation_failure_keeps_applied_write_facts() {
-        use crate::operation::publish::LocalStagedTreePublishError;
         use super::ASYNC_NATIVE_STAGE_OBSERVATION_FAULT;
+        use crate::operation::publish::LocalStagedTreePublishError;
 
         let directory = tempfile::tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -1690,10 +1704,7 @@ mod relative_host_publish_tests {
         let retained = match operation.wait_outcome().unwrap() {
             OperationOutcome::Failed(LocalStagedTreePublishError::Write { cause, stage }) => {
                 assert_eq!(cause.kind(), crate::LocalFileErrorKind::Io);
-                assert_eq!(
-                    cause.effect_state(),
-                    Some(crate::error::LocalFileEffectState::Applied)
-                );
+                assert_eq!(cause.effect_state(), Some(crate::error::LocalFileEffectState::Applied));
                 stage
             }
             outcome => panic!("expected native stage observation failure, got {outcome:?}"),
@@ -1704,7 +1715,7 @@ mod relative_host_publish_tests {
         assert_eq!(facts.modified_count, 1);
         assert_eq!(facts.modified_bytes, b"native evidence".len() as u64);
         assert!(!facts.range_unknown);
-        let settlement = operation.snapshot().settlement.unwrap();
+        let settlement = operation.wait_settlement().unwrap();
         assert_eq!(settlement.effects.len(), 1);
         assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
         retained.cleanup().unwrap();
@@ -1714,18 +1725,24 @@ mod relative_host_publish_tests {
     #[test]
     fn test_staged_publish_indeterminate_records_no_known_effect_count() {
         use crate::operation::publish::LocalStagedTreePublishError;
-        use crate::test_support::install_test_fault_shared;
+        use crate::test_support::install_test_fault_shared_for_path;
 
         let directory = tempfile::tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let filesystem = filesystem(&manager, directory.path());
-        let fault = install_test_fault_shared("rooted-rename-indeterminate").unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem = AsyncLocalFileSystem::new(
+            crate::LocalFileSystem::rooted(directory.path()).unwrap(),
+            executor,
+            Some(directory.path().to_path_buf()),
+        );
+        let target = directory.path().join("indeterminate-tree");
+        let fault = install_test_fault_shared_for_path("rooted-rename-indeterminate", &target).unwrap();
         let (mut operation, observer) = filesystem
             .submit_staged_tree_publish(
                 &manager,
                 Default::default(),
                 LocalStagedTreePublishRequest {
-                    parent: PathBuf::from("."),
+                    parent: PathBuf::from("/"),
                     name: "indeterminate-tree".into(),
                     stage_options: LocalTempDirectoryOptions::new(),
                     files: vec![LocalStagedTreeFile {
@@ -1739,10 +1756,7 @@ mod relative_host_publish_tests {
             .unwrap();
         match operation.wait_outcome().unwrap() {
             OperationOutcome::Failed(LocalStagedTreePublishError::Publish(error)) => {
-                assert_eq!(
-                    error.publication(),
-                    crate::outcome::LocalTreePublication::Indeterminate
-                );
+                assert_eq!(error.publication(), crate::outcome::LocalTreePublication::Indeterminate);
             }
             outcome => panic!("expected indeterminate tree publication, got {outcome:?}"),
         }
@@ -1752,7 +1766,7 @@ mod relative_host_publish_tests {
         assert_eq!(facts.modified_bytes, b"staged bytes".len() as u64);
         assert_eq!(facts.publication, LocalPublicationState::Unknown);
         assert!(facts.range_unknown);
-        let settlement = operation.snapshot().settlement.unwrap();
+        let settlement = operation.wait_settlement().unwrap();
         assert_eq!(settlement.effects.len(), 2);
         assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
         assert_eq!(settlement.effects[1].fact, qubit_operation::EffectFact::Unknown);

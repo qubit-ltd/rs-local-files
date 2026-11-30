@@ -110,11 +110,17 @@ pub struct LocalTreePublishOptions {
 }
 impl LocalTreePublishOptions {
     /// Installs an async publisher's manifest without cloning caller options.
+    ///
+    /// # Parameters
+    ///
+    /// * `entries` is the generated manifest for the staged tree.
+    ///
+    /// # Returns
+    ///
+    /// The publish options with validation configured from the generated
+    /// entries.
     #[cfg(feature = "async")]
-    pub(crate) fn with_generated_entries(
-        mut self,
-        entries: Vec<super::super::directory::LocalTreeEntry>,
-    ) -> Self {
+    pub(crate) fn with_generated_entries(mut self, entries: Vec<super::super::directory::LocalTreeEntry>) -> Self {
         let validation = self
             .validation
             .take()

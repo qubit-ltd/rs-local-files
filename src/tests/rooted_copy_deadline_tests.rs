@@ -28,10 +28,10 @@ use crate::LocalFileSystem;
 #[cfg(unix)]
 use crate::LocalSymlinkPolicy;
 use crate::local::CopyBudget;
-use crate::tests::rooted::support::resolution_observation_tests as observations;
-use crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary;
 use crate::tests::native_io_fault_tests::NativeIoFaultGuard;
 use crate::tests::native_io_fault_tests::NativeIoPoint;
+use crate::tests::rooted::support::resolution_observation_tests as observations;
+use crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary;
 
 #[test]
 fn test_rooted_copy_deadline_after_source_resolution_keeps_parent_absent() {
@@ -658,7 +658,8 @@ fn test_rooted_copy_deadline_after_destination_ancestor_lstat_skips_open_probe()
     fs::create_dir(fixture.path().join("target")).expect("target directory");
     fs::write(fixture.path().join("target/sentinel"), b"preserve").expect("target child");
     let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyDestinationAncestorLstatInspected);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyDestinationAncestorLstatInspected);
     let open_probe = NativeIoFaultGuard::fail_on(NativeIoPoint::RootOpen, 1);
 
     let failure = filesystem
@@ -671,10 +672,16 @@ fn test_rooted_copy_deadline_after_destination_ancestor_lstat_skips_open_probe()
         )
         .expect_err("deadline after ancestor lstat must stop before opening it");
 
-    assert!(!open_probe.fired(), "expired ancestor lstat must prevent the next native open");
+    assert!(
+        !open_probe.fired(),
+        "expired ancestor lstat must prevent the next native open"
+    );
     assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
-    assert_eq!(b"preserve", fs::read(fixture.path().join("target/sentinel")).unwrap().as_slice());
+    assert_eq!(
+        b"preserve",
+        fs::read(fixture.path().join("target/sentinel")).unwrap().as_slice()
+    );
 }
 
 #[test]
@@ -685,7 +692,8 @@ fn test_rooted_copy_deadline_after_failed_destination_ancestor_lstat_returns_tim
     fs::create_dir(fixture.path().join("target")).expect("target directory");
     fs::write(fixture.path().join("target/sentinel"), b"preserve").expect("target child");
     let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
-    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyDestinationAncestorLstatInspected);
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyDestinationAncestorLstatInspected);
     let lstat_fault = NativeIoFaultGuard::fail_on(NativeIoPoint::RootedCopyAncestorLstat, 1);
 
     let failure = filesystem
@@ -703,7 +711,10 @@ fn test_rooted_copy_deadline_after_failed_destination_ancestor_lstat_returns_tim
     assert!(failure.error().path().is_some_and(|path| path.ends_with("target")));
     assert_eq!(None, failure.error().target());
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
-    assert_eq!(b"preserve", fs::read(fixture.path().join("target/sentinel")).unwrap().as_slice());
+    assert_eq!(
+        b"preserve",
+        fs::read(fixture.path().join("target/sentinel")).unwrap().as_slice()
+    );
 }
 
 #[test]

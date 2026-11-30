@@ -301,16 +301,18 @@ fn test_rooted_copy_case_volume_matches_strict_expectation() {
                 .copy_with_options(
                     std::path::Path::new("active-source"),
                     std::path::Path::new("active-target"),
-                    &overlap_options().with_symlink_policy(
-                        qubit_local_files::policy::LocalSymlinkPolicy::FollowWithinScope,
-                    ),
+                    &overlap_options()
+                        .with_symlink_policy(qubit_local_files::policy::LocalSymlinkPolicy::FollowWithinScope),
                 )
                 .expect_err("active-source cycle must be rejected on the probed volume");
             assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
             assert!(!fixture.path().join("active-target/cycle").exists());
             eprintln!("COPY_CASE_COVERAGE mode={actual_mode}-active-source passed=1");
         } else {
-            assert!(std::env::var("RS_LOCAL_FILES_EXPECT_CASE_VOLUME").is_err(), "strict volume mode requires an active-source symlink fixture");
+            assert!(
+                std::env::var("RS_LOCAL_FILES_EXPECT_CASE_VOLUME").is_err(),
+                "strict volume mode requires an active-source symlink fixture"
+            );
         }
     }
 }
@@ -420,7 +422,12 @@ fn test_rooted_copy_rejects_symlink_alias_of_same_directory_identity() {
         .expect_err("two rooted path spellings for one directory must be rejected");
 
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
-    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind(), "{}", failure.error());
+    assert_eq!(
+        LocalFileErrorKind::InvalidPath,
+        failure.error().kind(),
+        "{}",
+        failure.error()
+    );
     assert_eq!(b"keep", std::fs::read(source.join("payload")).unwrap().as_slice());
 }
 
@@ -541,8 +548,16 @@ fn test_rooted_directory_type_skip_rejects_native_source_ancestor_alias() {
         .expect_err("ancestor identity overlap must be rejected before type-conflict Skip");
 
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
-    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind(), "{}", failure.error());
-    assert_eq!(b"preserve", std::fs::read(source.join("existing-file")).unwrap().as_slice());
+    assert_eq!(
+        LocalFileErrorKind::InvalidPath,
+        failure.error().kind(),
+        "{}",
+        failure.error()
+    );
+    assert_eq!(
+        b"preserve",
+        std::fs::read(source.join("existing-file")).unwrap().as_slice()
+    );
 }
 
 #[test]

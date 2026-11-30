@@ -77,19 +77,24 @@ fn shared_cargo_target_dir() -> std::path::PathBuf {
 #[test]
 fn test_ordinary_source_entry_runs_source_suites_without_package_validation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let entry = fs::read_to_string(root.join(".infra/project-ci-check.local.sh"))
-        .expect("ordinary source entry is available");
-    assert!(entry.contains("lock check"), "ordinary source entry checks the lockfile");
+    let entry =
+        fs::read_to_string(root.join(".infra/project-ci-check.local.sh")).expect("ordinary source entry is available");
+    assert!(
+        entry.contains("lock check"),
+        "ordinary source entry checks the lockfile"
+    );
     for suite in ["build", "test", "doc"] {
         assert!(
             entry.contains(&format!("run --suite {suite}")),
             "ordinary source entry includes the {suite} suite"
         );
     }
-    assert!(!entry.contains("package"), "ordinary source entry excludes package validation");
+    assert!(
+        !entry.contains("package"),
+        "ordinary source entry excludes package validation"
+    );
 
-    let workflow = fs::read_to_string(root.join(".github/workflows/ci.yml"))
-        .expect("source workflow is available");
+    let workflow = fs::read_to_string(root.join(".github/workflows/ci.yml")).expect("source workflow is available");
     assert!(workflow.contains("run: ./.infra/project-ci-check.local.sh"));
     assert!(workflow.contains("ci-source-extra.sh"));
     let package_workflow = fs::read_to_string(root.join(".github/workflows/release-package.yml"))

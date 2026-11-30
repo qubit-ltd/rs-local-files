@@ -72,7 +72,10 @@ impl LocalTreeCreateError {
             owners += 1;
         }
         let retained_roots = owners.saturating_mul(2);
+        #[cfg(feature = "async")]
         let cause_handles = self.cause.retain_recovery_handle_quota(quota);
+        #[cfg(not(feature = "async"))]
+        let cause_handles = 0;
         retained_roots.saturating_add(cause_handles)
     }
 
@@ -142,16 +145,8 @@ impl LocalTreeCreateError {
         self.stage
             .as_ref()
             .and_then(LocalStagedDirectory::identity)
-            .or_else(|| {
-                self.retained
-                    .first()
-                    .and_then(LocalTreeRetainedResource::identity)
-            })
-            .or_else(|| {
-                self.cause
-                    .temp_recovery()
-                    .and_then(crate::LocalTempRecovery::identity)
-            })
+            .or_else(|| self.retained.first().and_then(LocalTreeRetainedResource::identity))
+            .or_else(|| self.cause.temp_recovery().and_then(crate::LocalTempRecovery::identity))
     }
     /// Transfers all retained resources to the caller.
     ///

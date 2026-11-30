@@ -413,7 +413,7 @@ pub(crate) fn rename_rooted_entry(
     let (destination_parent, destination_name, _) =
         open_rooted_parent(root, &destination_path, destination, RootedParentMode::OpenExisting)?.into_parts();
     #[cfg(feature = "test-support")]
-    if super::test_support::is_enabled("rooted-rename-indeterminate") {
+    if super::test_support::is_enabled_for_path("rooted-rename-indeterminate", &destination_path) {
         return Err(add_path_context(
             crate::local::test_fault_error(),
             "rename rooted entry",

@@ -242,7 +242,9 @@ pub(super) fn same_native_entry(
     _right_path: &Path,
 ) -> std::io::Result<bool> {
     #[cfg(test)]
-    crate::tests::native_io_fault_tests::check(crate::tests::native_io_fault_tests::NativeIoPoint::HostTreeEntryIdentity)?;
+    crate::tests::native_io_fault_tests::check(
+        crate::tests::native_io_fault_tests::NativeIoPoint::HostTreeEntryIdentity,
+    )?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
@@ -657,7 +659,12 @@ mod destination_identity_failure_tests {
         assert_eq!(Some(source.join("item").as_path()), failure.failed_source_path());
         assert_eq!(Some(target.join("item").as_path()), failure.failed_target_path());
         assert_eq!(std::io::ErrorKind::Other, failure.error().io_error_kind());
-        assert!(failure.error().to_string().contains("injected native I/O contract failure"));
+        assert!(
+            failure
+                .error()
+                .to_string()
+                .contains("injected native I/O contract failure")
+        );
         assert_eq!(b"existing", std::fs::read(target.join("item")).unwrap().as_slice());
     }
 }

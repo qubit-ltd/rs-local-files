@@ -725,7 +725,7 @@ impl LocalTempDirectory {
                         });
                     }
                 };
-                let result = match super::internal::persist_install_fault() {
+                let result = match super::internal::persist_install_fault(&namespace_target) {
                     Some(error) => Err(error),
                     None if options.overwrites() => std::fs::rename(&self.core.path, &target),
                     None => crate::local::move_directory_without_replacing(&self.core.path, &target),
@@ -814,7 +814,7 @@ impl LocalTempDirectory {
                         });
                     }
                 };
-                let result = match super::internal::persist_install_fault() {
+                let result = match super::internal::persist_install_fault(&namespace_target) {
                     Some(error) => Err(error),
                     None if options.overwrites() => rooted.root.rename(&source, &destination),
                     None => rooted.root.rename_without_replacing(&source, &destination),

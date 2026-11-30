@@ -301,6 +301,26 @@ pub(crate) fn take(name: &str) -> bool {
     take_impl(name)
 }
 
+/// Takes the selected fault once when both its name and destination path match.
+///
+/// # Parameters
+///
+/// * `name` - Static selector name for a one-shot fault.
+/// * `path` - Namespace destination path to match.
+///
+/// # Returns
+///
+/// `true` only for the first matching call after installation. Unscoped guards
+/// also match, preserving existing test behavior.
+#[cfg(feature = "test-support")]
+#[inline]
+pub(crate) fn take_for_path(name: &str, path: &std::path::Path) -> bool {
+    is_enabled_impl(name, Some(path))
+        && ONE_SHOT_FAULT_TAKEN
+            .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+            .is_ok()
+}
+
 /// Takes the selected fault for each of its configured matching calls.
 ///
 /// # Parameters

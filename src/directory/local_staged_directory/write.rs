@@ -80,12 +80,15 @@ impl LocalStagedDirectory {
         let observation = if self.private || self.owner_access_policy.is_some() {
             self.write_private_file_new(&relative, input, maximum)?
         } else {
-            let mut writer = self.directory().open_writer_with_options(
-                &relative,
-                &LocalWriteOptions::new(LocalWriteMode::CreateNew)
-                    .with_atomicity(crate::LocalAtomicityRequirement::Required)
-                    .with_file_sync(LocalFileSyncRequirement::NotRequired),
-            ).map_err(known_unchanged_create_conflict)?;
+            let mut writer = self
+                .directory()
+                .open_writer_with_options(
+                    &relative,
+                    &LocalWriteOptions::new(LocalWriteMode::CreateNew)
+                        .with_atomicity(crate::LocalAtomicityRequirement::Required)
+                        .with_file_sync(LocalFileSyncRequirement::NotRequired),
+                )
+                .map_err(known_unchanged_create_conflict)?;
             let mut total = 0_u64;
             let mut block = [0_u8; 8192];
             loop {
@@ -156,16 +159,14 @@ impl LocalStagedDirectory {
                         .with_effect_state(crate::error::LocalFileEffectState::Applied),
                 );
             }
-            self.directory().observe_entry(&relative).map_err(|error| {
-                error.with_effect_state(crate::error::LocalFileEffectState::Applied)
-            })?
+            self.directory()
+                .observe_entry(&relative)
+                .map_err(|error| error.with_effect_state(crate::error::LocalFileEffectState::Applied))?
         };
-        let identity = observation
-            .identity()
-            .ok_or_else(|| {
-                LocalFileError::new(LocalFileErrorKind::Unsupported, LocalFileOperation::Metadata)
-                    .with_effect_state(crate::error::LocalFileEffectState::Applied)
-            })?;
+        let identity = observation.identity().ok_or_else(|| {
+            LocalFileError::new(LocalFileErrorKind::Unsupported, LocalFileOperation::Metadata)
+                .with_effect_state(crate::error::LocalFileEffectState::Applied)
+        })?;
         self.owner
             .as_mut()
             .expect("stage cleanup owner is present")
@@ -472,7 +473,15 @@ impl LocalStagedDirectory {
     }
 }
 
-/// Marks a CreateNew collision as a confirmed no-op.
+/// Marks a `CreateNew` collision as a confirmed no-op.
+///
+/// # Parameters
+///
+/// * `error` is the failure returned by the native create operation.
+///
+/// # Returns
+///
+/// The same error, marked unchanged only when the entry already existed.
 fn known_unchanged_create_conflict(error: LocalFileError) -> LocalFileError {
     if error.kind() == LocalFileErrorKind::AlreadyExists {
         error.with_effect_state(crate::error::LocalFileEffectState::Unchanged)

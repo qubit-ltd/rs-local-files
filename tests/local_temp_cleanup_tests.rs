@@ -229,7 +229,7 @@ fn test_temp_cleanup_sandbox_failure_retains_cleanup_required() {
         fs::write(native.join("replacement"), b"safe").expect("replacement leaf");
         let retry_error = directory.cleanup().expect_err("replacement makes sandbox nonempty");
         assert_eq!(ErrorKind::DirectoryNotEmpty, retry_error.io_error_kind());
-        assert_eq!(None, retry_error.effect_state());
+        assert_eq!(Some(LocalFileEffectState::Unchanged), retry_error.effect_state());
         assert_eq!(LocalTempSourceState::CleanupRequired, directory.source_state());
         assert!(native.join("replacement").exists());
         fs::remove_dir_all(&native).expect("test removes its own replacement");

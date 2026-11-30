@@ -1100,7 +1100,10 @@ mod missing_path_tests {
 
         let empty_manifest_error = verify_tree(&stage, Some(&[]), &LocalTreeValidationOptions::new())
             .expect_err("an empty exact manifest must still be compared with observed entries");
-        assert_eq!(crate::LocalFileErrorKind::RequirementNotMet, empty_manifest_error.kind());
+        assert_eq!(
+            crate::LocalFileErrorKind::RequirementNotMet,
+            empty_manifest_error.kind()
+        );
         assert_eq!(Some("unexpected tree entry"), empty_manifest_error.reason());
 
         let unexpected =

@@ -181,14 +181,22 @@ pub(crate) fn rooted(
 }
 
 /// Injects a deterministic pre-install conflict after parent preparation.
+///
+/// # Parameters
+///
+/// * `target` is the namespace destination whose scoped test fault is checked.
+///
+/// # Returns
+///
+/// The injected I/O error when a matching fault is installed.
 #[inline]
-pub(crate) fn persist_install_fault() -> Option<io::Error> {
+pub(crate) fn persist_install_fault(target: &Path) -> Option<io::Error> {
     #[cfg(feature = "test-support")]
-    if crate::local::take_test_support("temp-persist-install-indeterminate") {
+    if crate::local::take_test_support_for_path("temp-persist-install-indeterminate", target) {
         return Some(io::Error::other("injected indeterminate persistence install failure"));
     }
     #[cfg(feature = "test-support")]
-    if crate::local::take_test_support("temp-persist-install") {
+    if crate::local::take_test_support_for_path("temp-persist-install", target) {
         return Some(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "injected persistence install conflict",
