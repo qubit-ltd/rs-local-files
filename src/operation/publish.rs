@@ -384,7 +384,8 @@ pub(super) fn record_writer_effect(
     publication: LocalPublicationState,
     durability: LocalDurabilityState,
 ) {
-    record_local_effect(scope, observer, 1, bytes, publication, durability);
+    let confirmed_count = u64::from(publication != LocalPublicationState::Unknown);
+    record_local_effect(scope, observer, confirmed_count, bytes, publication, durability);
 }
 
 /// Records append bytes without duplicating a previously registered effect.

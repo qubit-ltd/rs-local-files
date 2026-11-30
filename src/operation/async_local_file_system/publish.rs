@@ -9,6 +9,10 @@
 use std::io::IoSlice;
 use std::sync::Arc;
 use std::sync::Mutex;
+
+#[cfg(test)]
+static ASYNC_NATIVE_STAGE_OBSERVATION_FAULT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 use std::sync::MutexGuard;
 
 use qubit_io::Output;
@@ -623,7 +627,21 @@ impl AsyncLocalFileSystem {
                             }
                         };
                     let mut input = file.bytes.as_slice();
-                    if let Err(mut cause) = stage.write_file_new(&file.path, &mut input, file.bytes.len() as u64) {
+                    #[cfg(test)]
+                    let _native_observation_fault = if request.name == "native-observation-failure"
+                        && ASYNC_NATIVE_STAGE_OBSERVATION_FAULT.swap(false, std::sync::atomic::Ordering::SeqCst)
+                    {
+                        Some(crate::tests::native_io_fault_tests::NativeIoFaultGuard::fail_on(
+                            crate::tests::native_io_fault_tests::NativeIoPoint::Observation,
+                            2,
+                        ))
+                    } else {
+                        None
+                    };
+                    let write_result = stage.write_file_new(&file.path, &mut input, file.bytes.len() as u64);
+                    #[cfg(test)]
+                    drop(_native_observation_fault);
+                    if let Err(mut cause) = write_result {
                         let retained = 2_usize.saturating_add(
                             cause.retain_recovery_handle_quota(handle_quota.clone()),
                         );
@@ -1546,6 +1564,55 @@ mod relative_host_publish_tests {
             0
         );
         assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
+    }
+
+    #[test]
+    fn test_native_stage_observation_failure_keeps_applied_write_facts() {
+        use crate::operation::publish::LocalStagedTreePublishError;
+        use super::ASYNC_NATIVE_STAGE_OBSERVATION_FAULT;
+
+        let directory = tempfile::tempdir().unwrap();
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let filesystem = filesystem(&manager, directory.path());
+        ASYNC_NATIVE_STAGE_OBSERVATION_FAULT.store(true, std::sync::atomic::Ordering::SeqCst);
+        let (mut operation, observer) = filesystem
+            .submit_staged_tree_publish(
+                &manager,
+                Default::default(),
+                LocalStagedTreePublishRequest {
+                    parent: PathBuf::from("."),
+                    name: "native-observation-failure".into(),
+                    stage_options: LocalTempDirectoryOptions::new(),
+                    files: vec![LocalStagedTreeFile {
+                        path: PathBuf::from("payload"),
+                        bytes: b"native evidence".to_vec(),
+                    }],
+                    publish_options: LocalTreePublishOptions::new(),
+                },
+                LocalOperationOptions::default(),
+            )
+            .unwrap();
+        let retained = match operation.wait_outcome().unwrap() {
+            OperationOutcome::Failed(LocalStagedTreePublishError::Write { cause, stage }) => {
+                assert_eq!(cause.kind(), crate::LocalFileErrorKind::Io);
+                assert_eq!(
+                    cause.effect_state(),
+                    Some(crate::error::LocalFileEffectState::Applied)
+                );
+                stage
+            }
+            outcome => panic!("expected native stage observation failure, got {outcome:?}"),
+        };
+        let staged_file = directory.path().join(retained.relative_name()).join("payload");
+        assert_eq!(std::fs::read(staged_file).unwrap(), b"native evidence");
+        let facts = observer.snapshot();
+        assert_eq!(facts.modified_count, 1);
+        assert_eq!(facts.modified_bytes, b"native evidence".len() as u64);
+        assert!(!facts.range_unknown);
+        let settlement = operation.snapshot().settlement.unwrap();
+        assert_eq!(settlement.effects.len(), 1);
+        assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+        retained.cleanup().unwrap();
     }
 
     #[test]

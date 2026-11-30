@@ -85,7 +85,7 @@ impl LocalStagedDirectory {
                 &LocalWriteOptions::new(LocalWriteMode::CreateNew)
                     .with_atomicity(crate::LocalAtomicityRequirement::Required)
                     .with_file_sync(LocalFileSyncRequirement::NotRequired),
-            )?;
+            ).map_err(known_unchanged_create_conflict)?;
             let mut total = 0_u64;
             let mut block = [0_u8; 8192];
             loop {
@@ -238,6 +238,7 @@ impl LocalStagedDirectory {
                 .retained
                 .map(|entry| crate::LocalTempRecovery::from_native(path.clone(), entry));
             let mut cause = LocalFileError::from_io(LocalFileOperation::OpenWriter, Some(path), None, error.source);
+            cause = known_unchanged_create_conflict(cause);
             if let Some(recovery) = recovery {
                 cause = cause.with_temp_recovery(recovery);
             }
@@ -356,6 +357,7 @@ impl LocalStagedDirectory {
             );
         }
         crate::observation::query::query_observation(&file, crate::observation::LocalObservationRequirement::Required)
+            .map_err(|error| error.with_effect_state(crate::error::LocalFileEffectState::Applied))
     }
 
     /// Creates missing parent directories with the configured owner policy and
@@ -467,6 +469,15 @@ impl LocalStagedDirectory {
             }
         }
         Ok(())
+    }
+}
+
+/// Marks a CreateNew collision as a confirmed no-op.
+fn known_unchanged_create_conflict(error: LocalFileError) -> LocalFileError {
+    if error.kind() == LocalFileErrorKind::AlreadyExists {
+        error.with_effect_state(crate::error::LocalFileEffectState::Unchanged)
+    } else {
+        error
     }
 }
 
