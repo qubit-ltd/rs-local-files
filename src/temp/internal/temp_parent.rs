@@ -190,13 +190,13 @@ pub(crate) fn rooted(
 ///
 /// The injected I/O error when a matching fault is installed.
 #[inline]
-pub(crate) fn persist_install_fault(target: &Path) -> Option<io::Error> {
+pub(crate) fn persist_install_fault(_target: &Path) -> Option<io::Error> {
     #[cfg(feature = "test-support")]
-    if crate::local::take_test_support_for_path("temp-persist-install-indeterminate", target) {
+    if crate::local::take_test_support_for_path("temp-persist-install-indeterminate", _target) {
         return Some(io::Error::other("injected indeterminate persistence install failure"));
     }
     #[cfg(feature = "test-support")]
-    if crate::local::take_test_support_for_path("temp-persist-install", target) {
+    if crate::local::take_test_support_for_path("temp-persist-install", _target) {
         return Some(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "injected persistence install conflict",
