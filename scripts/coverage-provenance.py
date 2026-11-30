@@ -303,6 +303,11 @@ class _SignalRequests:
             signal.signal(sig, handler)
 
 
+def _raise_for_signal_request(requests: _SignalRequests) -> None:
+    if requests.count:
+        raise KeyboardInterrupt
+
+
 def _collector_process(command: list[str], *, cwd: Path, env: dict[str, str], log: Any):
     """Start a collector in a tree whose lifetime can be joined before rollback."""
     if os.name != "nt":
@@ -698,18 +703,23 @@ def main() -> int:
     parser.add_argument("coverage_args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     root = options.project_root.resolve()
-    try:
-        with output_root_lock(root):
-            return _run_locked(options, root)
-    except (RuntimeError, KeyboardInterrupt) as error:
-        if isinstance(error, KeyboardInterrupt):
-            print("coverage provenance: interrupted before collection setup completed", file=sys.stderr)
+    with _SignalRequests() as requests:
+        try:
+            with output_root_lock(root):
+                result = _run_locked(options, root, requests)
+        except (RuntimeError, KeyboardInterrupt) as error:
+            if isinstance(error, KeyboardInterrupt) or requests.count:
+                print("coverage provenance: interrupted before collection setup completed", file=sys.stderr)
+                return 130
+            print(f"coverage provenance: {error}", file=sys.stderr)
+            return 2
+        if requests.count and result == 0:
+            print("coverage provenance: interrupted after report commit", file=sys.stderr)
             return 130
-        print(f"coverage provenance: {error}", file=sys.stderr)
-        return 2
+        return result
 
 
-def _run_locked(options: argparse.Namespace, root: Path) -> int:
+def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalRequests) -> int:
     if options.coverage_args and options.coverage_args[0] == "--":
         options.coverage_args = options.coverage_args[1:]
     test_mode = os.environ.get("RLF_COVERAGE_TEST_MODE") == "1"
@@ -719,6 +729,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
     run_component = f"{os.environ.get('GITHUB_RUN_ID', 'local')}-{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
     log_path = root / "coverage-provenance-failures" / run_component / "coverage-provenance.log"
     try:
+        _raise_for_signal_request(requests)
         initial_source = capture_source_state(root)
         effective, config_digests = load_configuration(
             root, test_mode=test_mode, coverage_args=options.coverage_args,
@@ -729,6 +740,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
                 initial_source["config_sha256"] != config_digests or
                 git["head"] != initial_source["head"]):
             raise RuntimeError("coverage source changed during initial verification")
+        _raise_for_signal_request(requests)
     except KeyboardInterrupt:
         print("coverage provenance: interrupted during setup", file=sys.stderr)
         return 130
@@ -737,9 +749,15 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         return 2
 
     root.mkdir(parents=True, exist_ok=True)
+    if requests.count:
+        print("coverage provenance: interrupted before report backup", file=sys.stderr)
+        return 130
     try:
         backup = Path(tempfile.mkdtemp(prefix=".coverage-provenance-backup-", dir=root))
     except OSError as error:
+        if requests.count:
+            print("coverage provenance: interrupted before report backup", file=sys.stderr)
+            return 130
         print(f"coverage provenance: could not create backup directory: {error}", file=sys.stderr)
         return 1
 
@@ -749,6 +767,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
     result: subprocess.CompletedProcess[str] | None = None
     try:
         for relative in OUTPUTS:
+            _raise_for_signal_request(requests)
             original = root / relative
             if original.exists():
                 destination = backup / relative
@@ -776,15 +795,16 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("w", encoding="utf-8") as log:
             collection_started = True
-            with _SignalRequests() as requests:
-                collector, collector_job = _collector_process(command, cwd=root, env=env, log=log)
-                try:
-                    result = subprocess.CompletedProcess(
-                        command, _wait_collector_tree(collector, collector_job, requests),
-                    )
-                finally:
-                    if collector_job is not None:
-                        collector_job.close()
+            _raise_for_signal_request(requests)
+            collector, collector_job = _collector_process(command, cwd=root, env=env, log=log)
+            try:
+                result = subprocess.CompletedProcess(
+                    command, _wait_collector_tree(collector, collector_job, requests),
+                )
+            finally:
+                if collector_job is not None:
+                    collector_job.close()
+        _raise_for_signal_request(requests)
         if result.returncode:
             raise RuntimeError(f"coverage command failed with exit code {result.returncode}")
         required = ["coverage-summary.md", "coverage.json", "lcov.info", "coverage.txt",
@@ -835,6 +855,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         metadata_path.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         written_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         validate_artifacts(root, required, written_metadata, git["head"], env)
+        _raise_for_signal_request(requests)
     except (OSError, RuntimeError, KeyboardInterrupt) as caught:
         error = caught
         cleanup_errors: list[str] = []
@@ -890,7 +911,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         if collection_started and log_path.is_file():
             details.append(f"failure log: {log_path.relative_to(root).as_posix()}")
         print("; ".join(details), file=sys.stderr)
-        if isinstance(error, KeyboardInterrupt):
+        if isinstance(error, KeyboardInterrupt) or requests.count:
             return 130
         return result.returncode if result is not None and result.returncode else 1
 
@@ -900,11 +921,14 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         print(f"coverage provenance: new reports are ready but backup cleanup failed: {error}; "
               f"recovery files retained in {backup}", file=sys.stderr)
         return 1
+    if requests.count:
+        print("coverage provenance: interrupted after report commit", file=sys.stderr)
+        return 130
     if summary_path:
         try:
             with Path(summary_path).open("a", encoding="utf-8") as summary:
                 summary.write((root / "coverage-summary.md").read_text(encoding="utf-8"))
-        except OSError as error:
+        except (OSError, UnicodeError) as error:
             print(f"coverage provenance: verified artifacts committed, but GitHub step summary "
                   f"could not be appended: {error}", file=sys.stderr)
     print(f"coverage artifacts and provenance written under {root}")
