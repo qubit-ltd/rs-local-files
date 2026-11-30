@@ -278,7 +278,14 @@ impl LocalTempRecovery {
     /// The live file owner when present; native-entry recovery returns `None`.
     pub(crate) fn into_file(mut self) -> Option<super::LocalTempFile> {
         match self.resource.take()? {
-            RecoveryResource::LiveFile(file) => Some(*file),
+            RecoveryResource::LiveFile(file) => {
+                let mut file = *file;
+                #[cfg(feature = "async")]
+                if let Some(quota) = self.handle_quota.take() {
+                    file.retain_handle_quota(quota.0);
+                }
+                Some(file)
+            }
             RecoveryResource::Native(_) => None,
         }
     }
@@ -617,5 +624,45 @@ mod tests {
             !sandbox.exists(),
             "returned live owner removes its private sandbox"
         );
+    }
+
+    #[test]
+    fn test_returned_live_file_retains_recovery_handle_quota_until_drop() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::atomic::Ordering;
+
+        struct QuotaToken(Arc<AtomicUsize>);
+        impl Drop for QuotaToken {
+            fn drop(&mut self) {
+                self.0.fetch_sub(2, Ordering::AcqRel);
+            }
+        }
+
+        let root = tempfile::tempdir().expect("temporary root");
+        let sandbox = root.path().join("sandbox");
+        std::fs::create_dir(&sandbox).expect("create private sandbox");
+        let path = sandbox.join("retained.tmp");
+        let file = File::create(&path).expect("create retained file");
+        let live = LocalTempFile::host(
+            path.clone(),
+            sandbox.clone(),
+            file,
+            LocalSymlinkPolicy::Reject,
+        )
+        .expect("capture the live file identity");
+        let mut recovery = LocalTempRecovery::from_file(live);
+        let used = Arc::new(AtomicUsize::new(2));
+        let retained_quota: Arc<dyn Send + Sync> = Arc::new(QuotaToken(Arc::clone(&used)));
+        assert_eq!(recovery.retain_handle_quota(retained_quota), 2);
+        assert_eq!(used.load(Ordering::Acquire), 2);
+
+        let mut returned = recovery.into_file().expect("extract the live file owner");
+        assert_eq!(used.load(Ordering::Acquire), 2, "extracted owner must retain its quota");
+        returned.cleanup().expect("cleanup releases the native handles");
+
+        assert_eq!(used.load(Ordering::Acquire), 0, "cleanup refunds the released handles");
+        assert!(!path.exists());
+        assert!(!sandbox.exists());
     }
 }
