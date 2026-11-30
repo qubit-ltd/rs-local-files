@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import datetime as dt
 import hashlib
 import json
@@ -350,8 +351,9 @@ def _append_step_summary(path: Path, report_path: Path, requests: _SignalRequest
                 _rollback_step_summary(requests)
                 return
         os.fsync(descriptor)
-        if requests.count:
-            _rollback_step_summary(requests)
+        # fsync is the commit point. Once it succeeds the appended bytes are
+        # owned by this completed run, even if an interrupt arrived meanwhile.
+        requests.summary_restore = None
     except BaseException:
         _rollback_step_summary(requests)
         raise
@@ -362,8 +364,15 @@ def _append_step_summary(path: Path, report_path: Path, requests: _SignalRequest
 def _collector_process(command: list[str], *, cwd: Path, env: dict[str, str], log: Any):
     """Start a collector in a tree whose lifetime can be joined before rollback."""
     if os.name != "nt":
-        return subprocess.Popen(command, cwd=cwd, env=env, text=True, stdout=log,
-                                stderr=subprocess.STDOUT, start_new_session=True), None
+        reaper_state = _enable_linux_subreaper()
+        try:
+            process = subprocess.Popen(command, cwd=cwd, env=env, text=True, stdout=log,
+                                       stderr=subprocess.STDOUT, start_new_session=True)
+        except BaseException:
+            _restore_linux_subreaper(reaper_state)
+            raise
+        process._coverage_subreaper_state = reaper_state
+        return process, None
 
     # The gated Python parent is assigned to the Job before it can create the
     # actual collector. Descendants inherit Job membership automatically.
@@ -427,7 +436,7 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
     test_force_interrupt = None
     test_graceful_seen = None
     test_force_seen = None
-    if os.name == "nt" and job is not None and os.environ.get("RLF_COVERAGE_TEST_MODE") == "1":
+    if job is not None and os.environ.get("RLF_COVERAGE_TEST_MODE") == "1":
         graceful_path = os.environ.get("RLF_COVERAGE_TEST_GRACEFUL_INTERRUPT")
         force_path = os.environ.get("RLF_COVERAGE_TEST_FORCE_INTERRUPT")
         graceful_seen_path = os.environ.get("RLF_COVERAGE_TEST_GRACEFUL_SEEN")
@@ -442,6 +451,7 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
             test_force_seen = Path(force_seen_path)
     returncode: int | None = None
     handled_requests = 0
+    injected_requests = 0
     while True:
         try:
             if (not interrupted and test_graceful_interrupt is not None
@@ -449,12 +459,14 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
                 # The Windows harness cannot safely broadcast CTRL_BREAK to
                 # the wrapper without terminating its console group. Inject
                 # the first interrupt at this wait-loop boundary instead.
-                raise KeyboardInterrupt
+                test_graceful_interrupt.unlink()
+                injected_requests += 1
             if test_force_interrupt is not None and not force and test_force_interrupt.exists():
                 # Inject the second interrupt at this same boundary, only in
                 # test mode, so the native Job Object force-drain path runs.
-                raise KeyboardInterrupt
-            requested = requests.count if requests is not None else 0
+                test_force_interrupt.unlink()
+                injected_requests += 1
+            requested = (requests.count if requests is not None else 0) + injected_requests
             while handled_requests < requested:
                 handled_requests += 1
                 if not interrupted:
@@ -469,6 +481,8 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
                             process.send_signal(1)
                         except OSError:
                             pass
+                    if test_graceful_seen is not None:
+                        test_graceful_seen.touch()
                 elif not force:
                     force = True
                     if job is None:
@@ -478,8 +492,11 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
                             pass
                     else:
                         job.stop(force=True)
+                    if test_force_seen is not None:
+                        test_force_seen.touch()
             returncode = process.poll()
             if job is None:
+                _reap_adopted_group_children(process, returncode)
                 try:
                     os.killpg(process.pid, 0)
                     alive = True
@@ -541,6 +558,44 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
             # Keep consuming interrupts until the entire tree has stopped.
             continue
     raise KeyboardInterrupt
+
+
+def _enable_linux_subreaper() -> tuple[Any, int] | None:
+    """Temporarily adopt orphaned descendants so this collector group can be drained."""
+    if not sys.platform.startswith("linux"):
+        return None
+    libc = ctypes.CDLL(None, use_errno=True)
+    previous = ctypes.c_int()
+    if libc.prctl(37, ctypes.byref(previous), 0, 0, 0) != 0:  # PR_GET_CHILD_SUBREAPER
+        error = ctypes.get_errno()
+        raise RuntimeError(f"could not read Linux child-subreaper state: {os.strerror(error)}")
+    if libc.prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        error = ctypes.get_errno()
+        raise RuntimeError(f"could not enable Linux child subreaper: {os.strerror(error)}")
+    return libc, previous.value
+
+
+def _restore_linux_subreaper(state: tuple[Any, int] | None) -> None:
+    if state is None:
+        return
+    libc, previous = state
+    if libc.prctl(36, previous, 0, 0, 0) != 0:
+        error = ctypes.get_errno()
+        raise RuntimeError(f"could not restore Linux child-subreaper state: {os.strerror(error)}")
+
+
+def _reap_adopted_group_children(process: subprocess.Popen[str], returncode: int | None) -> None:
+    if returncode is None or not sys.platform.startswith("linux"):
+        return
+    while True:
+        try:
+            pid, _status = os.waitpid(-process.pid, os.WNOHANG)
+        except ChildProcessError:
+            return
+        except InterruptedError:
+            continue
+        if pid == 0:
+            return
 
 
 def output(command: list[str], cwd: Path) -> str | None:
@@ -764,12 +819,6 @@ def main() -> int:
                 return 130
             print(f"coverage provenance: {error}", file=sys.stderr)
             return 2
-        if requests.count and requests.summary_restore is not None:
-            try:
-                _rollback_step_summary(requests)
-            except OSError as error:
-                print(f"coverage provenance: could not roll back interrupted GitHub step summary: {error}",
-                      file=sys.stderr)
         if requests.count and result == 0:
             print("coverage provenance: interrupted after report commit", file=sys.stderr)
             return 130
@@ -861,6 +910,7 @@ def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalReques
             finally:
                 if collector_job is not None:
                     collector_job.close()
+                _restore_linux_subreaper(getattr(collector, "_coverage_subreaper_state", None))
         _raise_for_signal_request(requests)
         if result.returncode:
             raise RuntimeError(f"coverage command failed with exit code {result.returncode}")
