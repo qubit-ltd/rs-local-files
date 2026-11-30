@@ -1,3 +1,4 @@
+import ctypes
 import hashlib
 import importlib.util
 import io
@@ -10,7 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import nullcontext, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stderr
 from unittest import mock
 from pathlib import Path
 
@@ -82,9 +83,12 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     def run_inline(self, *, replace_side_effect=None, collector_side_effect=None,
                    rmtree_side_effect=None, capture_source_side_effect=None, process_factory=None,
                    killpg_side_effect=None, validate_side_effect=None, summary_path=None,
-                   write_side_effect=None):
+                   write_side_effect=None, fsync_side_effect=None, lock_exit_side_effect=None):
         module = load_script()
         real_rmtree = shutil.rmtree
+        real_output_root_lock = module.output_root_lock
+        real_os_write = os.write
+        real_os_fsync = os.fsync
         stderr = io.StringIO()
         env = os.environ.copy()
         for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
@@ -92,6 +96,14 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         env.update({"RLF_COVERAGE_TEST_MODE": "1", "RLF_COVERAGE_COMMAND": "fake-collector"})
         if summary_path is not None:
             env["GITHUB_STEP_SUMMARY"] = str(summary_path)
+
+        @contextmanager
+        def output_lock_with_interleaving(root, requests=None):
+            with real_output_root_lock(root, requests):
+                yield
+            if lock_exit_side_effect:
+                lock_exit_side_effect()
+
         def fake_popen(command, *, cwd, **kwargs):
             if process_factory:
                 return process_factory(command, cwd=cwd, **kwargs)
@@ -120,11 +132,12 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
               }),
               mock.patch.object(module, "configured_build_toolchain", return_value="stable"),
               mock.patch.object(module.platform, "platform", return_value="test-platform"),
+              mock.patch.multiple(module, _enable_linux_subreaper=mock.DEFAULT,
+                                  output_root_lock=mock.DEFAULT) as module_mocks,
               mock.patch.object(module, "output", return_value="tool version"),
               mock.patch.object(module, "validate_artifacts", side_effect=validate_side_effect)
               if validate_side_effect else nullcontext(),
-              mock.patch.object(module.os, "write", side_effect=write_side_effect)
-              if write_side_effect else nullcontext(),
+              mock.patch.multiple(module.os, write=mock.DEFAULT, fsync=mock.DEFAULT) as os_mocks,
               mock.patch.object(module.shutil, "which", return_value="rustup"),
               mock.patch.object(module.os, "replace", side_effect=replace_side_effect),
               mock.patch.object(module.shutil, "move", side_effect=replace_side_effect),
@@ -132,6 +145,10 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
               mock.patch.object(module.subprocess, "Popen", side_effect=fake_popen),
               mock.patch.object(module.os, "killpg", side_effect=killpg_side_effect) if killpg_side_effect else nullcontext(),
               redirect_stderr(stderr)):
+            module_mocks["_enable_linux_subreaper"].return_value = None
+            module_mocks["output_root_lock"].side_effect = output_lock_with_interleaving
+            os_mocks["write"].side_effect = write_side_effect or real_os_write
+            os_mocks["fsync"].side_effect = fsync_side_effect or real_os_fsync
             try:
                 return module.main(), stderr.getvalue()
             except OSError as error:
@@ -423,6 +440,23 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertEqual(result.returncode, 17)
         self.assertEqual(summary.read_text(encoding="utf-8"), "prior step\n")
 
+    def test_artifact_verification_failure_does_not_append_github_step_summary(self):
+        summary = self.root / "github-step-summary.md"
+        summary.write_bytes(b"prior step\n")
+
+        def fail_validation(*_args, **_kwargs):
+            raise RuntimeError("injected artifact verification failure")
+
+        result, stderr = self.run_inline(
+            replace_side_effect=os.replace,
+            collector_side_effect=self.fake_collection(),
+            validate_side_effect=fail_validation,
+            summary_path=summary,
+        )
+        self.assertEqual(result, 1, stderr)
+        self.assertIn("injected artifact verification failure", stderr)
+        self.assertEqual(summary.read_bytes(), b"prior step\n")
+
     def test_summary_append_error_is_reported_after_artifacts_commit(self):
         summary = self.root / "missing-parent" / "step-summary.md"
         result = self.run_provenance({"GITHUB_STEP_SUMMARY": str(summary)})
@@ -531,6 +565,82 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertEqual(summary.read_bytes(), previous)
         self.assertTrue((self.root / "coverage-metadata.json").is_file())
         self.assertTrue((self.root / "coverage.json").is_file())
+
+    def test_interrupt_after_step_summary_commit_preserves_later_appends(self):
+        summary = self.root / "github-step-summary.md"
+        previous = b"previous summary\n"
+        summary.write_bytes(previous)
+        module = load_script()
+        real_fsync = os.fsync
+        signaled = False
+
+        def commit_then_append_and_signal(fd):
+            nonlocal signaled
+            real_fsync(fd)
+            if not signaled and os.fstat(fd).st_ino == summary.stat().st_ino:
+                signaled = True
+                with summary.open("ab") as later_writer:
+                    later_writer.write(b"later writer\n")
+                os.kill(os.getpid(), signal.SIGINT)
+
+        result, stderr = self.run_inline(
+            replace_side_effect=os.replace,
+            collector_side_effect=self.fake_collection(),
+            summary_path=summary,
+            fsync_side_effect=commit_then_append_and_signal,
+        )
+        self.assertEqual(result, 130, stderr)
+        self.assertTrue(signaled)
+        self.assertTrue(summary.read_bytes().startswith(previous))
+        self.assertTrue(summary.read_bytes().endswith(b"later writer\n"))
+
+    def test_late_interrupt_after_output_unlock_preserves_second_writer_append(self):
+        summary = self.root / "github-step-summary.md"
+        previous = b"previous summary\n"
+        summary.write_bytes(previous)
+        signaled = False
+
+        def second_writer_then_interrupt():
+            nonlocal signaled
+            with summary.open("ab") as writer:
+                writer.write(b"second writer append\n")
+            signaled = True
+            os.kill(os.getpid(), signal.SIGINT)
+
+        result, stderr = self.run_inline(
+            replace_side_effect=os.replace,
+            collector_side_effect=self.fake_collection(),
+            summary_path=summary,
+            lock_exit_side_effect=second_writer_then_interrupt,
+        )
+        self.assertEqual(result, 130, stderr)
+        self.assertTrue(signaled)
+        contents = summary.read_bytes()
+        self.assertTrue(contents.startswith(previous))
+        self.assertIn(b"second writer append\n", contents)
+        self.assertIn(b"## New coverage\n", contents)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux subreaper behavior")
+    def test_linux_subreaper_state_is_restored_after_collector_spawn_failure(self):
+        module = load_script()
+        libc = ctypes.CDLL(None, use_errno=True)
+        before = ctypes.c_int()
+        self.assertEqual(libc.prctl(37, ctypes.byref(before), 0, 0, 0), 0)
+        state = module._enable_linux_subreaper()
+        enabled = ctypes.c_int()
+        self.assertEqual(libc.prctl(37, ctypes.byref(enabled), 0, 0, 0), 0)
+        self.assertEqual(enabled.value, 1)
+        module._restore_linux_subreaper(state)
+
+        def fail_spawn(*_args, **_kwargs):
+            raise OSError("injected spawn failure")
+
+        with mock.patch.object(module.subprocess, "Popen", side_effect=fail_spawn):
+            with self.assertRaisesRegex(OSError, "injected spawn failure"):
+                module._collector_process(["unused"], cwd=self.root, env={}, log=io.StringIO())
+        after = ctypes.c_int()
+        self.assertEqual(libc.prctl(37, ctypes.byref(after), 0, 0, 0), 0)
+        self.assertEqual(after.value, before.value)
 
     def test_artifact_validator_rejects_hash_and_workflow_identity_mismatch(self):
         module = load_script()
@@ -642,6 +752,58 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
             if relative != "coverage-metadata.json":
                 self.assertEqual((self.root / relative).read_bytes(), content)
         self.assert_old_metadata_recovery_backup(stderr)
+
+    def test_pseudo_windows_interrupt_markers_are_consumed_and_seen_after_dispatch(self):
+        module = load_script()
+        graceful = self.root / "graceful-request"
+        force = self.root / "force-request"
+        graceful_seen = self.root / "graceful-seen"
+        force_seen = self.root / "force-seen"
+        graceful.touch()
+        calls = []
+
+        class Process:
+            pid = 5678
+            polls = 0
+            returncode = None
+
+            def send_signal(self, value):
+                calls.append(f"signal:{value}")
+
+            def poll(self):
+                self.polls += 1
+                if self.polls == 1:
+                    force.touch()
+                    return None
+                self.returncode = -9
+                return self.returncode
+
+        class Job:
+            stopped = False
+
+            def active(self):
+                return not self.stopped
+
+            def stop(self, force=False):
+                calls.append(f"stop:{force}")
+                self.stopped = force
+
+        env = {
+            "RLF_COVERAGE_TEST_MODE": "1",
+            "RLF_COVERAGE_TEST_GRACEFUL_INTERRUPT": str(graceful),
+            "RLF_COVERAGE_TEST_FORCE_INTERRUPT": str(force),
+            "RLF_COVERAGE_TEST_GRACEFUL_SEEN": str(graceful_seen),
+            "RLF_COVERAGE_TEST_FORCE_SEEN": str(force_seen),
+        }
+        with mock.patch.dict(os.environ, env, clear=False):
+            with self.assertRaises(KeyboardInterrupt):
+                module._wait_collector_tree(Process(), Job())
+
+        self.assertEqual(calls, ["signal:1", "stop:True"])
+        self.assertTrue(graceful_seen.is_file())
+        self.assertTrue(force_seen.is_file())
+        self.assertFalse(graceful.exists())
+        self.assertFalse(force.exists())
 
     def test_collector_spawn_failure_restores_old_reports(self):
         outputs = self.write_old_outputs()
@@ -875,6 +1037,131 @@ while True:
             if gate is not None:
                 os.close(gate)
             fifo.unlink(missing_ok=True)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux subreaper behavior")
+    def test_linux_reaps_adopted_zombie_before_releasing_output_lock(self):
+        outputs = self.write_old_outputs()
+        libc = ctypes.CDLL(None, use_errno=True)
+        previous = ctypes.c_int()
+        self.assertEqual(libc.prctl(37, ctypes.byref(previous), 0, 0, 0), 0)
+        self.assertEqual(libc.prctl(36, 1, 0, 0, 0), 0)
+        self.addCleanup(libc.prctl, 36, previous.value, 0, 0, 0)
+        started = self.root / "zombie-collector-started"
+        child_pid_path = self.root / "zombie-child-pid"
+        child_exited = self.root / "zombie-child-exited"
+        child_ready = self.root / "zombie-child-ready"
+        child_code = (
+            "import os,pathlib,signal,time\n"
+            f"exited=pathlib.Path({str(child_exited)!r})\n"
+            f"ready=pathlib.Path({str(child_ready)!r})\n"
+            "def stop(*_):\n"
+            "    exited.touch()\n"
+            "    os._exit(0)\n"
+            "signal.signal(signal.SIGTERM, stop)\n"
+            "ready.touch()\n"
+            "while True: time.sleep(1)\n"
+        )
+        collector_code = (
+            "import os,pathlib,signal,subprocess,sys,time\n"
+            f"child_code={child_code!r}\n"
+            f"child=subprocess.Popen([sys.executable,'-c',child_code], cwd={str(self.root)!r})\n"
+            f"pathlib.Path({str(child_pid_path)!r}).write_text(str(child.pid), encoding='ascii')\n"
+            f"while not pathlib.Path({str(child_ready)!r}).exists(): time.sleep(0.005)\n"
+            f"pathlib.Path({str(started)!r}).write_text(str(os.getpid()), encoding='ascii')\n"
+            "while True: time.sleep(1)\n"
+        )
+        self.coverage.write_text(collector_code, encoding="utf-8")
+        env = os.environ.copy()
+        env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
+        env["RLF_COVERAGE_TEST_MODE"] = "1"
+        baseline_result = subprocess.run(
+            ["git", "show", "HEAD:scripts/coverage-provenance.py"],
+            cwd=SCRIPT.parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+        )
+        self.assertEqual(baseline_result.returncode, 0, baseline_result.stderr.decode(errors="replace"))
+        baseline_script = self.root.parent / (self.root.name + "-baseline-coverage-provenance.py")
+        baseline_script.write_bytes(baseline_result.stdout)
+        baseline = subprocess.Popen(
+            [sys.executable, str(baseline_script), "--project-root", str(self.root)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            start_new_session=True,
+        )
+        baseline_child_pid = None
+        try:
+            self._wait_for_path(started, baseline)
+            baseline_child_pid = int(child_pid_path.read_text(encoding="ascii"))
+            baseline.send_signal(signal.SIGINT)
+            self._wait_for_path(child_exited, baseline)
+            self.assertIsNone(baseline.poll(), "baseline should remain locked by the unreaped zombie")
+            stat_path = Path(f"/proc/{baseline_child_pid}/stat")
+            deadline = time.monotonic() + 5
+            while (not stat_path.exists() or stat_path.read_text().split()[2] != "Z") and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(stat_path.exists(), "baseline descendant should remain a zombie")
+            self.assertEqual(stat_path.read_text().split()[2], "Z")
+            concurrent = self.run_provenance()
+            self.assertNotEqual(concurrent.returncode, 0)
+            self.assertIn("another coverage provenance run is active", concurrent.stderr)
+            os.waitpid(baseline_child_pid, 0)
+            baseline_stdout, baseline_stderr = baseline.communicate(timeout=10)
+            self.assertEqual(baseline.returncode, 130, baseline_stdout + baseline_stderr)
+            for relative, content in outputs.items():
+                if relative == "coverage-metadata.json":
+                    self.assertFalse((self.root / relative).exists())
+                else:
+                    self.assertEqual((self.root / relative).read_bytes(), content)
+        finally:
+            if baseline.poll() is None:
+                try:
+                    os.killpg(int(started.read_text(encoding="ascii")), signal.SIGKILL)
+                except (OSError, ValueError):
+                    baseline.kill()
+            if baseline_child_pid is not None:
+                try:
+                    os.waitpid(baseline_child_pid, 0)
+                except ChildProcessError:
+                    pass
+            if baseline.poll() is None:
+                baseline.communicate(timeout=10)
+            baseline_script.unlink(missing_ok=True)
+
+        for marker in (started, child_pid_path, child_exited, child_ready):
+            marker.unlink(missing_ok=True)
+        wrapper = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            start_new_session=True,
+        )
+        child_pid = None
+        try:
+            self._wait_for_path(started, wrapper)
+            child_pid = int(child_pid_path.read_text(encoding="ascii"))
+            wrapper.send_signal(signal.SIGINT)
+            self._wait_for_path(child_exited, wrapper)
+            stdout, stderr = wrapper.communicate(timeout=10)
+            self.assertEqual(wrapper.returncode, 130, stdout + stderr)
+            with self.assertRaises(ChildProcessError):
+                os.waitpid(child_pid, os.WNOHANG)
+            with load_script().output_root_lock(self.root):
+                pass
+            for relative, content in outputs.items():
+                if relative == "coverage-metadata.json":
+                    self.assertFalse((self.root / relative).exists())
+                else:
+                    self.assertEqual((self.root / relative).read_bytes(), content)
+        finally:
+            if wrapper.poll() is None:
+                try:
+                    os.killpg(int(started.read_text(encoding="ascii")), signal.SIGKILL)
+                except (OSError, ValueError):
+                    wrapper.kill()
+            if child_pid is not None:
+                try:
+                    os.waitpid(child_pid, 0)
+                except ChildProcessError:
+                    pass
+            if wrapper.poll() is None:
+                wrapper.communicate(timeout=10)
 
     @unittest.skipIf(os.name == "nt", "POSIX baseline process behavior")
     def test_baseline_interrupt_can_leave_a_late_report_writer(self):
