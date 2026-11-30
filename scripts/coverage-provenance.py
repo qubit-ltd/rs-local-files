@@ -11,6 +11,7 @@ import json
 import os
 import platform
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -43,7 +44,7 @@ ALLOWED_CONFIG = {"scope", "exclude_packages", "source_dirs", "threshold_exempt_
 
 
 @contextlib.contextmanager
-def output_root_lock(root: Path):
+def output_root_lock(root: Path, requests: Any = None):
     """Exclusively lock a coverage output root until collection and rollback finish."""
     lock_path = root.parent / f".{root.name}.coverage-provenance.lock"
     try:
@@ -75,6 +76,12 @@ def output_root_lock(root: Path):
                 raise RuntimeError("another coverage provenance run is active for this output root") from error
         yield
     finally:
+        if requests is not None and requests.count and requests.summary_restore is not None:
+            try:
+                _rollback_step_summary(requests)
+            except OSError as error:
+                print(f"coverage provenance: could not roll back interrupted GitHub step summary: {error}",
+                      file=sys.stderr)
         lock.close()
 
 
@@ -281,6 +288,77 @@ class _WindowsCollectorJob:
             self.handle = None
 
 
+class _SignalRequests:
+    """Record stop requests without interrupting collector ownership code."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.previous: dict[int, Any] = {}
+        self.summary_restore: tuple[Path, int, bool] | None = None
+
+    def __enter__(self):
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.previous[sig] = signal.getsignal(sig)
+            signal.signal(sig, self._record)
+        return self
+
+    def _record(self, _sig: int, _frame: Any) -> None:
+        self.count += 1
+
+    def __exit__(self, *_exc: Any) -> None:
+        for sig, handler in self.previous.items():
+            signal.signal(sig, handler)
+
+
+def _raise_for_signal_request(requests: _SignalRequests) -> None:
+    if requests.count:
+        raise KeyboardInterrupt
+
+
+def _rollback_step_summary(requests: _SignalRequests) -> None:
+    restore = requests.summary_restore
+    if restore is None:
+        return
+    path, original_size, existed = restore
+    if existed:
+        with path.open("r+b") as summary:
+            summary.truncate(original_size)
+            summary.flush()
+            os.fsync(summary.fileno())
+    else:
+        path.unlink(missing_ok=True)
+    requests.summary_restore = None
+
+
+def _append_step_summary(path: Path, report_path: Path, requests: _SignalRequests) -> None:
+    report = report_path.read_bytes()
+    report.decode("utf-8")
+    if requests.count:
+        return
+    existed = path.exists()
+    original_size = path.stat().st_size if existed else 0
+    requests.summary_restore = (path, original_size, existed)
+    descriptor = os.open(path, os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o666)
+    try:
+        offset = 0
+        while offset < len(report):
+            written = os.write(descriptor, report[offset:])
+            if written <= 0:
+                raise OSError("summary append made no progress")
+            offset += written
+            if requests.count:
+                _rollback_step_summary(requests)
+                return
+        os.fsync(descriptor)
+        if requests.count:
+            _rollback_step_summary(requests)
+    except BaseException:
+        _rollback_step_summary(requests)
+        raise
+    finally:
+        os.close(descriptor)
+
+
 def _collector_process(command: list[str], *, cwd: Path, env: dict[str, str], log: Any):
     """Start a collector in a tree whose lifetime can be joined before rollback."""
     if os.name != "nt":
@@ -340,7 +418,8 @@ def _collector_process(command: list[str], *, cwd: Path, env: dict[str, str], lo
         raise
 
 
-def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJob | None) -> int:
+def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJob | None,
+                         requests: _SignalRequests | None = None) -> int:
     """Join all report writers; first interrupt requests stop, next forces it."""
     interrupted = False
     force = False
@@ -362,6 +441,7 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
         if force_seen_path:
             test_force_seen = Path(force_seen_path)
     returncode: int | None = None
+    handled_requests = 0
     while True:
         try:
             if (not interrupted and test_graceful_interrupt is not None
@@ -374,6 +454,30 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
                 # Inject the second interrupt at this same boundary, only in
                 # test mode, so the native Job Object force-drain path runs.
                 raise KeyboardInterrupt
+            requested = requests.count if requests is not None else 0
+            while handled_requests < requested:
+                handled_requests += 1
+                if not interrupted:
+                    interrupted = True
+                    if job is None:
+                        try:
+                            os.killpg(process.pid, 15)
+                        except OSError:
+                            pass
+                    else:
+                        try:
+                            process.send_signal(1)
+                        except OSError:
+                            pass
+                elif not force:
+                    force = True
+                    if job is None:
+                        try:
+                            os.killpg(process.pid, 9)
+                        except OSError:
+                            pass
+                    else:
+                        job.stop(force=True)
             returncode = process.poll()
             if job is None:
                 try:
@@ -395,6 +499,11 @@ def _wait_collector_tree(process: subprocess.Popen[str], job: _WindowsCollectorJ
                 return returncode
             time.sleep(0.02)
         except KeyboardInterrupt:
+            if requests is not None:
+                # Preserve compatibility with injected/legacy asynchronous
+                # exceptions while the real handlers only record requests.
+                requests.count += 1
+                continue
             if not interrupted:
                 interrupted = True
                 if test_graceful_seen is not None:
@@ -645,18 +754,29 @@ def main() -> int:
     parser.add_argument("coverage_args", nargs=argparse.REMAINDER)
     options = parser.parse_args()
     root = options.project_root.resolve()
-    try:
-        with output_root_lock(root):
-            return _run_locked(options, root)
-    except (RuntimeError, KeyboardInterrupt) as error:
-        if isinstance(error, KeyboardInterrupt):
-            print("coverage provenance: interrupted before collection setup completed", file=sys.stderr)
+    with _SignalRequests() as requests:
+        try:
+            with output_root_lock(root, requests):
+                result = _run_locked(options, root, requests)
+        except (RuntimeError, KeyboardInterrupt) as error:
+            if isinstance(error, KeyboardInterrupt) or requests.count:
+                print("coverage provenance: interrupted before collection setup completed", file=sys.stderr)
+                return 130
+            print(f"coverage provenance: {error}", file=sys.stderr)
+            return 2
+        if requests.count and requests.summary_restore is not None:
+            try:
+                _rollback_step_summary(requests)
+            except OSError as error:
+                print(f"coverage provenance: could not roll back interrupted GitHub step summary: {error}",
+                      file=sys.stderr)
+        if requests.count and result == 0:
+            print("coverage provenance: interrupted after report commit", file=sys.stderr)
             return 130
-        print(f"coverage provenance: {error}", file=sys.stderr)
-        return 2
+        return result
 
 
-def _run_locked(options: argparse.Namespace, root: Path) -> int:
+def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalRequests) -> int:
     if options.coverage_args and options.coverage_args[0] == "--":
         options.coverage_args = options.coverage_args[1:]
     test_mode = os.environ.get("RLF_COVERAGE_TEST_MODE") == "1"
@@ -666,6 +786,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
     run_component = f"{os.environ.get('GITHUB_RUN_ID', 'local')}-{os.environ.get('GITHUB_RUN_ATTEMPT', '1')}"
     log_path = root / "coverage-provenance-failures" / run_component / "coverage-provenance.log"
     try:
+        _raise_for_signal_request(requests)
         initial_source = capture_source_state(root)
         effective, config_digests = load_configuration(
             root, test_mode=test_mode, coverage_args=options.coverage_args,
@@ -676,6 +797,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
                 initial_source["config_sha256"] != config_digests or
                 git["head"] != initial_source["head"]):
             raise RuntimeError("coverage source changed during initial verification")
+        _raise_for_signal_request(requests)
     except KeyboardInterrupt:
         print("coverage provenance: interrupted during setup", file=sys.stderr)
         return 130
@@ -684,9 +806,15 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         return 2
 
     root.mkdir(parents=True, exist_ok=True)
+    if requests.count:
+        print("coverage provenance: interrupted before report backup", file=sys.stderr)
+        return 130
     try:
         backup = Path(tempfile.mkdtemp(prefix=".coverage-provenance-backup-", dir=root))
     except OSError as error:
+        if requests.count:
+            print("coverage provenance: interrupted before report backup", file=sys.stderr)
+            return 130
         print(f"coverage provenance: could not create backup directory: {error}", file=sys.stderr)
         return 1
 
@@ -696,6 +824,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
     result: subprocess.CompletedProcess[str] | None = None
     try:
         for relative in OUTPUTS:
+            _raise_for_signal_request(requests)
             original = root / relative
             if original.exists():
                 destination = backup / relative
@@ -719,19 +848,20 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
             cargo = output(["cargo", "--version"], root)
             llvm = output(["cargo", "llvm-cov", "--version"], root)
         env = os.environ.copy()
-        if test_mode:
-            env.pop("GITHUB_STEP_SUMMARY", None)
+        summary_path = env.pop("GITHUB_STEP_SUMMARY", None)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         with log_path.open("w", encoding="utf-8") as log:
             collection_started = True
+            _raise_for_signal_request(requests)
             collector, collector_job = _collector_process(command, cwd=root, env=env, log=log)
             try:
-                result = subprocess.CompletedProcess(command, _wait_collector_tree(collector, collector_job))
-            except KeyboardInterrupt:
-                raise
+                result = subprocess.CompletedProcess(
+                    command, _wait_collector_tree(collector, collector_job, requests),
+                )
             finally:
                 if collector_job is not None:
                     collector_job.close()
+        _raise_for_signal_request(requests)
         if result.returncode:
             raise RuntimeError(f"coverage command failed with exit code {result.returncode}")
         required = ["coverage-summary.md", "coverage.json", "lcov.info", "coverage.txt",
@@ -744,8 +874,8 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
             run = {"kind": "local"}
         host = next((line.removeprefix("host: ") for line in (rustc or "").splitlines()
                      if line.startswith("host: ")), platform.machine())
-        with (root / "coverage-summary.md").open("a", encoding="utf-8") as summary:
-            summary.write("\n- Provenance: `coverage-metadata.json` (same-run metadata).\n")
+        with (root / "coverage-summary.md").open("a", encoding="utf-8") as report:
+            report.write("\n- Provenance: `coverage-metadata.json` (same-run metadata).\n")
         hashes = artifact_hashes(root, required, log_path)
         metadata = {
             "schema": 1,
@@ -782,6 +912,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         metadata_path.write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         written_metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         validate_artifacts(root, required, written_metadata, git["head"], env)
+        _raise_for_signal_request(requests)
     except (OSError, RuntimeError, KeyboardInterrupt) as caught:
         error = caught
         cleanup_errors: list[str] = []
@@ -837,7 +968,7 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         if collection_started and log_path.is_file():
             details.append(f"failure log: {log_path.relative_to(root).as_posix()}")
         print("; ".join(details), file=sys.stderr)
-        if isinstance(error, KeyboardInterrupt):
+        if isinstance(error, KeyboardInterrupt) or requests.count:
             return 130
         return result.returncode if result is not None and result.returncode else 1
 
@@ -847,6 +978,15 @@ def _run_locked(options: argparse.Namespace, root: Path) -> int:
         print(f"coverage provenance: new reports are ready but backup cleanup failed: {error}; "
               f"recovery files retained in {backup}", file=sys.stderr)
         return 1
+    if requests.count:
+        print("coverage provenance: interrupted after report commit", file=sys.stderr)
+        return 130
+    if summary_path:
+        try:
+            _append_step_summary(Path(summary_path), root / "coverage-summary.md", requests)
+        except (OSError, UnicodeError) as error:
+            print(f"coverage provenance: verified artifacts committed, but GitHub step summary "
+                  f"could not be appended: {error}", file=sys.stderr)
     print(f"coverage artifacts and provenance written under {root}")
     return 0
 

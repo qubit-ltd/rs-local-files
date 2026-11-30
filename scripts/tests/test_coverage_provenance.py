@@ -81,7 +81,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
 
     def run_inline(self, *, replace_side_effect=None, collector_side_effect=None,
                    rmtree_side_effect=None, capture_source_side_effect=None, process_factory=None,
-                   killpg_side_effect=None):
+                   killpg_side_effect=None, validate_side_effect=None, summary_path=None,
+                   write_side_effect=None):
         module = load_script()
         real_rmtree = shutil.rmtree
         stderr = io.StringIO()
@@ -89,6 +90,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         for key in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
             env.pop(key, None)
         env.update({"RLF_COVERAGE_TEST_MODE": "1", "RLF_COVERAGE_COMMAND": "fake-collector"})
+        if summary_path is not None:
+            env["GITHUB_STEP_SUMMARY"] = str(summary_path)
         def fake_popen(command, *, cwd, **kwargs):
             if process_factory:
                 return process_factory(command, cwd=cwd, **kwargs)
@@ -118,6 +121,10 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
               mock.patch.object(module, "configured_build_toolchain", return_value="stable"),
               mock.patch.object(module.platform, "platform", return_value="test-platform"),
               mock.patch.object(module, "output", return_value="tool version"),
+              mock.patch.object(module, "validate_artifacts", side_effect=validate_side_effect)
+              if validate_side_effect else nullcontext(),
+              mock.patch.object(module.os, "write", side_effect=write_side_effect)
+              if write_side_effect else nullcontext(),
               mock.patch.object(module.shutil, "which", return_value="rustup"),
               mock.patch.object(module.os, "replace", side_effect=replace_side_effect),
               mock.patch.object(module.shutil, "move", side_effect=replace_side_effect),
@@ -393,6 +400,137 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 expected,
                 relative,
             )
+
+    def test_github_step_summary_is_appended_once_only_after_verified_success(self):
+        summary = self.root / "github-step-summary.md"
+        summary.write_text("prior step\n", encoding="utf-8")
+        self.coverage.write_text(
+            self.coverage.read_text(encoding="utf-8")
+            + "\nimport os\n"
+            + "assert 'GITHUB_STEP_SUMMARY' not in os.environ\n",
+            encoding="utf-8",
+        )
+        result = self.run_provenance({"GITHUB_STEP_SUMMARY": str(summary)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = summary.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("prior step\n"))
+        self.assertEqual(text.count("## New coverage"), 1)
+
+    def test_failed_collection_does_not_append_github_step_summary(self):
+        summary = self.root / "github-step-summary.md"
+        summary.write_text("prior step\n", encoding="utf-8")
+        result = self.run_provenance({"GITHUB_STEP_SUMMARY": str(summary), "FAKE_COVERAGE_FAIL": "1"})
+        self.assertEqual(result.returncode, 17)
+        self.assertEqual(summary.read_text(encoding="utf-8"), "prior step\n")
+
+    def test_summary_append_error_is_reported_after_artifacts_commit(self):
+        summary = self.root / "missing-parent" / "step-summary.md"
+        result = self.run_provenance({"GITHUB_STEP_SUMMARY": str(summary)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("verified artifacts committed, but GitHub step summary could not be appended",
+                      result.stderr)
+        self.assertTrue((self.root / "coverage-metadata.json").is_file())
+        self.assertTrue((self.root / "coverage.json").is_file())
+
+    def test_malformed_report_summary_append_is_diagnostic_after_commit(self):
+        summary = self.root / "github-step-summary.md"
+        summary.write_text("prior body\n", encoding="utf-8")
+        self.coverage.write_text(
+            self.coverage.read_text(encoding="utf-8")
+            + "\n(root / 'coverage-summary.md').write_bytes(b'\\xff')\n",
+            encoding="utf-8",
+        )
+        result = self.run_provenance({"GITHUB_STEP_SUMMARY": str(summary)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("could not be appended", result.stderr)
+        self.assertEqual(summary.read_text(encoding="utf-8"), "prior body\n")
+        self.assertTrue((self.root / "coverage-metadata.json").is_file())
+
+    def test_signal_during_backup_is_deferred_until_old_outputs_are_restored(self):
+        outputs = self.write_old_outputs()
+        collector = mock.Mock()
+        real_replace = os.replace
+        signaled = False
+
+        def signal_after_backup(source, destination):
+            nonlocal signaled
+            real_replace(source, destination)
+            if not signaled and Path(destination).parent.name.startswith(".coverage-provenance-backup-"):
+                signaled = True
+                os.kill(os.getpid(), signal.SIGINT)
+
+        result, stderr = self.run_inline(
+            replace_side_effect=signal_after_backup, collector_side_effect=collector,
+        )
+        self.assertEqual(result, 130, stderr)
+        self.assert_outputs_equal(outputs)
+        collector.assert_not_called()
+
+    def test_signal_during_artifact_validation_rolls_back_without_escaping(self):
+        outputs = self.write_old_outputs()
+        real_validate = load_script().validate_artifacts
+
+        def signal_after_validation(*args, **kwargs):
+            real_validate(*args, **kwargs)
+            os.kill(os.getpid(), signal.SIGINT)
+
+        result, stderr = self.run_inline(
+            replace_side_effect=os.replace,
+            collector_side_effect=self.fake_collection(),
+            validate_side_effect=signal_after_validation,
+        )
+        self.assertEqual(result, 130, stderr)
+        self.assertEqual((self.root / "coverage-summary.md").read_bytes(), outputs["coverage-summary.md"])
+        self.assertFalse((self.root / "coverage-metadata.json").exists())
+        self.assert_old_metadata_recovery_backup(stderr)
+
+    def test_signal_during_rollback_is_deferred_until_restore_finishes(self):
+        outputs = self.write_old_outputs()
+        real_replace = os.replace
+        signaled = False
+
+        def signal_during_restore(source, destination):
+            nonlocal signaled
+            source = Path(source)
+            real_replace(source, destination)
+            if not signaled and source.parent.name.startswith(".coverage-provenance-backup-"):
+                signaled = True
+                os.kill(os.getpid(), signal.SIGTERM)
+
+        result, stderr = self.run_inline(
+            replace_side_effect=signal_during_restore,
+            collector_side_effect=self.fake_collection(returncode=17),
+        )
+        self.assertEqual(result, 130, stderr)
+        self.assertEqual((self.root / "coverage-summary.md").read_bytes(), outputs["coverage-summary.md"])
+        self.assertEqual((self.root / "coverage.json").read_bytes(), outputs["coverage.json"])
+
+    def test_signal_during_step_summary_write_restores_prior_summary_bytes(self):
+        summary = self.root / "github-step-summary.md"
+        previous = b"previous summary bytes\n"
+        summary.write_bytes(previous)
+        real_write = os.write
+        signaled = False
+
+        def write_then_signal(fd, data):
+            nonlocal signaled
+            written = real_write(fd, data)
+            if not signaled and os.fstat(fd).st_ino == summary.stat().st_ino:
+                signaled = True
+                os.kill(os.getpid(), signal.SIGINT)
+            return written
+
+        result, stderr = self.run_inline(
+            replace_side_effect=os.replace,
+            collector_side_effect=self.fake_collection(),
+            summary_path=summary,
+            write_side_effect=write_then_signal,
+        )
+        self.assertEqual(result, 130, stderr)
+        self.assertTrue(signaled, "signal must be delivered from the actual append write")
+        self.assertEqual(summary.read_bytes(), previous)
+        self.assertTrue((self.root / "coverage-metadata.json").is_file())
+        self.assertTrue((self.root / "coverage.json").is_file())
 
     def test_artifact_validator_rejects_hash_and_workflow_identity_mismatch(self):
         module = load_script()
@@ -670,6 +808,8 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     @unittest.skipIf(os.name == "nt", "POSIX process-group behavior")
     def test_interrupt_waits_for_grandchild_before_rollback_and_unlock(self):
         outputs = self.write_old_outputs()
+        github_summary = self.root / "github-step-summary.md"
+        github_summary.write_text("previous body\n", encoding="utf-8")
         started = self.root.with_suffix(".grandchild-started")
         stop_seen = self.root.with_suffix(".grandchild-stop-seen")
         fifo = self.root.with_suffix(".grandchild-gate")
@@ -697,6 +837,7 @@ while True:
         env["FAKE_GRANDCHILD_STARTED"] = str(started)
         env["FAKE_GRANDCHILD_STOP"] = str(stop_seen)
         env["FAKE_GRANDCHILD_FIFO"] = str(fifo)
+        env["GITHUB_STEP_SUMMARY"] = str(github_summary)
         wrapper = subprocess.Popen(
             [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
@@ -716,6 +857,7 @@ while True:
             stdout, stderr = wrapper.communicate(timeout=10)
             self.assertEqual(wrapper.returncode, 130, stdout + stderr)
             self.assertEqual((self.root / "coverage-summary.md").read_bytes(), outputs["coverage-summary.md"])
+            self.assertEqual(github_summary.read_text(encoding="utf-8"), "previous body\n")
             with load_script().output_root_lock(self.root):
                 pass
         finally:
