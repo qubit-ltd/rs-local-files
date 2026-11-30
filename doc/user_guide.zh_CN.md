@@ -769,6 +769,12 @@ fn inspect_access(root: &std::path::Path) -> Result<(), Box<dyn std::error::Erro
 配置的 exact set 和异步发布器生成的 manifest 也都是精确集合。异步发布始终会生成并验证 manifest，
 即使文件列表为空也一样。多个 manifest 同时提供时，必须按相对路径和条目类型完全一致；manifest 彼此冲突时
 返回 `InvalidOptions`。manifest 相互一致但实际观测到的树不同，则返回 `RequirementNotMet`。
+
+异步暂存树发布在接纳请求前，至少要从原生句柄池预留 5 个句柄，用于私密 stage 的创建和验证。
+若配置了 owner access policy 或最终访问权限变更，还要为保留的暂存条目预留句柄；Windows 上的峰值还会
+多包含一个 root handle。预留量必须同时满足 executor 共享句柄池和本次操作的 `max_open_handles` 上限。
+提交返回 `CapacityExceeded` 时，先检查并提高过小的操作上限或 executor 池容量；如果两者配置容量都足够，
+可能只是其他已接纳操作暂时占用了共享句柄，待其结束后再重试。拒绝错误会保留原始请求。
 `publish_new()` 只有在默认设置下（无验证、`file_sync = NotRequired`、保留访问策略且不配置 owner policy）才不会递归扫描。
 配置验证会遍历完整树；`file_sync` 设为 `Preferred` 或 `Required` 时会按所选限制遍历普通文件，`NotRequired` 跳过此阶段。
 `sync_tree_with_options()` 会单独遍历完整目录树，同步文件、目录、stage 根目录和创建它的 parent。访问策略也会遍历待修改条目；

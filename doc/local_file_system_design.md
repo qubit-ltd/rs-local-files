@@ -1977,6 +1977,14 @@ returns `RequirementNotMet`. Default synchronous publication checks only the
 stage root, while an explicit expected slice passed to `verify_entries()` still
 performs exact comparison.
 
+Async staged-tree submission reserves at least five native handles for private
+stage creation and verification. Owner-access or final-access changes can
+raise the peak to retain staged-entry handles, plus an additional Windows root
+handle. Admission must fit both the operation handle limit and executor shared
+pool; `CapacityExceeded` returns the original request. The caller can increase
+an undersized configured limit or retry after concurrent operations release
+shared permits.
+
 ### Temporary failure adaptation
 
 The native crate does not depend on the facade. The adapter takes both native

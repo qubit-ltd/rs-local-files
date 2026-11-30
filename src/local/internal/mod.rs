@@ -266,7 +266,7 @@ pub(crate) use windows_rooted::read_rooted_link;
 pub(crate) use windows_rooted::read_rooted_link_limited;
 #[cfg(windows)]
 pub(crate) use windows_rooted::read_rooted_symlink_metadata;
-#[cfg(windows)]
+#[cfg(all(windows, feature = "test-support"))]
 pub(crate) use windows_rooted::remove_rooted_entry;
 #[cfg(windows)]
 pub(crate) use windows_rooted::remove_rooted_entry_if_same_file;

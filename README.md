@@ -343,7 +343,10 @@ before mutation; stage into an unrelated sibling path when replacing a tree.
 Directory permission changes also count as copy effects even when leaf entries
 are skipped. With `with_create_parent()`, a failure after creating a helper
 parent is `PartiallyPublished` even if the requested target is still absent;
-see the [copy failure contract](doc/user_guide.md#copy-failure-effects).
+the helper directories remain in place and are not included in partial copy
+statistics. The library does not remove them automatically because concurrent
+work may already use them. See the [copy failure contract](doc/user_guide.md#copy-failure-effects)
+for state inspection and recovery guidance.
 Host directory-copy preflight may follow an existing final destination link
 while checking overlap. For example, with `container/source` and `alias ->
 container`, copying `container/source` to `alias` is rejected as

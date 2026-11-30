@@ -390,6 +390,7 @@ pub(crate) fn create_rooted_directory(
 /// # Errors
 ///
 /// Returns an I/O error when traversal, enumeration, or handle deletion fails.
+#[cfg(feature = "test-support")]
 pub(crate) fn remove_rooted_entry(root: &File, _diagnostic_root: &Path, path: &LocalRelativePath) -> Result<()> {
     delete_rooted_entry(root, path)
 }
@@ -522,6 +523,7 @@ pub(crate) fn remove_rooted_owned_read_only_file(
 ///
 /// Returns an I/O error when the entry cannot be opened or deleted.
 #[inline]
+#[cfg(feature = "test-support")]
 fn delete_rooted_entry(root: &File, path: &LocalRelativePath) -> Result<()> {
     let entry = open_entry_no_follow(root, path, DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_OPEN, 0)?;
     delete_open_entry(&entry)

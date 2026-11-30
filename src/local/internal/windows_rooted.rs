@@ -24,6 +24,7 @@ pub(crate) use directory::create_rooted_temp_child;
 pub(crate) use directory::open_root_directory_reader;
 pub(crate) use directory::open_rooted_directory_reader;
 pub(crate) use directory::read_rooted_directory;
+#[cfg(feature = "test-support")]
 pub(crate) use directory::remove_rooted_entry;
 pub(crate) use directory::remove_rooted_entry_if_same_file;
 pub(crate) use directory::remove_rooted_entry_typed;

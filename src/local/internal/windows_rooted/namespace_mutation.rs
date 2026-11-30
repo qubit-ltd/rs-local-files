@@ -53,7 +53,7 @@ use crate::local::LocalRelativePath;
 #[inline]
 pub(crate) fn rename_rooted_entry(
     root: &File,
-    diagnostic_root: &Path,
+    _diagnostic_root: &Path,
     source: &LocalRelativePath,
     destination: &LocalRelativePath,
     overwrite: bool,
@@ -61,7 +61,7 @@ pub(crate) fn rename_rooted_entry(
     #[cfg(feature = "test-support")]
     if crate::local::test_support_enabled_for_path(
         "rooted-rename-indeterminate",
-        &diagnostic_root.join(destination.as_path()),
+        &_diagnostic_root.join(destination.as_path()),
     ) {
         return Err(crate::local::test_fault_error());
     }

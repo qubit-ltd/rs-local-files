@@ -6,6 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::path::Path;
+#[cfg(any(test, unix, feature = "test-support"))]
 use std::path::PathBuf;
 
 use super::super::tree_observer::LocalTreeObserver;

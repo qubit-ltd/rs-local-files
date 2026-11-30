@@ -41,8 +41,8 @@
 pub enum LocalCopyFailureState {
     /// No destination entry was changed.
     Unchanged,
-    /// Some destination entries were written, but the full requested content
-    /// was not published.
+    /// Some destination entries were written or helper parent directories
+    /// were created, but the full requested content was not published.
     PartiallyPublished,
     /// The complete destination content was published before a later failure.
     Published,

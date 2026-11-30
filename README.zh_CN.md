@@ -251,7 +251,8 @@ Windows 上，Rooted 的链接读取、链接类型判断和链接创建都相�
 详见[源模式契约](doc/user_guide.zh_CN.md#复制源模式)。目录树复制会在修改前拒绝相同或互为祖先的源、目标目录；
 替换目录树时应先复制到无祖先重叠的兄弟路径。即使叶子条目被跳过，目录权限变更仍属于复制副作用。
 使用 `with_create_parent()` 时，若创建辅助父目录后复制失败，即使目标仍不存在，状态也会是
-`PartiallyPublished`；双语操作细节见[用户手册](doc/user_guide.zh_CN.md)。
+`PartiallyPublished`。这些目录会保留且不计入复制统计；库不会自动删除它们，因为并发操作可能已经开始使用。
+应检查类型化状态并协调后续清理，操作细节见[用户手册](doc/user_guide.zh_CN.md)。
 Host 目录复制预检可能跟随已有的最终目标链接来判断重叠。例如，`container/source` 与
 `alias -> container` 并存时，将前者复制到 `alias` 会在修改前以 `InvalidPath`/`Unchanged` 拒绝。
 这是保守的预检行为，不表示发布会跟随链接并写入 referent。

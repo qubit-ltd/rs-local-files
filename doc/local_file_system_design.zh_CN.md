@@ -2246,6 +2246,10 @@ backend 负责原生 I/O、发布操作、经 `CopyBudget` 扣减实际字节，
 异步发布始终生成并验证该 manifest，包括空 manifest。多个 manifest 冲突时返回 `InvalidOptions`；
 彼此一致的 manifest 与实际观测树不匹配时返回 `RequirementNotMet`。
 默认同步发布只检查 stage 根目录；显式传给 `verify_entries()` 的 expected slice 仍执行精确比较。
+异步暂存树发布接纳前至少预留 5 个原生句柄，用于私密 stage 创建和验证。owner access policy 或最终访问权限
+变更会提高峰值，以便保留暂存条目句柄；Windows 还需额外的 root handle。接纳请求必须同时满足操作句柄上限和
+executor 共享池容量；若返回 `CapacityExceeded`，错误会保留原始请求。调用方可提高过小的配置上限，或等待并发
+操作归还共享句柄后重试。
 
 ## 26. 验证策略
 
