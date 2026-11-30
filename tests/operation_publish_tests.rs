@@ -201,6 +201,72 @@ fn test_staged_tree_disk_quota_rejection_returns_the_original_request() {
 }
 
 #[test]
+fn test_empty_staged_create_not_started_refunds_disk_quota_while_error_lives() {
+    use qubit_local_files::LocalTreeMutationState;
+    use qubit_local_files::error::LocalFileErrorKind;
+    use qubit_local_files::operation::publish::LocalStagedTreeFile;
+    use qubit_local_files::operation::publish::LocalStagedTreePublishError;
+    use qubit_local_files::operation::publish::LocalStagedTreePublishRequest;
+    use qubit_local_files::options::LocalTempDirectoryOptions;
+    use qubit_local_files::options::LocalTreePublishOptions;
+
+    let directory = tempfile::tempdir().unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let executor = LocalIoExecutor::new(
+        manager.clone(),
+        LocalExecutionConfig {
+            max_disk_bytes: 1,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let filesystem = block_on(AsyncLocalFileSystem::host(executor)).unwrap();
+    let request = |name: &str, max_attempts: Option<usize>| LocalStagedTreePublishRequest {
+        parent: directory.path().into(),
+        name: name.into(),
+        stage_options: match max_attempts {
+            Some(maximum) => LocalTempDirectoryOptions::new().with_max_attempts(maximum),
+            None => LocalTempDirectoryOptions::new(),
+        },
+        files: Vec::<LocalStagedTreeFile>::new(),
+        publish_options: LocalTreePublishOptions::new(),
+    };
+
+    let (mut first, _) = filesystem
+        .submit_staged_tree_publish(
+            &manager,
+            Default::default(),
+            request("not-started", Some(0)),
+            LocalOperationOptions::default(),
+        )
+        .unwrap();
+    let error = match first.wait_outcome().unwrap() {
+        OperationOutcome::Failed(LocalStagedTreePublishError::Create(error)) => error,
+        outcome => panic!("expected empty-tree creation failure, got {outcome:?}"),
+    };
+    assert_eq!(error.cause().kind(), LocalFileErrorKind::InvalidOptions);
+    assert_eq!(error.mutation_state(), LocalTreeMutationState::NotStarted);
+    assert!(error.stage_name().is_none());
+    assert!(error.retained_resources().is_empty());
+    assert!(error.cause().temp_recovery().is_none());
+
+    let (mut second, _) = filesystem
+        .submit_staged_tree_publish(
+            &manager,
+            Default::default(),
+            request("admitted-after-not-started", None),
+            LocalOperationOptions::default(),
+        )
+        .expect("a no-mutation create error must not retain the only disk byte");
+    assert!(matches!(second.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+
+    let (create_error, reservation) = error.into_parts();
+    assert_eq!(reservation.bytes(), 0, "empty no-mutation errors keep the zero-byte diagnostic shape");
+    let (_cause, _stage, retained) = create_error.into_parts();
+    assert!(retained.is_empty());
+}
+
+#[test]
 fn test_staged_tree_rejects_nested_paths_before_creating_a_stage() {
     use qubit_local_files::LocalTreeMutationState;
     use qubit_local_files::error::LocalFileErrorKind;
