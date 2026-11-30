@@ -529,12 +529,18 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         force_interrupt = self.root / "windows-force-interrupt"
         graceful_seen = self.root / "windows-graceful-interrupt-seen"
         force_seen = self.root / "windows-force-interrupt-seen"
+        before_handler = self.root / "windows-descendant-before-handler"
+        child_stderr = self.root / "windows-descendant-stderr.log"
+        child_exit = self.root / "windows-descendant-exit"
+        spawn_error = self.root / "windows-descendant-spawn-error"
         release = self.root / "windows-descendant-release"
         done = self.root / "windows-descendant-done"
         child = (
             "import pathlib,signal,time\n"
             f"started=pathlib.Path({str(started)!r})\n"
+            f"before_handler=pathlib.Path({str(before_handler)!r})\n"
             f"release=pathlib.Path({str(release)!r}); done=pathlib.Path({str(done)!r})\n"
+            "before_handler.touch()\n"
             "signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
             "started.touch()\n"
             "while not release.exists(): time.sleep(0.01)\n"
@@ -543,9 +549,20 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         )
         self.coverage.write_text(
             "import signal,subprocess,sys,time\n"
+            "import pathlib\n"
             "signal.signal(signal.SIGBREAK, signal.SIG_IGN)\n"
-            f"subprocess.Popen([sys.executable, '-c', {child!r}], cwd={str(self.root)!r})\n"
-            "while True: time.sleep(1)\n",
+            f"child_stderr=pathlib.Path({str(child_stderr)!r})\n"
+            f"child_exit=pathlib.Path({str(child_exit)!r})\n"
+            f"spawn_error=pathlib.Path({str(spawn_error)!r})\n"
+            "try:\n"
+            "    with child_stderr.open('w', encoding='utf-8') as child_log:\n"
+            f"        child=subprocess.Popen([sys.executable, '-c', {child!r}], cwd={str(self.root)!r}, stderr=child_log)\n"
+            "except BaseException as error:\n"
+            "    spawn_error.write_text(repr(error), encoding='utf-8')\n"
+            "    raise\n"
+            "while child.poll() is None: time.sleep(0.02)\n"
+            "child_exit.write_text(str(child.returncode), encoding='ascii')\n"
+            "raise SystemExit(child.returncode or 1)\n",
             encoding="utf-8",
         )
         env = os.environ.copy()
@@ -555,13 +572,41 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         env["RLF_COVERAGE_TEST_FORCE_INTERRUPT"] = str(force_interrupt)
         env["RLF_COVERAGE_TEST_GRACEFUL_SEEN"] = str(graceful_seen)
         env["RLF_COVERAGE_TEST_FORCE_SEEN"] = str(force_seen)
-        wrapper = subprocess.Popen(
-            [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-            creationflags=0x00000200,
-        )
+        wrapper_stdout = self.root / "windows-wrapper-stdout.log"
+        wrapper_stderr = self.root / "windows-wrapper-stderr.log"
+        run_component = (f"{env.get('GITHUB_RUN_ID', 'local')}-"
+                         f"{env.get('GITHUB_RUN_ATTEMPT', '1')}")
+        collector_log = (self.root / "coverage-provenance-failures" / run_component
+                         / "coverage-provenance.log")
+        wrapper_stdout_file = wrapper_stdout.open("w", encoding="utf-8")
+        wrapper_stderr_file = wrapper_stderr.open("w", encoding="utf-8")
         try:
-            self._wait_for_path(started, wrapper)
+            wrapper = subprocess.Popen(
+                [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
+                text=True, stdout=wrapper_stdout_file, stderr=wrapper_stderr_file, env=env,
+                creationflags=0x00000200,
+            )
+        except BaseException:
+            wrapper_stdout_file.close()
+            wrapper_stderr_file.close()
+            raise
+        try:
+            try:
+                self._wait_for_path(started, wrapper)
+            except AssertionError as error:
+                wrapper_stdout_file.flush()
+                wrapper_stderr_file.flush()
+                details = [
+                    f"wrapper returncode: {wrapper.poll()}",
+                    f"wrapper stdout:\n{wrapper_stdout.read_text(encoding='utf-8', errors='replace')}",
+                    f"wrapper stderr:\n{wrapper_stderr.read_text(encoding='utf-8', errors='replace')}",
+                    f"child reached pre-handler marker: {before_handler.exists()}",
+                    f"child spawn error: {spawn_error.read_text(encoding='utf-8', errors='replace') if spawn_error.exists() else '<none>'}",
+                    f"child exit: {child_exit.read_text(encoding='ascii') if child_exit.exists() else '<still running or not started>'}",
+                    f"child stderr:\n{child_stderr.read_text(encoding='utf-8', errors='replace') if child_stderr.exists() else '<not created>'}",
+                    f"collector log:\n{collector_log.read_text(encoding='utf-8', errors='replace') if collector_log.exists() else '<not created>'}",
+                ]
+                self.fail(f"{error}; startup diagnostics:\n" + "\n".join(details))
             # Windows CTRL_BREAK broadcasts can terminate the wrapper's
             # console group before Python handles the event. Inject only the
             # wrapper's first interrupt in test mode; the real descendant
@@ -597,15 +642,23 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
             self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
                              outputs["coverage-summary.md"])
         finally:
-            was_released = release.exists()
-            release.touch()
             if wrapper.poll() is None:
-                wrapper.kill()
-                wrapper.communicate(timeout=10)
-            if started.exists() and not was_released:
-                deadline = time.monotonic() + 1
-                while not done.exists() and time.monotonic() < deadline:
+                # Drive the real wait loop through graceful and force stop so
+                # the collector Job Object drains before TemporaryDirectory
+                # removes files that its descendants may still have open.
+                graceful_interrupt.touch()
+                graceful_deadline = time.monotonic() + 10
+                while (wrapper.poll() is None and not graceful_seen.exists()
+                       and time.monotonic() < graceful_deadline):
                     time.sleep(0.01)
+                force_interrupt.touch()
+                force_deadline = time.monotonic() + 20
+                while (wrapper.poll() is None and not force_seen.exists()
+                       and time.monotonic() < force_deadline):
+                    time.sleep(0.01)
+                wrapper.wait(timeout=20)
+            wrapper_stdout_file.close()
+            wrapper_stderr_file.close()
 
     @unittest.skipIf(os.name == "nt", "POSIX process-group behavior")
     def test_interrupt_waits_for_grandchild_before_rollback_and_unlock(self):
