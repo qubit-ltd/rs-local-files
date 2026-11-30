@@ -44,7 +44,7 @@ pub(super) struct WorkerStreamInner {
     /// Whether successful writes publish append-specific facts.
     pub(super) append_mode: bool,
     /// Captured filesystem authority used to scope deterministic test gates.
-    #[cfg(feature = "async")]
+    #[cfg(feature = "test-support")]
     pub(super) authority_identity: usize,
     /// One-shot panic injection scoped to this worker instance.
     #[cfg(test)]

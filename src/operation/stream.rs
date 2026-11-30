@@ -784,6 +784,7 @@ mod tests {
             _handle_budget: Mutex::new(Some(std::sync::Arc::new(executor.reserve_handle().unwrap()))),
             observer: Some(observer.clone()),
             written_bytes: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: true,
             #[cfg(test)]
@@ -909,6 +910,7 @@ mod tests {
             _handle_budget: Mutex::new(Some(std::sync::Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
             written_bytes: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
             #[cfg(test)]
@@ -948,6 +950,7 @@ mod tests {
             _handle_budget: Mutex::new(Some(std::sync::Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
             written_bytes: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
             #[cfg(test)]
@@ -1061,6 +1064,7 @@ mod tests {
             _handle_budget: Mutex::new(Some(std::sync::Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
             written_bytes: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
             #[cfg(test)]

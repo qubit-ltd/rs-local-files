@@ -387,6 +387,7 @@ impl AsyncLocalFileSystem {
                             super::stream::WorkerStreamOptions {
                                 observer: None,
                                 append_mode: false,
+                                #[cfg(feature = "test-support")]
                                 authority_identity: Arc::as_ptr(&filesystem.core) as usize,
                             },
                         );
@@ -536,6 +537,7 @@ impl AsyncLocalFileSystem {
                         super::stream::WorkerStreamOptions {
                             observer: Some(worker_observer),
                             append_mode: options.mode() == crate::LocalWriteMode::Append,
+                            #[cfg(feature = "test-support")]
                             authority_identity: Arc::as_ptr(&filesystem.core) as usize,
                         },
                     );

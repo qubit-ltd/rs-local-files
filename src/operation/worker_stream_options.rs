@@ -15,5 +15,6 @@ pub(crate) struct WorkerStreamOptions {
     /// Whether writes should update append-specific facts.
     pub(crate) append_mode: bool,
     /// Identity of the filesystem authority that opened the stream.
+    #[cfg(feature = "test-support")]
     pub(crate) authority_identity: usize,
 }
