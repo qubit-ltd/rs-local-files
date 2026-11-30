@@ -102,6 +102,23 @@ fn shrink_staged_handle_quota(quota: &Mutex<Permit>, retained_handles: usize) {
     permit.shrink(release);
 }
 
+/// Maps writer failure certainty to publication and durability facts.
+fn writer_failure_facts(
+    state: crate::LocalWriteFailureState,
+) -> (LocalPublicationState, LocalDurabilityState) {
+    match state {
+        crate::LocalWriteFailureState::NotPublished => {
+            (LocalPublicationState::NotPublished, LocalDurabilityState::Unknown)
+        }
+        crate::LocalWriteFailureState::Published => {
+            (LocalPublicationState::Published, LocalDurabilityState::Failed)
+        }
+        crate::LocalWriteFailureState::Indeterminate => {
+            (LocalPublicationState::Unknown, LocalDurabilityState::Unknown)
+        }
+    }
+}
+
 impl AsyncLocalFileSystem {
     /// Sets the default symlink policy on this facade's owned filesystem value.
     ///
@@ -353,11 +370,7 @@ impl AsyncLocalFileSystem {
                         OperationOutcome::Succeeded(outcome)
                     }
                     Err(error) => {
-                        let publication = match error.state() {
-                            crate::LocalWriteFailureState::NotPublished => LocalPublicationState::NotPublished,
-                            crate::LocalWriteFailureState::Published => LocalPublicationState::Published,
-                            crate::LocalWriteFailureState::Indeterminate => LocalPublicationState::Unknown,
-                        };
+                        let (publication, writer_durability) = writer_failure_facts(error.state());
                         if append_effect_recorded {
                             let durability = match error.state() {
                                 crate::LocalWriteFailureState::Published => LocalDurabilityState::Failed,
@@ -372,7 +385,7 @@ impl AsyncLocalFileSystem {
                                 durability,
                             );
                         } else if publication != LocalPublicationState::NotPublished {
-                            record_writer_effect(scope, &observer, 0, publication, LocalDurabilityState::Failed);
+                            record_writer_effect(scope, &observer, 0, publication, writer_durability);
                         }
                         OperationOutcome::Failed(LocalWriterCommandError::Commit(error))
                     }
@@ -1084,6 +1097,7 @@ mod relative_host_publish_tests {
 
     use super::AsyncLocalFileSystem;
     use super::lock_publication_state;
+    use super::writer_failure_facts;
     use crate::operation::LocalExecutionConfig;
     use crate::operation::LocalIoExecutor;
     use crate::operation::LocalOperationOptions;
@@ -1114,6 +1128,24 @@ mod relative_host_publish_tests {
             executor,
             Some(root.to_path_buf()),
         )
+    }
+
+    #[test]
+    fn test_writer_indeterminate_publication_has_unknown_durability() {
+        assert_eq!(
+            (
+                LocalPublicationState::Unknown,
+                crate::operation::LocalDurabilityState::Unknown,
+            ),
+            writer_failure_facts(crate::LocalWriteFailureState::Indeterminate),
+        );
+        assert_eq!(
+            (
+                LocalPublicationState::Published,
+                crate::operation::LocalDurabilityState::Failed,
+            ),
+            writer_failure_facts(crate::LocalWriteFailureState::Published),
+        );
     }
 
     #[test]
@@ -1266,7 +1298,18 @@ mod relative_host_publish_tests {
         use crate::test_support::install_test_fault_shared_for_path;
 
         let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("published-before-sync-error");
+        let resolved_parent = directory.path().join("resolved-parent");
+        std::fs::create_dir(&resolved_parent).unwrap();
+        #[cfg(target_os = "linux")]
+        let requested_parent = {
+            let alias = directory.path().join("parent-alias");
+            std::os::unix::fs::symlink(&resolved_parent, &alias).unwrap();
+            alias
+        };
+        #[cfg(not(target_os = "linux"))]
+        let requested_parent = resolved_parent.clone();
+        let target = requested_parent.join("published-before-sync-error");
+        let resolved_target = resolved_parent.join("published-before-sync-error");
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let (access, executor) = create_temp_file_access(&manager, directory.path());
         let filesystem = AsyncLocalFileSystem::new(
@@ -1274,7 +1317,14 @@ mod relative_host_publish_tests {
             executor,
             Some(directory.path().to_path_buf()),
         );
-        let fault = install_test_fault_shared_for_path("temp-file-parent-sync", &target).unwrap();
+        let supports_required = crate::LocalFileSystem::host()
+            .unwrap()
+            .capabilities()
+            .supports_durable_temp_file_persist();
+        let fault = supports_required.then(|| {
+            install_test_fault_shared_for_path("temp-file-parent-sync", &resolved_target)
+                .expect("resolved persistence coordinate accepts fault")
+        });
         let (mut persist, _, facts) = filesystem
             .submit_temp_lifecycle(
                 &manager,
@@ -1289,22 +1339,33 @@ mod relative_host_publish_tests {
                 },
             )
             .unwrap();
-        match block_on(persist.wait_outcome()).unwrap() {
-            OperationOutcome::Failed(LocalTempLifecycleError::Persist(error)) => {
-                assert_eq!(error.state, crate::outcome::LocalPersistFailureState::Published);
-                assert_eq!(error.stage, crate::outcome::LocalPersistStage::SynchronizeDestination);
+        let outcome = block_on(persist.wait_outcome()).unwrap();
+        if supports_required {
+            match outcome {
+                OperationOutcome::Failed(LocalTempLifecycleError::Persist(error)) => {
+                    assert_eq!(error.state, crate::outcome::LocalPersistFailureState::Published);
+                    assert_eq!(error.stage, crate::outcome::LocalPersistStage::SynchronizeDestination);
+                }
+                _ => panic!("supported Required durability must reach injected post-install failure"),
             }
-            _ => panic!("expected post-install persist failure"),
+        } else {
+            assert!(matches!(
+                outcome,
+                OperationOutcome::Failed(LocalTempLifecycleError::Persist(error))
+                    if error.state == crate::outcome::LocalPersistFailureState::NotPublished
+            ));
         }
         drop(fault);
-        assert!(target.exists());
+        assert_eq!(resolved_target.exists(), supports_required);
         let snapshot = facts.snapshot();
-        assert_eq!(snapshot.modified_count, 1);
-        assert_eq!(snapshot.publication, LocalPublicationState::Published);
-        assert_eq!(snapshot.durability, crate::operation::LocalDurabilityState::Failed);
+        assert_eq!(snapshot.modified_count, u64::from(supports_required));
+        assert_eq!(snapshot.publication, if supports_required { LocalPublicationState::Published } else { LocalPublicationState::NotPublished });
+        assert_eq!(snapshot.durability, if supports_required { crate::operation::LocalDurabilityState::Failed } else { crate::operation::LocalDurabilityState::Unknown });
         let settlement = block_on(persist.wait_settlement());
-        assert_eq!(settlement.effects.len(), 1);
-        assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+        assert_eq!(settlement.effects.len(), usize::from(supports_required));
+        if supports_required {
+            assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+        }
     }
 
     #[cfg(feature = "test-support")]
@@ -1356,6 +1417,122 @@ mod relative_host_publish_tests {
             completion.settlement.effects[0].fact,
             qubit_operation::EffectFact::Unknown
         );
+    }
+
+    #[cfg(feature = "test-support")]
+    #[test]
+    fn test_seal_failure_facts_track_the_access_transition() {
+        use crate::test_support::install_test_fault_shared_for_path;
+
+        let cases = [
+            ("temp-seal-file-sync-before", crate::LocalTempAccessState::Writable, None),
+            (
+                "temp-seal-access-change",
+                crate::LocalTempAccessState::Indeterminate,
+                Some(qubit_operation::EffectFact::Unknown),
+            ),
+            (
+                "temp-seal-file-sync-after-access",
+                crate::LocalTempAccessState::ReadOnly,
+                Some(qubit_operation::EffectFact::Known),
+            ),
+        ];
+
+        for (fault_name, expected_access, expected_fact) in cases {
+            let directory = tempfile::tempdir().unwrap();
+            let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+            let (access, executor) = create_temp_file_access(&manager, directory.path());
+            fn find_file(root: &std::path::Path) -> Option<PathBuf> {
+                for entry in std::fs::read_dir(root).ok()? {
+                    let entry = entry.ok()?;
+                    let path = entry.path();
+                    if entry.file_type().ok()?.is_file() {
+                        return Some(path);
+                    }
+                    if entry.file_type().ok()?.is_dir()
+                        && let Some(path) = find_file(&path)
+                    {
+                        return Some(path);
+                    }
+                }
+                None
+            }
+            let temp_path = find_file(directory.path()).expect("created temp file path");
+            let filesystem = AsyncLocalFileSystem::new(
+                crate::LocalFileSystem::host().unwrap(),
+                executor,
+                Some(directory.path().to_path_buf()),
+            );
+            let fault = install_test_fault_shared_for_path(fault_name, &temp_path).unwrap();
+            let (mut seal, returned_access, facts) = filesystem
+                .submit_temp_lifecycle(
+                    &manager,
+                    Default::default(),
+                    LocalTempLifecycleRequest {
+                        access,
+                        command: LocalTempLifecycleCommand::Seal {
+                            options: crate::LocalSealOptions::default()
+                                .with_file_sync(crate::policy::LocalFileSyncRequirement::Required),
+                        },
+                    },
+                )
+                .unwrap();
+            match block_on(seal.wait_outcome()).unwrap() {
+                OperationOutcome::Failed(LocalTempLifecycleError::Seal { access_state, .. }) => {
+                    assert_eq!(access_state, expected_access);
+                }
+                _ => panic!("expected injected seal failure for {fault_name}"),
+            }
+            drop(fault);
+            let snapshot = facts.snapshot();
+            assert_eq!(snapshot.modified_count, 0);
+            assert_eq!(snapshot.publication, LocalPublicationState::NotPublished);
+            assert_eq!(snapshot.durability, crate::operation::LocalDurabilityState::Unknown);
+            if expected_fact == Some(qubit_operation::EffectFact::Unknown) {
+                assert!(snapshot.range_unknown);
+            }
+            let settlement = block_on(seal.wait_settlement());
+            match expected_fact {
+                None => assert!(settlement.effects.is_empty()),
+                Some(expected) => {
+                    assert_eq!(settlement.effects.len(), 1);
+                    assert_eq!(settlement.effects[0].fact, expected);
+                    assert!(settlement.effects[0].description.as_str().contains("temporary"));
+                }
+            }
+            if expected_access == crate::LocalTempAccessState::ReadOnly {
+                let fault = install_test_fault_shared_for_path(
+                    "temp-seal-file-sync-before",
+                    &temp_path,
+                )
+                .unwrap();
+                let (mut retry, _, retry_facts) = filesystem
+                    .submit_temp_lifecycle(
+                        &manager,
+                        Default::default(),
+                        LocalTempLifecycleRequest {
+                            access: returned_access,
+                            command: LocalTempLifecycleCommand::Seal {
+                                options: crate::LocalSealOptions::default()
+                                    .with_file_sync(crate::policy::LocalFileSyncRequirement::Required),
+                            },
+                        },
+                    )
+                    .unwrap();
+                assert!(matches!(
+                    block_on(retry.wait_outcome()).unwrap(),
+                    OperationOutcome::Failed(LocalTempLifecycleError::Seal {
+                        access_state: crate::LocalTempAccessState::ReadOnly,
+                        ..
+                    })
+                ));
+                drop(fault);
+                assert_eq!(retry_facts.snapshot().modified_count, 0);
+                let settlement = block_on(retry.wait_settlement());
+                assert_eq!(settlement.effects.len(), 1);
+                assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+            }
+        }
     }
 
     #[test]
