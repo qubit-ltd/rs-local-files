@@ -393,14 +393,39 @@ fn rooted_directory_ancestors(
     for ancestor in path.ancestors() {
         budget.check_deadline()?;
         let metadata = if ancestor.as_os_str().is_empty() {
-            root.metadata()?
+            let result = root.metadata();
+            budget.check_deadline()?;
+            result?
         } else {
             let relative = crate::local::LocalRelativePath::new(ancestor)
                 .expect("rooted ancestor preserves validated relative components");
-            match root.symlink_metadata(&relative) {
+            let result = {
+                #[cfg(test)]
+                if let Err(error) = crate::tests::native_io_fault_tests::check(
+                    crate::tests::native_io_fault_tests::NativeIoPoint::RootedCopyAncestorLstat,
+                ) {
+                    Err(error)
+                } else {
+                    root.symlink_metadata(&relative)
+                }
+                #[cfg(not(test))]
+                {
+                    root.symlink_metadata(&relative)
+                }
+            };
+            #[cfg(test)]
+            crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+                crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyDestinationAncestorLstatInspected,
+            );
+            budget.check_deadline()?;
+            match result {
                 Ok(metadata) if metadata.kind() == crate::rooted::EntryKind::Directory => {
-                    let handle = root.open_probe_file(&relative)?;
-                    crate::rooted::Metadata::from_open_file(&handle)?
+                    let handle_result = root.open_probe_file(&relative);
+                    budget.check_deadline()?;
+                    let handle = handle_result?;
+                    let metadata_result = crate::rooted::Metadata::from_open_file(&handle);
+                    budget.check_deadline()?;
+                    metadata_result?
                 }
                 Ok(_) => continue,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,

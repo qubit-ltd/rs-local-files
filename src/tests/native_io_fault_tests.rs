@@ -36,6 +36,7 @@ pub(crate) enum NativeIoPoint {
     DeleteRemoveDirectory,
     HostTreeSymlinkCreate,
     HostTreeEntryIdentity,
+    RootedCopyAncestorLstat,
 }
 
 struct FaultPlan {

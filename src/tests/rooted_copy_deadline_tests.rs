@@ -678,6 +678,35 @@ fn test_rooted_copy_deadline_after_destination_ancestor_lstat_skips_open_probe()
 }
 
 #[test]
+fn test_rooted_copy_deadline_after_failed_destination_ancestor_lstat_returns_timeout() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    fs::create_dir(fixture.path().join("source")).expect("source directory");
+    fs::write(fixture.path().join("source/payload"), b"keep").expect("source child");
+    fs::create_dir(fixture.path().join("target")).expect("target directory");
+    fs::write(fixture.path().join("target/sentinel"), b"preserve").expect("target child");
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyDestinationAncestorLstatInspected);
+    let lstat_fault = NativeIoFaultGuard::fail_on(NativeIoPoint::RootedCopyAncestorLstat, 1);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target"),
+            &LocalCopyOptions::new()
+                .with_tree_source()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("expired failed ancestor lstat must report the deadline");
+
+    assert!(lstat_fault.fired(), "the ancestor lstat failure must be injected");
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert!(failure.error().path().is_some_and(|path| path.ends_with("target")));
+    assert_eq!(None, failure.error().target());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(b"preserve", fs::read(fixture.path().join("target/sentinel")).unwrap().as_slice());
+}
+
+#[test]
 fn test_rooted_copy_deadline_after_child_directory_identity_preserves_prior_progress() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
     fs::create_dir(fixture.path().join("source")).expect("source root");
