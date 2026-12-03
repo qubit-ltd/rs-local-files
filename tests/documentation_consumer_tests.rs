@@ -934,18 +934,11 @@ fn test_documented_async_writer_and_walker_open_failures_execute_as_consumers() 
         std::env::var_os("CARGO_TARGET_DIR").as_deref(),
         &workspace.path().join("target"),
     );
-    let parent_lock =
-        fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
-    let consumer_lock =
-        consumer_lock::lock_with_parent_sources(ASYNC_WALKER_CONSUMER_LOCK, &parent_lock);
+    let parent_lock = fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
+    let consumer_lock = consumer_lock::lock_with_parent_sources(ASYNC_WALKER_CONSUMER_LOCK, &parent_lock);
 
     for (language_index, (language, guide)) in GUIDES.into_iter().enumerate() {
-        let dependencies = extract_marked(
-            guide,
-            ASYNC_WALKER_DEPS_START,
-            ASYNC_WALKER_DEPS_END,
-            language,
-        );
+        let dependencies = extract_marked(guide, ASYNC_WALKER_DEPS_START, ASYNC_WALKER_DEPS_END, language);
         let dependency_line = dependencies
             .lines()
             .find(|line| line.trim_start().starts_with("qubit-local-files ="))

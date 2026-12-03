@@ -95,6 +95,11 @@ pub(super) struct WorkerWalkInner {
 
 impl WorkerWalkInner {
     /// Completes one worker cleanup attempt and wakes only its retry waiters.
+    ///
+    /// # Parameters
+    ///
+    /// * `id` - Identifier of the cleanup attempt being completed.
+    /// * `result` - Native cleanup outcome to publish to its waiters.
     pub(super) fn finish_cleanup_attempt(&self, id: u64, result: io::Result<()>) {
         let waiters = self
             .close_state

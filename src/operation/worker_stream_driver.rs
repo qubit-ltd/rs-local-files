@@ -75,12 +75,10 @@ impl WorkerStreamDriver {
                 release_buffer_budget(&buffer_budget);
                 io::Error::other(error)
             })?;
-        let cleanup_permit = executor
-            .reserve_cleanup()
-            .ok_or_else(|| {
-                release_buffer_budget(&buffer_budget);
-                io::Error::new(io::ErrorKind::WouldBlock, "local stream cleanup capacity is full")
-            })?;
+        let cleanup_permit = executor.reserve_cleanup().ok_or_else(|| {
+            release_buffer_budget(&buffer_budget);
+            io::Error::new(io::ErrorKind::WouldBlock, "local stream cleanup capacity is full")
+        })?;
         let cleanup = WorkerCleanup::<LocalStreamResource>::policy();
         let resource = LocalStreamResource::new_native(Self(Arc::new(WorkerStreamInner {
             executor,
@@ -157,6 +155,11 @@ impl WorkerStreamDriver {
 
 /// Returns byte capacity when native stream ownership was rejected before a
 /// worker cleanup task could take responsibility for it.
+///
+/// # Parameters
+///
+/// * `budget` - Shared byte permit to release after native ownership is
+///   dropped.
 fn release_buffer_budget(budget: &Arc<Mutex<super::super::internal::permits::Permit>>) {
     let mut budget = budget.lock().unwrap_or_else(|error| error.into_inner());
     let reserved = budget.amount();
@@ -546,8 +549,36 @@ mod tests {
     use super::WorkerStreamDriver;
     use super::WorkerStreamInner;
     use super::WorkerStreamState;
+    use super::release_buffer_budget;
     use crate::LocalExecutionConfig;
     use crate::LocalIoExecutor;
+
+    #[test]
+    fn test_rejected_stream_budget_release_recovers_poisoned_mutex() {
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(
+            manager,
+            LocalExecutionConfig {
+                max_owned_bytes: 128,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let budget = Arc::new(Mutex::new(executor.reserve_bytes(128).unwrap()));
+        let poison = Arc::clone(&budget);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = poison.lock().unwrap();
+            panic!("poison rejected stream budget");
+        }));
+
+        release_buffer_budget(&budget);
+
+        let amount = match budget.lock() {
+            Ok(_) => panic!("budget mutex should remain poisoned"),
+            Err(error) => error.into_inner().amount(),
+        };
+        assert_eq!(0, amount);
+    }
 
     struct CommandWakerProbe {
         inner: Arc<WorkerStreamInner>,
@@ -1536,7 +1567,10 @@ mod tests {
                 break;
             }
             drop((bytes, handle, cleanup));
-            assert!(std::time::Instant::now() < deadline, "async dispose should return all permits");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "async dispose should return all permits"
+            );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }

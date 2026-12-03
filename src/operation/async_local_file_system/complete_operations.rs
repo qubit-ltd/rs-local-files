@@ -479,7 +479,9 @@ impl AsyncLocalFileSystem {
                                 complete = false;
                                 break;
                             }
-                            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                                continue;
+                            }
                             Err(error) => {
                                 discard_buffer_and_refund(bytes, &budget, &diagnostic_path, authority_identity);
                                 return OperationOutcome::Failed(LocalFileError::from_io(

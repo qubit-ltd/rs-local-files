@@ -34,6 +34,10 @@ pub(super) struct WorkerWalkCloseState {
 
 impl WorkerWalkCloseState {
     /// Starts a cleanup attempt unless one is running or has succeeded.
+    ///
+    /// # Returns
+    ///
+    /// The new attempt identifier, or `None` when an attempt cannot start.
     pub(super) fn begin_attempt(&mut self) -> Option<u64> {
         if self.attempt_running || matches!(self.attempt_result, Some(Ok(()))) {
             return None;
@@ -45,6 +49,15 @@ impl WorkerWalkCloseState {
     }
 
     /// Publishes one cleanup attempt and wakes its independent waiters.
+    ///
+    /// # Parameters
+    ///
+    /// * `id` - Identifier assigned when this attempt began.
+    /// * `result` - Outcome to publish to its waiters.
+    ///
+    /// # Returns
+    ///
+    /// Registered waiters when this attempt is still current.
     pub(super) fn finish_attempt(&mut self, id: u64, result: io::Result<()>) -> Option<Vec<Waker>> {
         if !self.attempt_running || self.attempt_id != id {
             return None;
@@ -58,6 +71,14 @@ impl WorkerWalkCloseState {
     }
 
     /// Polls the latest managed cleanup attempt without changing close history.
+    ///
+    /// # Parameters
+    ///
+    /// * `waker` - Task notification handle to register while the attempt runs.
+    ///
+    /// # Returns
+    ///
+    /// The attempt result and an unused waker, if registration was unnecessary.
     pub(super) fn poll_attempt(&mut self, waker: Waker) -> (Poll<io::Result<()>>, Option<Waker>) {
         if let Some(result) = &self.attempt_result {
             let result = match result {
@@ -66,7 +87,11 @@ impl WorkerWalkCloseState {
             };
             return (result, Some(waker));
         }
-        if self.attempt_waiters.iter().any(|registered| registered.will_wake(&waker)) {
+        if self
+            .attempt_waiters
+            .iter()
+            .any(|registered| registered.will_wake(&waker))
+        {
             return (Poll::Pending, Some(waker));
         }
         self.attempt_waiters.push(waker);

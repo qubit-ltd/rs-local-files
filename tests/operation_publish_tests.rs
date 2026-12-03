@@ -2747,7 +2747,9 @@ fn test_recovery_charges_retained_roots_and_rejects_over_remaining_quota() {
             assert!(retained.is_empty());
             stage.expect("Publish failure keeps its stage")
         }
-        outcome => panic!("empty invalid owner policy should retain a Publish stage, got {outcome:?}"),
+        outcome => {
+            panic!("empty invalid owner policy should retain a Publish stage, got {outcome:?}")
+        }
     };
 
     let excessive = filesystem.submit_staged_tree_publish(
@@ -3133,7 +3135,9 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
             let (_, stage, _) = native.into_parts();
             stage.unwrap()
         }
-        outcome => panic!("invalid owner policy should produce a Publish recovery, got {outcome:?}"),
+        outcome => {
+            panic!("invalid owner policy should produce a Publish recovery, got {outcome:?}")
+        }
     };
     drop(other_recovery);
     drop(after_drop_recovery);

@@ -88,6 +88,7 @@ mod tests {
 
     use super::super::LocalWalkDriver;
     use super::LocalWalkResource;
+    use super::WorkerWalkCloseState;
 
     struct PanicOnDrop(Arc<AtomicUsize>);
 
@@ -140,6 +141,40 @@ mod tests {
         assert!(stop.is_ok(), "stop panic payload is safely disposed");
         assert_eq!(drops.load(Ordering::SeqCst), 3);
     }
+
+    #[test]
+    fn test_cleanup_attempt_poll_recovers_poisoned_close_state() {
+        struct EmptyDriver;
+
+        impl LocalWalkDriver for EmptyDriver {
+            fn poll_batch(
+                &self,
+                _: &mut Context<'_>,
+                _: u64,
+                _: usize,
+                _: usize,
+            ) -> Poll<io::Result<Option<Vec<PathBuf>>>> {
+                Poll::Ready(Ok(None))
+            }
+
+            fn request_stop(&self) {}
+
+            fn poll_closed(&self, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let state = Arc::new(std::sync::Mutex::new(WorkerWalkCloseState::default()));
+        let poison = Arc::clone(&state);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = poison.lock().unwrap();
+            panic!("poison walker close state");
+        }));
+        let resource = LocalWalkResource::new_native(EmptyDriver, state, Arc::new(|| {}));
+        let mut context = Context::from_waker(std::task::Waker::noop());
+
+        assert!(resource.poll_cleanup_attempt(&mut context).is_pending());
+    }
 }
 
 impl LocalWalkResource {
@@ -175,7 +210,8 @@ impl LocalWalkResource {
         resource
     }
 
-    /// Requests the initial close, or a fresh attempt after policy observed failure.
+    /// Requests the initial close, or a fresh attempt after policy observed
+    /// failure.
     pub(super) fn request_managed_cleanup(&self) {
         if self.cleanup_failure_observed.swap(false, Ordering::AcqRel) {
             if let Some(retry) = &self.cleanup_retry {
@@ -252,6 +288,10 @@ impl LocalWalkResource {
     }
 
     /// Polls the latest managed cleanup attempt independently of first close.
+    ///
+    /// # Parameters
+    ///
+    /// * `cx` - Task context used to register for the attempt result.
     pub(super) fn poll_cleanup_attempt(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let Some(state) = &self.close_state else {
             return self.poll_closed(cx, None);
@@ -260,7 +300,9 @@ impl LocalWalkResource {
             Ok(waker) => waker,
             Err(payload) => {
                 dispose_panic_payload(payload);
-                return Poll::Ready(Err(io::Error::other("Unconfirmed: local walker cleanup waiter panicked")));
+                return Poll::Ready(Err(io::Error::other(
+                    "Unconfirmed: local walker cleanup waiter panicked",
+                )));
             }
         };
         let (result, unused_waker) = state

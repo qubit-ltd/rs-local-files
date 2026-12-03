@@ -1362,7 +1362,9 @@ mod relative_host_publish_tests {
                     assert_eq!(error.state, crate::outcome::LocalPersistFailureState::Published);
                     assert_eq!(error.stage, crate::outcome::LocalPersistStage::SynchronizeDestination);
                 }
-                _ => panic!("supported Required durability must reach injected post-install failure"),
+                _ => {
+                    panic!("supported Required durability must reach injected post-install failure")
+                }
             }
         } else {
             assert!(matches!(

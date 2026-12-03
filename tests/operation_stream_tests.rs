@@ -507,7 +507,9 @@ fn test_staged_commit_reports_unpublished_failure_and_can_retry() {
         OperationOutcome::ChildFailed(failure) => panic!("writer open child failed: {failure:#?}"),
         OperationOutcome::Stopped(stop) => panic!("writer open stopped: {stop:#?}"),
         OperationOutcome::Panicked(panic) => panic!("writer open panicked: {panic:#?}"),
-        OperationOutcome::ExecutionFailed(failure) => panic!("writer open execution failed: {failure:#?}"),
+        OperationOutcome::ExecutionFailed(failure) => {
+            panic!("writer open execution failed: {failure:#?}")
+        }
     };
     assert_eq!(
         poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b"staged")).unwrap(),
@@ -563,7 +565,9 @@ fn test_closed_writer_retains_commit_error_without_retry_permission() {
     let mut writer = match opening.wait_outcome().unwrap() {
         OperationOutcome::Succeeded(writer) => writer,
         OperationOutcome::Failed(error) => panic!("staged writer open failed: {error:#?}"),
-        OperationOutcome::ChildFailed(failure) => panic!("staged writer open child failed: {failure:#?}"),
+        OperationOutcome::ChildFailed(failure) => {
+            panic!("staged writer open child failed: {failure:#?}")
+        }
         OperationOutcome::Stopped(stop) => panic!("staged writer open stopped: {stop:#?}"),
         OperationOutcome::Panicked(panic) => panic!("staged writer open panicked: {panic:#?}"),
         OperationOutcome::ExecutionFailed(failure) => {
@@ -2891,11 +2895,21 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
     };
 
     let mut failed_reader = filesystem
-        .submit_open_reader(&manager, rejected.clone(), reader_path.clone(), LocalReadOptions::default())
+        .submit_open_reader(
+            &manager,
+            rejected.clone(),
+            reader_path.clone(),
+            LocalReadOptions::default(),
+        )
         .unwrap();
     failed_reader.wait_settlement().unwrap();
     let mut reader_probe = filesystem
-        .submit_open_reader(&manager, Default::default(), reader_path.clone(), LocalReadOptions::default())
+        .submit_open_reader(
+            &manager,
+            Default::default(),
+            reader_path.clone(),
+            LocalReadOptions::default(),
+        )
         .expect("reader bytes return after post-open resource-scope rejection");
     let mut reader = match reader_probe.wait_outcome().unwrap() {
         OperationOutcome::Succeeded(reader) => reader,
@@ -2904,10 +2918,18 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
     poll_worker(|cx| Box::pin(reader.close()).as_mut().poll(cx)).unwrap();
     drop(reader);
     reader_probe.wait_settlement().unwrap();
-    assert!(matches!(failed_reader.try_take_outcome().unwrap(), Some(OperationOutcome::Failed(_))));
+    assert!(matches!(
+        failed_reader.try_take_outcome().unwrap(),
+        Some(OperationOutcome::Failed(_))
+    ));
 
     let mut failed_writer = filesystem
-        .submit_open_writer(&manager, rejected.clone(), writer_path.clone(), LocalWriteOptions::default())
+        .submit_open_writer(
+            &manager,
+            rejected.clone(),
+            writer_path.clone(),
+            LocalWriteOptions::default(),
+        )
         .unwrap()
         .0;
     failed_writer.wait_settlement().unwrap();
@@ -2922,10 +2944,18 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
     poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
     drop(writer);
     writer_probe.wait_settlement().unwrap();
-    assert!(matches!(failed_writer.try_take_outcome().unwrap(), Some(OperationOutcome::Failed(_))));
+    assert!(matches!(
+        failed_writer.try_take_outcome().unwrap(),
+        Some(OperationOutcome::Failed(_))
+    ));
 
     let mut failed_walker = filesystem
-        .submit_open_walker(&manager, rejected, directory.path().to_path_buf(), LocalListOptions::default())
+        .submit_open_walker(
+            &manager,
+            rejected,
+            directory.path().to_path_buf(),
+            LocalListOptions::default(),
+        )
         .unwrap();
     failed_walker.wait_settlement().unwrap();
     let mut walker_probe = filesystem
@@ -2943,7 +2973,10 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
     poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap();
     drop(walker);
     walker_probe.wait_settlement().unwrap();
-    assert!(matches!(failed_walker.try_take_outcome().unwrap(), Some(OperationOutcome::Failed(_))));
+    assert!(matches!(
+        failed_walker.try_take_outcome().unwrap(),
+        Some(OperationOutcome::Failed(_))
+    ));
 }
 
 #[cfg(feature = "test-support")]
@@ -2987,7 +3020,11 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
     let observer = walker.close_observer();
     let fault = install_test_fault_shared("walker-cleanup-panic").unwrap();
     let close_error = poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap_err();
-    assert!(close_error.to_string().contains("Unconfirmed: local walker cleanup task panicked"));
+    assert!(
+        close_error
+            .to_string()
+            .contains("Unconfirmed: local walker cleanup task panicked")
+    );
     let observer_error = poll_worker(|cx| Box::pin(observer.wait_closed()).as_mut().poll(cx)).unwrap_err();
     assert_eq!(close_error.to_string(), observer_error.to_string());
     drop(walker);
@@ -2997,25 +3034,33 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
     let settlement = opening.wait_settlement().unwrap();
     assert_eq!(settlement.recovery_count, 1);
     assert_eq!(settlement.cleanup_failures.len(), 1);
-    assert!(settlement.cleanup_failures[0]
-        .summary
-        .as_str()
-        .contains("Unconfirmed: local walker cleanup task panicked"));
+    assert!(
+        settlement.cleanup_failures[0]
+            .summary
+            .as_str()
+            .contains("Unconfirmed: local walker cleanup task panicked")
+    );
     let recovery = settlement.recoveries[0].clone();
     let snapshot = recovery.snapshot();
     assert_eq!(snapshot.resources.len(), 1);
     assert_eq!(snapshot.resources[0], settlement.cleanup_failures[0].resource_id);
 
-    assert!(filesystem
-        .submit_open_walker(
-            &manager,
-            Default::default(),
-            directory.path().to_path_buf(),
-            LocalListOptions::default(),
-        )
-        .is_err(), "native walker budgets remain held until recovery confirms cleanup");
+    assert!(
+        filesystem
+            .submit_open_walker(
+                &manager,
+                Default::default(),
+                directory.path().to_path_buf(),
+                LocalListOptions::default(),
+            )
+            .is_err(),
+        "native walker budgets remain held until recovery confirms cleanup"
+    );
     let attempt = recovery.try_retry().unwrap();
-    assert!(recovery.try_retry().is_err(), "overlapping recovery waits must not enqueue duplicate cleanup");
+    assert!(
+        recovery.try_retry().is_err(),
+        "overlapping recovery waits must not enqueue duplicate cleanup"
+    );
     let report = attempt.wait().unwrap();
     assert_eq!(report.recovery.phase, RecoveryPhase::Resolved);
 

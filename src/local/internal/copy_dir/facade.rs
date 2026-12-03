@@ -101,31 +101,23 @@ fn copy_dir_all_with_scope(
     let mut budget = CopyBudget::new(options);
     let source_result = absolute_path(src);
     #[cfg(feature = "test-support")]
-    let source_result = if crate::local::internal::test_support::is_enabled("copy-source-absolute")
-    {
+    let source_result = if crate::local::internal::test_support::is_enabled("copy-source-absolute") {
         Err(crate::local::test_fault_error())
     } else {
         source_result
     };
-    let src = with_copy_context(
-        source_result,
-        LocalCopyDirStage::InspectSource,
-        src,
-        dst,
-        &stats,
-    )?;
+    let src = with_copy_context(source_result, LocalCopyDirStage::InspectSource, src, dst, &stats)?;
     let destination_result = if dst.as_os_str().is_empty() {
         Ok(dst.to_path_buf())
     } else {
         absolute_path(dst)
     };
     #[cfg(feature = "test-support")]
-    let destination_result =
-        if crate::local::internal::test_support::is_enabled("copy-destination-absolute") {
-            Err(crate::local::test_fault_error())
-        } else {
-            destination_result
-        };
+    let destination_result = if crate::local::internal::test_support::is_enabled("copy-destination-absolute") {
+        Err(crate::local::test_fault_error())
+    } else {
+        destination_result
+    };
     let dst = with_copy_context(
         destination_result,
         LocalCopyDirStage::PrepareDestination,
@@ -139,13 +131,7 @@ fn copy_dir_all_with_scope(
         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyDestinationPrefixResolved,
     );
     budget.check_deadline().map_err(|source| {
-        super::error::copy_dir_error(
-            LocalCopyDirStage::PrepareDestination,
-            &src,
-            &dst,
-            &stats,
-            source,
-        )
+        super::error::copy_dir_error(LocalCopyDirStage::PrepareDestination, &src, &dst, &stats, source)
     })?;
     let destination_root = with_copy_context(
         destination_root_result,
@@ -161,12 +147,11 @@ fn copy_dir_all_with_scope(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyScopeResolved,
         );
     }
-    budget.check_deadline().map_err(|source| {
-        super::error::copy_dir_error(LocalCopyDirStage::InspectSource, &src, &dst, &stats, source)
-    })?;
-    let scope_root = scope_result.map_err(|error| {
-        super::error::copy_dir_error(LocalCopyDirStage::InspectSource, &src, &dst, &stats, error)
-    })?;
+    budget
+        .check_deadline()
+        .map_err(|source| super::error::copy_dir_error(LocalCopyDirStage::InspectSource, &src, &dst, &stats, source))?;
+    let scope_root = scope_result
+        .map_err(|error| super::error::copy_dir_error(LocalCopyDirStage::InspectSource, &src, &dst, &stats, error))?;
     copy_dir_iterative(
         &src,
         &dst,
@@ -203,10 +188,7 @@ mod tests {
         .expect_err("missing scope must reject the copy");
         assert_eq!(error.stage(), LocalCopyDirStage::InspectSource);
         assert!(!destination.exists());
-        assert_eq!(
-            std::fs::read(source.join("file")).expect("source remains"),
-            b"original"
-        );
+        assert_eq!(std::fs::read(source.join("file")).expect("source remains"), b"original");
     }
 
     #[test]
@@ -215,9 +197,7 @@ mod tests {
         let source = fixture.path().join("source");
         let destination = fixture.path().join("destination");
         std::fs::create_dir(&source).expect("source directory");
-        let _clock = observations::DeadlineClockGuard::expire_at(
-            DeadlineBoundary::HostCopyDestinationPrefixResolved,
-        );
+        let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyDestinationPrefixResolved);
 
         let error = super::copy_dir_all_with_paths_scoped(
             &source,
@@ -239,8 +219,7 @@ mod tests {
         let scope = fixture.path().join("scope");
         std::fs::create_dir(&source).expect("source directory");
         std::fs::create_dir(&scope).expect("scope directory");
-        let _clock =
-            observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyScopeResolved);
+        let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyScopeResolved);
 
         let error = super::copy_dir_all_with_paths_scoped(
             &source,

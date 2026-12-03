@@ -55,27 +55,16 @@ pub(crate) fn copy_tree<B: CopyTreeBackend>(
     while !frames.is_empty() {
         let current = backend.frame_context(frames.last().expect("non-empty frame stack"));
         if let Err(source_error) = budget.check_deadline() {
-            return Err(backend.error(
-                LocalCopyDirStage::ReadSourceDirectory,
-                &current,
-                stats,
-                source_error,
-            ));
+            return Err(backend.error(LocalCopyDirStage::ReadSourceDirectory, &current, stats, source_error));
         }
 
-        let next_result =
-            backend.next_entry(frames.last_mut().expect("non-empty frame stack"), stats);
+        let next_result = backend.next_entry(frames.last_mut().expect("non-empty frame stack"), stats);
         #[cfg(test)]
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::CopyTreeEntryRead,
         );
         if let Err(source_error) = budget.check_deadline() {
-            return Err(backend.error(
-                LocalCopyDirStage::ReadSourceDirectory,
-                &current,
-                stats,
-                source_error,
-            ));
+            return Err(backend.error(LocalCopyDirStage::ReadSourceDirectory, &current, stats, source_error));
         }
         let next = next_result?;
         let Some(entry) = next else {
@@ -84,12 +73,7 @@ pub(crate) fn copy_tree<B: CopyTreeBackend>(
                 crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyBeforeDirectoryMetadata,
             );
             if let Err(source_error) = budget.check_deadline() {
-                return Err(backend.error(
-                    LocalCopyDirStage::PreservePermissions,
-                    &current,
-                    stats,
-                    source_error,
-                ));
+                return Err(backend.error(LocalCopyDirStage::PreservePermissions, &current, stats, source_error));
             }
             let frame = frames.pop().expect("non-empty frame stack");
             backend.finish_frame(frame, stats)?;
@@ -98,20 +82,10 @@ pub(crate) fn copy_tree<B: CopyTreeBackend>(
 
         let child = backend.child_context(&current, &entry);
         if let Err(source_error) = budget.check_depth(child.depth) {
-            return Err(backend.error(
-                LocalCopyDirStage::InspectSourceEntry,
-                &child,
-                stats,
-                source_error,
-            ));
+            return Err(backend.error(LocalCopyDirStage::InspectSourceEntry, &child, stats, source_error));
         }
         if let Err(source_error) = budget.charge_entry() {
-            return Err(backend.error(
-                LocalCopyDirStage::UpdateStatistics,
-                &child,
-                stats,
-                source_error,
-            ));
+            return Err(backend.error(LocalCopyDirStage::UpdateStatistics, &child, stats, source_error));
         }
         if let Some(frame) = backend.process_entry(entry, &child, stats, budget)? {
             frames.push(frame);

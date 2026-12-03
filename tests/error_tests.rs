@@ -98,7 +98,9 @@ fn test_read_text_invalid_encoding_source_survives_error_conversions() {
 
     let source = error.into_source().expect("typed UTF-8 source should transfer");
     match source {
-        LocalFileErrorSource::InvalidEncoding(source) => assert_eq!(source.as_bytes(), [0xff, b'x']),
+        LocalFileErrorSource::InvalidEncoding(source) => {
+            assert_eq!(source.as_bytes(), [0xff, b'x'])
+        }
         other => panic!("expected invalid-encoding source, got {other:?}"),
     }
 
