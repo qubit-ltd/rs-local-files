@@ -30,12 +30,14 @@ mod publish;
 /// separate [`LocalFactObserver`](super::LocalFactObserver). The handle owns
 /// the result slot; take its outcome to receive the result and release the
 /// handle's owned-memory reference. Stop requests are cooperative and do not
-/// substitute for taking the outcome. Settlement is observed separately from
-/// the outcome. If the result contains a reader, writer, or walker, close and
-/// drop it before waiting for settlement to ensure its native-handle permit is
-/// returned. Fact observers share one bounded record permit across the
-/// caller's value and internal clones. Dropping the caller's observer releases
-/// only that reference; the permit returns when the last holder is dropped. In
+/// substitute for taking the outcome. An accepted stop can make a `Stopped`
+/// outcome available before worker cleanup settles, so take the outcome and
+/// wait for settlement as separate steps. If the result contains a reader,
+/// writer, or walker, close and drop it before waiting for settlement to ensure
+/// its native-handle permit is returned. Fact observers share one bounded
+/// record permit across the caller's value and internal clones. Dropping the
+/// caller's observer releases only that reference; the permit returns when the
+/// last holder is dropped. In
 /// the writer-open path, local facts can be updated even when the manager
 /// rejects the corresponding effect record after a stop request. The rejected
 /// record is exposed as `effect_record_error`; it does not erase the observed
