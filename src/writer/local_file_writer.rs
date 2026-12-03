@@ -203,7 +203,7 @@ impl LocalFileWriter {
         self.failure_state
     }
 
-    #[cfg(all(test, feature = "async", unix))]
+    #[cfg(all(test, feature = "async", feature = "test-support", unix))]
     pub(crate) fn set_failure_state_for_test(&mut self, state: LocalWriteFailureState) {
         self.failure_state = Some(state);
     }

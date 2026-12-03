@@ -54,6 +54,9 @@ impl LocalFileSystem {
     /// accepts a regular file or final symbolic link; `Tree` requires a real
     /// directory; `Auto` selects from the observed kind. Final links are
     /// copied as entries. A directory-qualified path requires tree mode.
+    /// Host and rooted copies reject source and destination paths that identify
+    /// the same filesystem entry, including hard-link aliases, as
+    /// `InvalidPath`.
     ///
     /// # Parameters
     ///
@@ -70,7 +73,9 @@ impl LocalFileSystem {
     ///
     /// Returns a structured failure for invalid paths/options, unsupported
     /// source kinds, unmet requirements, exhausted budgets, or native I/O
-    /// failures. Source-mode mismatch is rejected before destination mutation.
+    /// failures. Same-entry rejection is unchanged and retains source and
+    /// destination context. Source-mode mismatch is rejected before
+    /// destination mutation.
     /// Tree copies can fail after publishing descendants; inspect the failure
     /// state, partial statistics, and cleanup error before retrying.
     #[allow(clippy::result_large_err)]

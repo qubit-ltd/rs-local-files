@@ -1296,8 +1296,9 @@ mod relative_host_publish_tests {
         use crate::test_support::install_test_fault_shared_for_path;
 
         let directory = tempfile::tempdir().unwrap();
-        let resolved_parent = directory.path().join("resolved-parent");
-        std::fs::create_dir(&resolved_parent).unwrap();
+        let requested_parent = directory.path().join("private-parent");
+        std::fs::create_dir(&requested_parent).unwrap();
+        let resolved_parent = requested_parent.canonicalize().unwrap();
         #[cfg(target_os = "linux")]
         let requested_parent = {
             let alias = directory.path().join("parent-alias");
@@ -1305,11 +1306,11 @@ mod relative_host_publish_tests {
             alias
         };
         #[cfg(not(target_os = "linux"))]
-        let requested_parent = resolved_parent.clone();
+        let requested_parent = requested_parent;
         let target = requested_parent.join("published-before-sync-error");
         let resolved_target = resolved_parent.join("published-before-sync-error");
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let (access, executor) = create_temp_file_access(&manager, directory.path());
+        let (access, executor) = create_temp_file_access(&manager, &requested_parent);
         let filesystem = AsyncLocalFileSystem::new(
             crate::LocalFileSystem::host().unwrap(),
             executor,
@@ -1319,6 +1320,25 @@ mod relative_host_publish_tests {
             .unwrap()
             .capabilities()
             .supports_durable_temp_file_persist();
+        if supports_required {
+            let unrelated_target = requested_parent.join("unrelated-target");
+            let unrelated_fault_target = resolved_parent.join("selector-coordinate");
+            let unrelated_fault = install_test_fault_shared_for_path("temp-file-parent-sync", &unrelated_fault_target)
+                .expect("unrelated persistence coordinate accepts fault");
+            let unrelated_persist = crate::LocalFileSystem::host()
+                .unwrap()
+                .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&requested_parent))
+                .unwrap();
+            let unrelated_outcome = unrelated_persist
+                .persist_with(
+                    &unrelated_target,
+                    LocalPersistOptions::new().with_durability(crate::policy::LocalDurabilityRequirement::Required),
+                )
+                .expect("a selector for another target must not intercept this persist");
+            assert!(unrelated_outcome.path().exists());
+            drop(unrelated_fault);
+            std::fs::remove_file(unrelated_outcome.path()).unwrap();
+        }
         let fault = supports_required.then(|| {
             install_test_fault_shared_for_path("temp-file-parent-sync", &resolved_target)
                 .expect("resolved persistence coordinate accepts fault")
@@ -1456,8 +1476,17 @@ mod relative_host_publish_tests {
 
         for (fault_name, expected_access, expected_fact) in cases {
             let directory = tempfile::tempdir().unwrap();
+            let resolved_parent = directory.path().canonicalize().unwrap();
+            #[cfg(target_os = "linux")]
+            let requested_parent = {
+                let alias = directory.path().join("parent-alias");
+                std::os::unix::fs::symlink(&resolved_parent, &alias).unwrap();
+                alias
+            };
+            #[cfg(not(target_os = "linux"))]
+            let requested_parent = resolved_parent.clone();
             let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-            let (access, executor) = create_temp_file_access(&manager, directory.path());
+            let (access, executor) = create_temp_file_access(&manager, &requested_parent);
             fn find_file(root: &std::path::Path) -> Option<PathBuf> {
                 for entry in std::fs::read_dir(root).ok()? {
                     let entry = entry.ok()?;
@@ -1473,11 +1502,49 @@ mod relative_host_publish_tests {
                 }
                 None
             }
-            let temp_path = find_file(directory.path()).expect("created temp file path");
+            let unrelated_directory = tempfile::tempdir().unwrap();
+            let unrelated_resolved_parent = unrelated_directory.path().canonicalize().unwrap();
+            #[cfg(target_os = "linux")]
+            let unrelated_requested_parent = {
+                let alias = unrelated_directory.path().join("parent-alias");
+                std::os::unix::fs::symlink(&unrelated_resolved_parent, &alias).unwrap();
+                alias
+            };
+            #[cfg(not(target_os = "linux"))]
+            let unrelated_requested_parent = unrelated_resolved_parent.clone();
+            let (unrelated_access, unrelated_executor) = create_temp_file_access(&manager, &unrelated_requested_parent);
+            let unrelated_temp_path = find_file(&unrelated_resolved_parent).expect("created unrelated temp file path");
+            let unrelated_filesystem = AsyncLocalFileSystem::new(
+                crate::LocalFileSystem::host().unwrap(),
+                unrelated_executor,
+                Some(unrelated_requested_parent),
+            );
+            let unrelated_fault_path = unrelated_temp_path.with_file_name("unrelated-seal-coordinate");
+            let unrelated_fault = install_test_fault_shared_for_path(fault_name, &unrelated_fault_path).unwrap();
+            let (mut unrelated_seal, unrelated_returned_access, _) = unrelated_filesystem
+                .submit_temp_lifecycle(
+                    &manager,
+                    Default::default(),
+                    LocalTempLifecycleRequest {
+                        access: unrelated_access,
+                        command: LocalTempLifecycleCommand::Seal {
+                            options: crate::LocalSealOptions::default()
+                                .with_file_sync(crate::policy::LocalFileSyncRequirement::Required),
+                        },
+                    },
+                )
+                .unwrap();
+            assert!(matches!(
+                block_on(unrelated_seal.wait_outcome()).unwrap(),
+                OperationOutcome::Succeeded(LocalTempLifecycleResult::Sealed(_))
+            ));
+            drop(unrelated_fault);
+            drop(unrelated_returned_access);
+            let temp_path = find_file(&resolved_parent).expect("created temp file path");
             let filesystem = AsyncLocalFileSystem::new(
                 crate::LocalFileSystem::host().unwrap(),
                 executor,
-                Some(directory.path().to_path_buf()),
+                Some(requested_parent),
             );
             let fault = install_test_fault_shared_for_path(fault_name, &temp_path).unwrap();
             let (mut seal, returned_access, facts) = filesystem

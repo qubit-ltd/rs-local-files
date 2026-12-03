@@ -51,7 +51,10 @@ impl RootedLocalFileSystem {
     /// Returns `LocalCopyFailure` for invalid descendants, forbidden link
     /// traversal, source-mode mismatches, conflicts, exhausted budgets,
     /// unsupported required guarantees, or native copy failures. Final links
-    /// are copied as entries. Failures retain recorded partial publication.
+    /// are copied as entries. Same-entry paths and hard-link aliases fail as
+    /// `InvalidPath` with `Unchanged` state, retaining source and target
+    /// context. Fixed-directory wrappers and async operations propagate this
+    /// structured failure. Other failures retain recorded partial publication.
     #[allow(clippy::result_large_err)]
     pub fn copy(
         &self,

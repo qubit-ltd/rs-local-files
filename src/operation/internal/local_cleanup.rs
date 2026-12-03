@@ -33,7 +33,7 @@ pub(super) use cleanup_wait::CleanupWait;
 #[cfg(test)]
 #[derive(Debug)]
 pub(super) struct CleanupPanicObservation {
-    /// The worker has removed the owner from shared cleanup state.
+    /// Whether the worker removed the owner from shared cleanup state.
     pub(super) owner_removed: bool,
     /// No worker result has reached the permit-release handoff.
     pub(super) pending_result_empty: bool,
@@ -103,9 +103,26 @@ fn cleanup_outcome(result: Option<(crate::LocalFileError, LocalTempResource)>) -
 /// # Parameters
 ///
 /// * `resource` — owner containing the native temporary object to release.
-fn cleanup_resource(resource: LocalTempResource) -> Option<(crate::LocalFileError, LocalTempResource)> {
-    let result = {
+#[cfg(test)]
+fn cleanup_resource(resource: &LocalTempResource) -> Result<(), crate::LocalFileError> {
+    cleanup_resource_with(resource, || {})
+}
+
+/// Runs cleanup while borrowing the original native owner, so a panic cannot
+/// consume it before the caller has built a recoverable outcome.
+///
+/// # Parameters
+///
+/// * `resource` — owner containing the native temporary object to release.
+/// * `before_cleanup` — callback run while holding the owner lock and before
+///   native cleanup begins.
+fn cleanup_resource_with(
+    resource: &LocalTempResource,
+    before_cleanup: impl FnOnce(),
+) -> Result<(), crate::LocalFileError> {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let mut native = resource.native.lock().unwrap_or_else(|e| e.into_inner());
+        before_cleanup();
         match native.as_mut() {
             Some(LocalTempNative::File(value)) => value.cleanup().map(|()| {
                 native.take();
@@ -129,8 +146,17 @@ fn cleanup_resource(resource: LocalTempResource) -> Option<(crate::LocalFileErro
             }
             None => Ok(()),
         }
-    };
-    result.err().map(|error| (error, resource))
+    }));
+    match result {
+        Ok(result) => result,
+        Err(payload) => {
+            dispose_panic_payload(payload);
+            Err(crate::LocalFileError::new(
+                crate::LocalFileErrorKind::Indeterminate,
+                crate::LocalFileOperation::Cleanup,
+            ))
+        }
+    }
 }
 
 /// Builds diagnostics tied to the registered resource identity.
@@ -180,7 +206,6 @@ mod tests {
     use super::CleanupState;
     use super::CleanupWait;
     use super::LocalCleanup;
-    #[cfg(feature = "test-support")]
     use super::cleanup_resource;
     use super::publish_cleanup_result;
     use super::safe_wake;
@@ -373,11 +398,11 @@ mod tests {
     #[cfg(feature = "test-support")]
     fn assert_cleanup_dispatch_retries(resource: LocalTempResource, parent: &std::path::Path, fault: &str) {
         let _fault = crate::test_support::install_test_fault(fault).expect("cleanup fault");
-        let Some((_error, resource)) = cleanup_resource(resource) else {
+        let Err(_error) = cleanup_resource(&resource) else {
             panic!("first cleanup should retain the owner after injected failure");
         };
         drop(_fault);
-        assert!(cleanup_resource(resource).is_none());
+        assert!(cleanup_resource(&resource).is_ok());
         assert_eq!(std::fs::read_dir(parent).unwrap().count(), 0);
     }
 
@@ -418,6 +443,29 @@ mod tests {
             *native = Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::Directory(anchor)));
         }
         assert_cleanup_dispatch_retries(directory_resource, parent.path(), "temp-directory-sandbox-remove");
+    }
+
+    #[test]
+    fn test_cleanup_panic_releases_native_lock_and_retries_same_resource_id() {
+        let parent = tempfile::tempdir().expect("temp parent");
+        let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
+        let resource = test_owner(&manager, &executor, parent.path());
+        let resource_id = resource.id.lock().expect("resource id lock").expect("registered id");
+
+        let error = super::cleanup_resource_with(&resource, || panic!("injected cleanup panic"))
+            .expect_err("panic becomes an indeterminate cleanup error");
+        assert_eq!(crate::LocalFileErrorKind::Indeterminate, error.kind());
+        assert_eq!(crate::LocalFileOperation::Cleanup, error.operation());
+        assert_eq!(
+            resource_id,
+            resource.id.lock().unwrap_or_else(|error| error.into_inner()).unwrap()
+        );
+        assert!(
+            cleanup_resource(&resource).is_ok(),
+            "poisoned native lock remains retryable"
+        );
+        assert_eq!(0, std::fs::read_dir(parent.path()).expect("temp parent").count());
     }
 
     #[test]
@@ -583,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn test_local_cleanup_panic_after_owner_take_leaves_settlement_pending_and_worker_continues() {
+    fn test_local_cleanup_panic_preserves_owner_and_publishes_indeterminate_settlement() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
         let executor = LocalIoExecutor::new(
@@ -620,6 +668,7 @@ mod tests {
 
         let (observation_tx, observation_rx) = std::sync::mpsc::sync_channel(1);
         let (body_done_tx, body_done_rx) = std::sync::mpsc::channel();
+        let (resource_id_tx, resource_id_rx) = std::sync::mpsc::channel();
         let parent_path = parent.path().to_path_buf();
         let body_executor = executor.clone();
         let mut operation = match block_on(manager.as_async().submit(
@@ -639,12 +688,15 @@ mod tests {
                 let id_slot = Arc::clone(&owner.id);
                 let cleanup = LocalCleanup::new(body_executor.cleanup_executor());
                 #[cfg(panic = "unwind")]
-                crate::operation::poison_test_mutex(&cleanup.panic_after_owner_take);
-                cleanup.inject_panic_after_owner_take(observation_tx);
+                crate::operation::poison_test_mutex(&cleanup.panic_during_cleanup);
+                cleanup.inject_panic_during_cleanup(observation_tx);
                 let reference = reservation
                     .commit_with(owner, cleanup)
                     .expect("managed temporary resource");
                 *id_slot.lock().unwrap_or_else(|error| error.into_inner()) = Some(reference.id());
+                resource_id_tx
+                    .send(reference.id())
+                    .expect("test records resource identity");
                 drop(reference);
                 body_done_tx.send(()).expect("test observes body completion");
                 Ok::<(), ()>(())
@@ -693,7 +745,7 @@ mod tests {
         let observation = observation_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .expect("LocalCleanup reaches its instance-scoped panic seam");
-        assert!(observation.owner_removed);
+        assert!(!observation.owner_removed);
         assert!(observation.pending_result_empty);
         assert!(observation.result_empty);
         assert!(
@@ -702,15 +754,38 @@ mod tests {
                 .expect("worker runs the queued task after cleanup panic"),
             "cleanup permit is returned before the following task runs"
         );
+        let report = poll_for(settlement.as_mut(), std::time::Duration::from_secs(2))
+            .expect("cleanup panic is settled as a failure");
+        assert_eq!(1, report.cleanup_failures_total);
+        let failure = report.cleanup_failures.first().expect("indeterminate cleanup failure");
+        assert_eq!("native temporary cleanup failed", failure.summary.as_str());
+        let resource_id = resource_id_rx.recv().expect("recorded resource identity");
+        assert_eq!(resource_id, failure.resource_id);
+        let source = failure.source.as_ref().expect("indeterminate error diagnostic");
+        let error = source
+            .downcast_ref::<crate::LocalFileError>()
+            .expect("local file error");
+        assert_eq!(crate::LocalFileErrorKind::Indeterminate, error.kind());
+        assert_eq!(crate::LocalFileOperation::Cleanup, error.operation());
+        assert_eq!(1, std::fs::read_dir(parent.path()).expect("temp parent").count());
+
+        let recovery = report
+            .recoveries
+            .first()
+            .expect("indeterminate cleanup retains a recovery handle")
+            .clone();
         assert_eq!(
-            0,
-            std::fs::read_dir(parent.path()).expect("temp parent").count(),
-            "the taken native owner is dropped during unwind and performs its own cleanup"
+            recovery.snapshot().resources.as_ref(),
+            &[resource_id],
+            "recovery handle retains the same resource"
         );
-        assert!(
-            poll_for(settlement.as_mut(), std::time::Duration::from_millis(100)).is_none(),
-            "settlement remains pending because the cleanup result was not published"
-        );
+        let retry = recovery
+            .try_retry()
+            .expect("cleanup recovery retry is admitted")
+            .wait()
+            .expect("cleanup recovery retry completes");
+        assert_eq!(qubit_operation::RecoveryPhase::Resolved, retry.recovery.phase);
+        assert_eq!(0, std::fs::read_dir(parent.path()).expect("temp parent").count());
     }
 
     #[test]

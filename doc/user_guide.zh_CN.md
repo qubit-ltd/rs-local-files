@@ -171,7 +171,12 @@ let recoveries = match opening.wait_outcome().await? {
         }
         return Err(std::io::Error::other(format!("reader 打开已停止：{report:?}")).into());
     }
-    _ => return Err(std::io::Error::other("reader 打开没有失败").into()),
+    other => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("reader settlement 诊断：{failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("reader 恢复 owner 仍被保留：{recovery:?}"); }
+        return Err(std::io::Error::other("reader 打开未返回 reader").into());
+    },
 };
 Ok(recoveries)
 // END executable async reader failure example
@@ -226,9 +231,10 @@ authority 与 cleanup reservation 使用各自的生命周期。并发 walker �
 完整预留时，提交先以 `CapacityExceeded` 拒绝请求；资源充足时才会接纳任务，并由 operation outcome
 报告 `InvalidOptions`。
 
-worker 保留一个不超过 256 KiB 的批次，以及至多一个用于前瞻的延迟路径，后者也不超过 256 KiB。
-单条路径超过前瞻上限时会被丢弃，并报告资源限制错误。批次和前瞻分别计限；walker 保留的路径字节
-合计最多 512 KiB，不包括分配器开销。
+每次提交 walker 时，都会从 executor 共享的已拥有字节池预留 512 KiB 用于路径存储。worker 保留一个
+不超过 256 KiB 的批次，以及至多一个用于前瞻的延迟路径，后者也不超过 256 KiB。单条路径超过前瞻
+上限时会被丢弃，并报告资源限制错误。两项限额都包含在这份预留内，不包括分配器开销。每个并发
+walker 都会预留完整的 512 KiB；请根据目标并发数及其他活跃操作配置共享池。
 
 如果清理报告保留了 walker owner，settlement 会携带 recovery handle。清理成功或完成运维交接前应
 一直保留它。原生 walker 接纳时已预留清理队列槽位，普通队列饱和不会占用该槽位；worker 已停止或
@@ -254,9 +260,25 @@ let mut opening = filesystem.submit_open_walker(
 )?.into_async();
 let mut walker = match opening.wait_outcome().await? {
     OperationOutcome::Succeeded(walker) => walker,
-    OperationOutcome::Failed(error) => return Err(error.into()),
-    OperationOutcome::Stopped(_) => return Err(std::io::Error::other("walker open stopped").into()),
-    _ => return Err(std::io::Error::other("walker open failed").into()),
+    OperationOutcome::Failed(error) => {
+        eprintln!("walker typed open error: {error}");
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
+        return Err(error.into());
+    }
+    OperationOutcome::Stopped(report) => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("walker open stopped: {report:?}")).into());
+    }
+    other => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other("walker open returned a non-walker outcome").into());
+    },
 };
 let observer = walker.close_observer();
 let walk_result: qubit_local_files::LocalResult<()> = async {
@@ -393,14 +415,35 @@ let opening = filesystem.submit_open_writer(
     LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
 )?.0;
 let mut opening = opening.into_async();
-let mut writer = match opening.wait_outcome().await? {
+// BEGIN executable async writer open example
+let outcome = opening.wait_outcome().await?;
+let mut writer = match outcome {
     OperationOutcome::Succeeded(writer) => writer,
-    _ => return Err(std::io::Error::other("writer open failed").into()),
+    OperationOutcome::Failed(error) => {
+        eprintln!("typed writer open error: {error}");
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(error.into());
+    }
+    OperationOutcome::Stopped(report) => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("writer open stopped: {report:?}")).into());
+    }
+    other => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other("writer open returned a non-writer outcome").into());
+    }
 };
 let close_result = writer.close().await;
 drop(writer);
 let settlement = opening.wait_settlement().await;
 Ok((close_result, settlement))
+// END executable async writer open example
 # }
 ```
 
@@ -1139,7 +1182,8 @@ deadline 是协作式的，不能中断已经开始的原生操作。
 `LocalCopyFailure::state()` 与 `partial_stats()`；即使尚未计入已复制文件，
 `PartiallyPublished` 也会保留目标已被删除的事实。不能只凭 `Err` 推断目标未改变。
 
-使用 `with_create_parent()` 时，复制会先创建缺失的目标父目录，再打开源并发布目标内容。
+使用 `with_create_parent()` 时，预检完成后才会创建缺失的目标父目录。Host 单链接复制会先读取源链接，
+再准备父目录；Rooted 常规文件复制则在进入复制后端前准备目标父目录。
 如果后续步骤失败，这些辅助目录会保留；它们不代表目标内容已经发布。若本次复制创建了父目录后才失败，
 状态为 `PartiallyPublished`，即使目标仍不存在、复制条目计数为零。创建父目录属于命名空间副作用，
 `partial_stats()` 不会统计它。若没有创建父目录且目标条目未变化，`Unchanged` 才仍可能准确。库不会自动删除

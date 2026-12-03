@@ -335,6 +335,221 @@ fn test_stage_stream_returns_unpolled_input_when_disk_budget_is_too_small() {
 }
 
 #[test]
+fn test_stage_reserves_full_disk_budget_before_admission_and_retries_after_release() {
+    let short_manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let short_executor = LocalIoExecutor::new(
+        short_manager.clone(),
+        LocalExecutionConfig {
+            max_disk_bytes: 7,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let mut short_bytes = Vec::with_capacity(24);
+    short_bytes.extend_from_slice(b"12345678");
+    let short_pointer = short_bytes.as_ptr();
+    let short_capacity = short_bytes.capacity();
+    let short_error = stage_bytes(
+        LocalFileSystem::host().unwrap(),
+        short_executor.clone(),
+        &short_manager.as_async(),
+        OperationOptions::default(),
+        short_bytes,
+        LocalStageOptions {
+            max_content_bytes: 8,
+            disk_reservation_bytes: 8,
+            ..LocalStageOptions::default()
+        },
+    );
+    let short_returned = match short_error {
+        Err(error) => error.into_bytes(),
+        Ok(_) => panic!("a stage one byte larger than the shared limit must be rejected"),
+    };
+    assert_eq!(short_returned.as_ptr(), short_pointer);
+    assert_eq!(short_returned.capacity(), short_capacity);
+    assert_eq!(short_returned, b"12345678");
+    let (short_input, short_polls) = slice_input(b"12345678");
+    assert!(matches!(
+        stage_stream(
+            LocalFileSystem::host().unwrap(),
+            short_executor,
+            &short_manager.as_async(),
+            OperationOptions::default(),
+            short_input,
+            LocalStageOptions {
+                max_content_bytes: 8,
+                disk_reservation_bytes: 8,
+                ..LocalStageOptions::default()
+            },
+        ),
+        Err(qubit_local_files::operation::handoff::LocalStageStreamSubmitError::Budget { .. })
+    ));
+    assert_eq!(short_polls.load(Ordering::SeqCst), 0);
+
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let executor = LocalIoExecutor::new(
+        manager.clone(),
+        LocalExecutionConfig {
+            max_disk_bytes: 8,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap();
+    let stage = LocalStageOptions {
+        max_content_bytes: 8,
+        disk_reservation_bytes: 8,
+        ..LocalStageOptions::default()
+    };
+
+    let mut first = stage_bytes(
+        filesystem.clone(),
+        executor.clone(),
+        &manager.as_async(),
+        OperationOptions::default(),
+        b"12345678".to_vec(),
+        stage,
+    )
+    .expect("exact shared disk capacity is admitted");
+    let mut rejected_bytes = Vec::with_capacity(12);
+    rejected_bytes.push(b'x');
+    let rejected_pointer = rejected_bytes.as_ptr();
+    let rejected_capacity = rejected_bytes.capacity();
+    let rejected_bytes = match stage_bytes(
+        filesystem.clone(),
+        executor.clone(),
+        &manager.as_async(),
+        OperationOptions::default(),
+        rejected_bytes,
+        LocalStageOptions {
+            max_content_bytes: 1,
+            disk_reservation_bytes: 1,
+            ..LocalStageOptions::default()
+        },
+    ) {
+        Err(error) => error.into_bytes(),
+        Ok(_) => panic!("an occupied shared disk pool must reject a second stage"),
+    };
+    assert_eq!(rejected_bytes.as_ptr(), rejected_pointer);
+    assert_eq!(rejected_bytes.capacity(), rejected_capacity);
+    assert_eq!(rejected_bytes, b"x");
+
+    let (input, polls) = slice_input(b"x");
+    let error = match stage_stream(
+        filesystem.clone(),
+        executor.clone(),
+        &manager.as_async(),
+        OperationOptions::default(),
+        input,
+        LocalStageOptions {
+            max_content_bytes: 1,
+            disk_reservation_bytes: 1,
+            ..LocalStageOptions::default()
+        },
+    ) {
+        Err(error) => error,
+        Ok(_) => panic!("occupied disk capacity rejects stream before admission"),
+    };
+    let qubit_local_files::operation::handoff::LocalStageStreamSubmitError::Budget { input } = error else {
+        panic!("shared disk exhaustion is a budget rejection");
+    };
+    assert_eq!(input.position, 0);
+    assert_eq!(polls.load(Ordering::SeqCst), 0);
+
+    let OperationOutcome::Succeeded(lease) = block_on(first.wait_outcome()).unwrap() else {
+        panic!("exact-capacity stage should complete");
+    };
+    assert!(
+        matches!(
+            stage_bytes(
+                filesystem.clone(),
+                executor.clone(),
+                &manager.as_async(),
+                OperationOptions::default(),
+                b"x".to_vec(),
+                LocalStageOptions {
+                    max_content_bytes: 1,
+                    disk_reservation_bytes: 1,
+                    ..LocalStageOptions::default()
+                },
+            ),
+            Err(qubit_local_files::operation::handoff::LocalStageSubmitError::Budget { .. })
+        ),
+        "the returned lease keeps its owner's disk permit"
+    );
+    drop(lease);
+    block_on(first.wait_settlement());
+
+    let retry = stage_bytes(
+        filesystem.clone(),
+        executor.clone(),
+        &manager.as_async(),
+        OperationOptions::default(),
+        b"12345678".to_vec(),
+        stage,
+    );
+    assert!(retry.is_ok(), "released full capacity should admit a retry");
+    let mut retry = retry.unwrap();
+    let OperationOutcome::Succeeded(lease) = block_on(retry.wait_outcome()).unwrap() else {
+        panic!("retry should complete after capacity is released");
+    };
+    drop(lease);
+    block_on(retry.wait_settlement());
+
+    let (input, polls) = slice_input(b"12345678");
+    let mut stream_retry = stage_stream(
+        filesystem,
+        executor,
+        &manager.as_async(),
+        OperationOptions::default(),
+        input,
+        stage,
+    )
+    .expect("stream can reserve the full shared capacity after release");
+    let OperationOutcome::Succeeded(lease) = block_on(stream_retry.wait_outcome()).unwrap() else {
+        panic!("full-capacity stream retry should complete");
+    };
+    assert_eq!(polls.load(Ordering::SeqCst), 2);
+    drop(lease);
+    block_on(stream_retry.wait_settlement());
+}
+
+#[test]
+fn test_stage_submit_error_debug_hides_payload_and_preserves_vec_allocation() {
+    use qubit_local_files::operation::handoff::LocalStageSubmitError;
+
+    for (error, expected_reason) in [
+        (LocalStageSubmitError::Budget { bytes: vec![123; 16] }, None),
+        (
+            LocalStageSubmitError::Admission {
+                reason: qubit_operation::AdmissionError::CapacityExceeded,
+                bytes: vec![123; 16],
+            },
+            Some("CapacityExceeded"),
+        ),
+    ] {
+        let pointer = match &error {
+            LocalStageSubmitError::Budget { bytes } | LocalStageSubmitError::Admission { bytes, .. } => bytes.as_ptr(),
+        };
+        let capacity = match &error {
+            LocalStageSubmitError::Budget { bytes } | LocalStageSubmitError::Admission { bytes, .. } => {
+                bytes.capacity()
+            }
+        };
+        for formatted in [format!("{error:?}"), format!("{error:#?}")] {
+            assert!(!formatted.contains("123"), "payload leaked: {formatted}");
+            if let Some(reason) = expected_reason {
+                assert!(formatted.contains(reason), "reason omitted: {formatted}");
+            }
+        }
+        let bytes = error.into_bytes();
+        assert_eq!(bytes.as_ptr(), pointer);
+        assert_eq!(bytes.capacity(), capacity);
+        assert_eq!(bytes, vec![123; 16]);
+    }
+}
+
+#[test]
 fn test_stage_admission_rejection_returns_owned_payloads() {
     use qubit_operation::ShutdownMode;
 
@@ -342,8 +557,10 @@ fn test_stage_admission_rejection_returns_owned_payloads() {
     let shutdown = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
     assert_eq!(shutdown.snapshot.active_operations, 0);
 
-    let bytes = Vec::from(&b"owned bytes"[..]);
+    let mut bytes = Vec::with_capacity(32);
+    bytes.extend_from_slice(b"owned bytes");
     let pointer = bytes.as_ptr();
+    let capacity = bytes.capacity();
     let error = match stage_bytes(
         filesystem.clone(),
         executor.clone(),
@@ -360,6 +577,7 @@ fn test_stage_admission_rejection_returns_owned_payloads() {
     };
     assert_eq!(bytes, b"owned bytes");
     assert_eq!(bytes.as_ptr(), pointer);
+    assert_eq!(bytes.capacity(), capacity);
 
     let (input, polls) = slice_input(b"owned input");
     let error = match stage_stream(

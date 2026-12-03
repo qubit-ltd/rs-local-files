@@ -7,7 +7,6 @@
 // =============================================================================
 
 /// Rejection before stage admission, preserving the original owned allocation.
-#[derive(Debug)]
 pub enum LocalStageSubmitError {
     /// Payload or reservation exceeded the stage budget before admission.
     Budget {
@@ -21,6 +20,25 @@ pub enum LocalStageSubmitError {
         /// Original allocation returned to the caller unchanged.
         bytes: Vec<u8>,
     },
+}
+
+impl std::fmt::Debug for LocalStageSubmitError {
+    /// Formats the rejection without exposing the owned payload.
+    ///
+    /// # Parameters
+    ///
+    /// * `self` — rejected stage request.
+    /// * `formatter` — destination for the formatted rejection.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Budget { .. } => formatter.write_str("LocalStageSubmitError::Budget { bytes: <owned> }"),
+            Self::Admission { reason, .. } => formatter
+                .debug_struct("LocalStageSubmitError::Admission")
+                .field("reason", reason)
+                .field("bytes", &"<owned>")
+                .finish(),
+        }
+    }
 }
 
 impl LocalStageSubmitError {

@@ -37,7 +37,6 @@ use qubit_local_files::options::LocalTempDirectoryOptions;
 use qubit_local_files::options::LocalTempFileOptions;
 use qubit_local_files::options::LocalWriteMode;
 use qubit_local_files::options::LocalWriteOptions;
-#[cfg(feature = "test-support")]
 use qubit_local_files::outcome::LocalCopyFailureState;
 #[cfg(feature = "test-support")]
 use qubit_local_files::outcome::LocalRenameFailureState;
@@ -198,7 +197,8 @@ fn test_copy_and_rename_reject_missing_sources_and_aliases() {
         .expect("Host filesystem should open")
         .copy_with_options(&target, &target, &LocalCopyOptions::new())
         .expect_err("copying a path onto itself must fail");
-    assert_eq!(LocalFileErrorKind::InvalidOptions, alias_error.error().kind(),);
+    assert_eq!(LocalFileErrorKind::InvalidPath, alias_error.error().kind(),);
+    assert_eq!(LocalCopyFailureState::Unchanged, alias_error.state());
 
     let rename_error = LocalFileSystem::host()
         .expect("Host filesystem should open")

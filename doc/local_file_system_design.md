@@ -1871,9 +1871,28 @@ let opening = filesystem.submit_open_writer(
     LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
 )?.0;
 let mut opening = opening.into_async();
-let mut writer = match opening.wait_outcome().await? {
+let outcome = opening.wait_outcome().await?;
+let mut writer = match outcome {
     OperationOutcome::Succeeded(writer) => writer,
-    _ => return Err(std::io::Error::other("writer open failed").into()),
+    OperationOutcome::Failed(error) => {
+        eprintln!("typed writer open error: {error}");
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(error.into());
+    }
+    OperationOutcome::Stopped(report) => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("writer open stopped: {report:?}")).into());
+    }
+    other => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other("writer open returned a non-writer outcome").into());
+    }
 };
 let close_result = writer.close().await;
 drop(writer);

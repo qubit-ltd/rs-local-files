@@ -530,3 +530,147 @@ fn test_private_stage_creation_observation_failure_keeps_unproven_stage_until_ex
         b"protected payload"
     );
 }
+
+#[test]
+fn test_binding_deadline_expires_before_initial_clone_and_keeps_parent_usable() {
+    use crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary;
+    use crate::tests::rooted::support::resolution_observation_tests::DeadlineClockGuard;
+
+    let (_scratch, _native, parent) = fixture();
+    let guard = NativeIoFaultGuard::fail_on(NativeIoPoint::CloneAuthority, 1);
+    let _clock = DeadlineClockGuard::expire_at(DeadlineBoundary::DirectoryBindingBeforeInitialClone);
+    let error = parent
+        .open_directory(
+            Path::new("nested"),
+            &LocalDirectoryOpenOptions::new()
+                .with_path_binding(LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600))),
+        )
+        .expect_err("an expired binding deadline must stop before cloning the parent authority");
+    assert!(!guard.fired(), "the parent authority must not be cloned after expiry");
+    assert_eq!(LocalFileErrorKind::Io, error.kind());
+    assert_eq!(std::io::ErrorKind::TimedOut, error.io_error_kind());
+    assert_eq!(LocalFileOperation::OpenRoot, error.operation());
+    drop(_clock);
+    drop(guard);
+    assert_eq!(
+        parent
+            .observe()
+            .expect("parent authority remains usable")
+            .metadata()
+            .kind(),
+        crate::LocalFileKind::Directory
+    );
+}
+
+#[test]
+fn test_binding_deadline_expires_before_parent_observation_and_returns_resources() {
+    use crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary;
+    use crate::tests::rooted::support::resolution_observation_tests::DeadlineClockGuard;
+
+    let (_scratch, native, _bound_parent) = fixture();
+    let filesystem = LocalFileSystem::rooted(&native).expect("filesystem should open");
+    let parent = filesystem
+        .open_directory_with_options(Path::new("/"), &LocalDirectoryOpenOptions::new())
+        .expect("unbound parent should open");
+    let _clock = DeadlineClockGuard::expire_at(DeadlineBoundary::DirectoryBindingBeforeParentObservation);
+    let error = parent
+        .open_directory(
+            Path::new("nested"),
+            &LocalDirectoryOpenOptions::new()
+                .with_path_binding(LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600))),
+        )
+        .expect_err("expired deadline must stop before observing an unbound parent");
+    assert_eq!(LocalFileErrorKind::Io, error.kind());
+    assert_eq!(std::io::ErrorKind::TimedOut, error.io_error_kind());
+    assert_eq!(LocalFileOperation::OpenRoot, error.operation());
+    assert_eq!(Some(native.join("nested").as_path()), error.path());
+    assert_eq!(
+        crate::LocalFileKind::Directory,
+        parent
+            .observe()
+            .expect("parent handle remains usable")
+            .metadata()
+            .kind(),
+    );
+    assert!(
+        filesystem
+            .open_directory_with_options(Path::new("nested"), &LocalDirectoryOpenOptions::new())
+            .is_ok()
+    );
+}
+
+#[test]
+fn test_binding_deadline_expires_during_inheritance_merge_and_keeps_parent_usable() {
+    use crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary;
+    use crate::tests::rooted::support::resolution_observation_tests::DeadlineClockGuard;
+
+    let (_scratch, native, _fixture_parent) = fixture();
+    let filesystem = LocalFileSystem::rooted(&native).expect("filesystem should open");
+    let options = LocalDirectoryOpenOptions::new()
+        .with_path_binding(LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600)));
+    let parent = filesystem
+        .open_directory_with_options(Path::new("/"), &options)
+        .expect("bound parent should open");
+    let _clock = DeadlineClockGuard::expire_at(DeadlineBoundary::DirectoryBindingBeforeInheritanceMerge);
+    let error = parent
+        .open_directory(Path::new("nested"), &options)
+        .expect_err("expired deadline must stop before inherited observations are merged");
+    assert_eq!(LocalFileErrorKind::Io, error.kind());
+    assert_eq!(std::io::ErrorKind::TimedOut, error.io_error_kind());
+    assert_eq!(LocalFileOperation::OpenRoot, error.operation());
+    assert_eq!(
+        crate::LocalFileKind::Directory,
+        parent
+            .observe()
+            .expect("inherited parent handle remains usable")
+            .metadata()
+            .kind(),
+    );
+    assert_eq!(
+        1,
+        parent
+            .ancestor_observations(&LocalListOptions::new())
+            .expect("parent binding observations remain available")
+            .len(),
+    );
+}
+
+#[test]
+fn test_binding_deadline_is_checked_before_host_and_rooted_handles_return() {
+    use crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary;
+    use crate::tests::rooted::support::resolution_observation_tests::DeadlineClockGuard;
+
+    let (_scratch, native, parent) = fixture();
+    let cases = [
+        (LocalFileSystem::host().expect("host filesystem"), native.join("nested")),
+        (
+            LocalFileSystem::rooted(&native).expect("rooted filesystem"),
+            PathBuf::from("nested"),
+        ),
+    ];
+    for (filesystem, path) in cases {
+        let _clock = DeadlineClockGuard::expire_at(DeadlineBoundary::DirectoryBindingBeforeReturn);
+        let error = filesystem
+            .open_directory_with_options(
+                &path,
+                &LocalDirectoryOpenOptions::new()
+                    .with_path_binding(LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600))),
+            )
+            .expect_err("an expired deadline after fixed-capability setup must prevent returning a handle");
+        assert_eq!(LocalFileErrorKind::Io, error.kind());
+        assert_eq!(std::io::ErrorKind::TimedOut, error.io_error_kind());
+        assert_eq!(LocalFileOperation::OpenRoot, error.operation());
+        drop(_clock);
+        assert_eq!(
+            crate::LocalFileKind::Directory,
+            parent
+                .observe()
+                .expect("existing parent handle remains usable")
+                .metadata()
+                .kind(),
+        );
+        filesystem
+            .open_directory_with_options(&path, &LocalDirectoryOpenOptions::new())
+            .expect("resource handles are released and no-deadline open still succeeds");
+    }
+}

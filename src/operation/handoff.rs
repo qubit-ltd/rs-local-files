@@ -27,7 +27,7 @@ use crate::operation::executor::LocalIoExecutor;
 use crate::operation::temp::LocalTempCommandError;
 use crate::operation::temp::LocalTempNative;
 use crate::operation::temp::LocalTempResource;
-use crate::operation::temp::submit_temp_file;
+use crate::operation::temp::submit_temp_file_with_disk;
 
 mod local_read_export;
 mod local_read_lease;
@@ -85,9 +85,7 @@ pub fn stage_bytes(
         Some(value) => value,
         None => return Err(LocalStageSubmitError::Budget { bytes }),
     };
-    // `submit_temp_file` reserves one byte on the native owner; reserve the
-    // remainder here so total stage disk accounting stays within one limit.
-    let disk = match executor.reserve_disk(stage.disk_reservation_bytes.saturating_sub(1)) {
+    let disk = match executor.reserve_disk(stage.disk_reservation_bytes) {
         Some(value) => value,
         None => return Err(LocalStageSubmitError::Budget { bytes }),
     };
@@ -201,8 +199,15 @@ async fn create_temp_access(
     }
     let child_manager = scope.manager();
     let async_manager = child_manager.as_async();
-    let mut create = submit_temp_file(filesystem, executor.clone(), &async_manager, operation, temp_options)
-        .map_err(|_| LocalStageFailure::Capacity)?;
+    let mut create = submit_temp_file_with_disk(
+        filesystem,
+        executor.clone(),
+        &async_manager,
+        operation,
+        temp_options,
+        Some(disk),
+    )
+    .map_err(|_| LocalStageFailure::Capacity)?;
     let access = match create
         .wait_outcome()
         .await
@@ -216,7 +221,6 @@ async fn create_temp_access(
         drop(access);
         return Err(LocalStageFailure::Stopped);
     }
-    access.retain_disk_permit(disk);
     Ok(access)
 }
 
@@ -347,7 +351,7 @@ where
     if stage.disk_reservation_bytes < (stage.max_content_bytes as u64).max(1) {
         return Err(LocalStageStreamSubmitError::Budget { input });
     }
-    let disk = match executor.reserve_disk(stage.disk_reservation_bytes.saturating_sub(1)) {
+    let disk = match executor.reserve_disk(stage.disk_reservation_bytes) {
         Some(value) => value,
         None => return Err(LocalStageStreamSubmitError::Budget { input }),
     };

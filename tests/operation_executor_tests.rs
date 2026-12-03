@@ -106,6 +106,24 @@ fn test_invalid_executor_configuration_is_rejected_before_starting_workers() {
 }
 
 #[test]
+fn test_executor_worker_count_allocation_failure_is_reported_without_starting_workers() {
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let config = LocalExecutionConfig {
+        worker_count: usize::MAX,
+        ..LocalExecutionConfig::default()
+    };
+
+    let error = match LocalIoExecutor::new(manager, config) {
+        Ok(_) => panic!("an impossible worker vector reservation must fail before spawning"),
+        Err(error) => error,
+    };
+    assert!(
+        error.to_string().contains("resource preparation"),
+        "worker startup error should identify preparation failure: {error}"
+    );
+}
+
+#[test]
 fn test_group_shutdown_does_not_close_application_manager() {
     use qubit_operation::GroupOptions;
     use qubit_operation::ShutdownMode;

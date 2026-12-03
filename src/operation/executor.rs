@@ -462,6 +462,20 @@ mod tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("started worker must exit before start failure is returned");
     }
+    /// Runs the test impossible worker allocation fails before any start call.
+    #[test]
+    fn test_worker_vector_reservation_failure_precedes_thread_start() {
+        let queue = std::sync::Arc::new(WorkerQueue::default());
+        let mut calls = 0;
+        let error = spawn_workers(&queue, usize::MAX, |_, _| {
+            calls += 1;
+            Err(io::Error::other("worker start should not be reached"))
+        })
+        .expect_err("impossible worker vector reservation must be reported");
+
+        assert_eq!(calls, 0, "no worker starts before allocation succeeds");
+        assert!(error.to_string().contains("resource preparation"));
+    }
     /// Runs the test activate queue failure leaves typed outcome to manager and
     /// releases permits behavior while preserving the operation lifecycle
     /// invariants.

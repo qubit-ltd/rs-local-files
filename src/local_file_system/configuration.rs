@@ -196,10 +196,19 @@ impl LocalFileSystem {
     ///
     /// # Errors
     ///
-    /// This setter is currently infallible; its `Result` keeps all
-    /// configuration setters uniform and allows future validation.
+    /// Rooted filesystems reject a `FollowAcrossScope` override because it
+    /// would allow a read to escape the retained root.
+    ///
+    /// # Errors
+    ///
+    /// Returns `InvalidOptions` when the configured policy is incompatible
+    /// with this filesystem's scope. The previous options remain installed.
     #[inline]
     pub fn set_default_read_options(&mut self, options: LocalReadOptions) -> LocalResult<()> {
+        if let Some(policy) = options.symlink_policy() {
+            validate_scope_symlink_policy(self.scope(), policy, LocalFileOperation::Configure, None)
+                .map_err(|error| with_current_directory(error, self.current_directory.virtual_path()))?;
+        }
         self.defaults.read = options;
         Ok(())
     }

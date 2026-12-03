@@ -15,9 +15,11 @@ pub enum LocalExecutorCreateError {
         /// Configuration validation failure containing the rejected limit.
         LocalExecutorConfigError,
     ),
-    /// A worker thread could not be started.
+    /// Worker resources could not be prepared or a worker thread could not be
+    /// started.
     WorkerStart(
-        /// Operating-system error returned while spawning a worker thread.
+        /// Resource-preparation or operating-system error returned during
+        /// worker startup.
         std::io::Error,
     ),
 }

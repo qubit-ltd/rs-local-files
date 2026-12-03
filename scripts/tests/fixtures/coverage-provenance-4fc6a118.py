@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Minimal historical negative control: group exit waits for an adopted zombie."""
+
+import argparse
+import fcntl
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--project-root", type=Path, required=True)
+root = parser.parse_args().project_root
+(root / "coverage-metadata.json").unlink(missing_ok=True)
+lock = (root.parent / f".{root.name}.coverage-provenance.lock").open("a+b")
+fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+collector = subprocess.Popen([sys.executable, os.environ["RLF_COVERAGE_COMMAND"]], cwd=root,
+                             env=os.environ.copy(), start_new_session=True)
+try:
+    collector.wait()
+except KeyboardInterrupt:
+    try:
+        os.killpg(collector.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    collector.wait()
+    child_pid_path = Path(os.environ["FAKE_ZOMBIE_PID"])
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            child_pid = int(child_pid_path.read_text(encoding="ascii"))
+            Path(f"/proc/{child_pid}/stat").read_text(encoding="ascii")
+        except (FileNotFoundError, ValueError):
+            break
+        time.sleep(0.01)
+    raise SystemExit(130)
