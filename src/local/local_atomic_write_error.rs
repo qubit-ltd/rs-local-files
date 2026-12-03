@@ -132,6 +132,10 @@ impl LocalAtomicWriteError {
         self.created_parent
     }
 
+    /// Records that this write attempt created at least one parent directory.
+    ///
+    /// The fact is supplied by the creation operation itself and is retained
+    /// alongside the destination and publication diagnostics.
     pub(crate) fn with_created_parent(mut self, created: bool) -> Self {
         self.created_parent = created;
         self

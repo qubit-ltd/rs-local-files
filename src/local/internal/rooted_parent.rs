@@ -10,7 +10,6 @@
 
 use std::ffi::CString;
 use std::fs::File;
-use std::io;
 
 /// An opened rooted destination parent and its pending durability work.
 #[must_use = "rooted parent descriptors must be consumed by the requested operation"]
@@ -35,6 +34,8 @@ impl RootedParent {
     /// * `final_name` - Final destination entry name.
     /// * `parent_dirs_to_sync` - Ancestor descriptors ordered shallowest to
     ///   deepest.
+    /// * `created_parent` - Whether this operation successfully created any
+    ///   parent component while traversing the path.
     ///
     /// # Returns
     ///
@@ -54,6 +55,10 @@ impl RootedParent {
         }
     }
 
+    /// Reports whether descriptor-relative traversal created a parent.
+    ///
+    /// This bit is set by successful `mkdirat` calls made during this
+    /// operation, including when a later component fails.
     pub(in crate::local) const fn created_parent(&self) -> bool {
         self.created_parent
     }
@@ -68,42 +73,5 @@ impl RootedParent {
     #[inline]
     pub(in crate::local) fn into_parts(self) -> (File, CString, Vec<File>) {
         (self.directory, self.final_name, self.parent_dirs_to_sync)
-    }
-}
-
-/// Marker retained when descriptor-relative parent creation partially succeeds.
-#[derive(Debug)]
-pub(crate) struct RootedParentCreationError {
-    source: io::Error,
-}
-
-impl RootedParentCreationError {
-    pub(crate) fn wrap(source: io::Error) -> io::Error {
-        io::Error::new(source.kind(), Self { source })
-    }
-
-    pub(crate) fn contains(error: &io::Error) -> bool {
-        let mut source: Option<&(dyn std::error::Error + 'static)> = error
-            .get_ref()
-            .map(|source| source as &(dyn std::error::Error + 'static));
-        while let Some(current) = source {
-            if current.is::<Self>() {
-                return true;
-            }
-            source = current.source();
-        }
-        false
-    }
-}
-
-impl std::fmt::Display for RootedParentCreationError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.source.fmt(formatter)
-    }
-}
-
-impl std::error::Error for RootedParentCreationError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.source)
     }
 }

@@ -466,7 +466,7 @@ pub(in crate::local) fn open_rooted_parent(
     })();
     result.map_err(|error| {
         if created_parent {
-            super::rooted_parent::RootedParentCreationError::wrap(error)
+            super::rooted_parent_creation_error::RootedParentCreationError::wrap(error)
         } else {
             error
         }
@@ -527,6 +527,24 @@ fn open_directory_at(parent: &File, name: &OsStr) -> Result<File> {
 /// Panics if `name` violates the validated-component invariant by containing
 /// an interior NUL.
 #[inline]
+/// Creates one child directory relative to an opened parent handle.
+///
+/// Existing-directory races return `false`; `true` means this call's
+/// `mkdirat` succeeded and created the entry.
+///
+/// # Parameters
+///
+/// * `parent` is the opened directory containing the child.
+/// * `name` is the validated child name.
+/// * `diagnostic_path` identifies the child in any returned error.
+///
+/// # Returns
+///
+/// Whether this operation created the child directory.
+///
+/// # Errors
+///
+/// Returns path-contextualized native creation errors.
 fn create_directory_at(parent: &File, name: &OsStr, diagnostic_path: &Path) -> Result<bool> {
     let name = component_c_string(name);
     #[cfg(feature = "test-support")]

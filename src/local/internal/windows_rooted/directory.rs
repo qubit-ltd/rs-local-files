@@ -48,6 +48,7 @@ use super::handle::open_entry_no_follow;
 use super::namespace_mutation::delete_open_entry;
 use super::namespace_mutation::delete_owned_read_only_entry;
 use super::native::nt_open_at;
+use super::native::nt_open_at_with_disposition_info;
 use super::native::verify_real_directory;
 use crate::local::LocalRelativePath;
 use crate::local::internal::rooted_directory_reader::RootedDirectoryReader;
@@ -338,6 +339,45 @@ pub(crate) fn create_rooted_directory(
     recursive: bool,
     exists_ok: bool,
 ) -> Result<()> {
+    let mut created_any = false;
+    create_rooted_directory_with_progress(
+        root,
+        _diagnostic_root,
+        path,
+        recursive,
+        exists_ok,
+        &mut created_any,
+    )
+}
+
+/// Creates or opens rooted directory components and records which were
+/// created during this call.
+///
+/// The native disposition result distinguishes a directory created by this
+/// call from one opened because it already existed. `created_any` retains
+/// partial progress if a later component fails.
+///
+/// # Parameters
+///
+/// * `root` is the opened directory authority for the relative path.
+/// * `diagnostic_root` is reserved for matching the directory helper contract.
+/// * `path` is the validated relative directory path.
+/// * `recursive` controls whether missing intermediate components are created.
+/// * `exists_ok` permits the final directory to exist already.
+/// * `created_any` receives whether any component was created by this call.
+///
+/// # Errors
+///
+/// Returns a native traversal or creation error, preserving the creation bit
+/// for components successfully created before the failure.
+pub(crate) fn create_rooted_directory_with_progress(
+    root: &File,
+    _diagnostic_root: &Path,
+    path: &LocalRelativePath,
+    recursive: bool,
+    exists_ok: bool,
+    created_any: &mut bool,
+) -> Result<()> {
     let components: Vec<OsString> = path
         .as_path()
         .components()
@@ -353,14 +393,15 @@ pub(crate) fn create_rooted_directory(
         } else {
             FILE_OPEN
         };
-        match nt_open_at(
+        match nt_open_at_with_disposition_info(
             &parent,
             component,
             FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
             disposition,
             FILE_DIRECTORY_FILE,
         ) {
-            Ok(directory) => {
+            Ok((directory, created)) => {
+                *created_any |= created;
                 verify_real_directory(&directory)?;
                 parent = directory;
             }

@@ -192,6 +192,23 @@ pub(crate) fn ensure_parent_path_with_sync_dirs(path: &Path) -> Result<Vec<PathB
 
 /// Ensures parent directories and retains only directories created by this call,
 /// including partial progress when a later component cannot be created.
+/// Creates missing parent directories and retains those actually created.
+///
+/// The returned progress remains available when a later directory creation
+/// fails, allowing the caller to report partial effects without inferring
+/// ownership from path existence.
+///
+/// # Parameters
+///
+/// * `path` is the target whose parent hierarchy should be prepared.
+///
+/// # Returns
+///
+/// The paths of parent directories created by this call, in creation order.
+///
+/// # Errors
+///
+/// Returns the creation error and the successfully created prefix.
 pub(crate) fn ensure_parent_path_with_sync_dirs_and_progress(
     path: &Path,
 ) -> std::result::Result<Vec<PathBuf>, (Error, Vec<PathBuf>)> {

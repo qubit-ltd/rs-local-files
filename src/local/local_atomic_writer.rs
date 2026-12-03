@@ -127,6 +127,10 @@ pub(crate) struct LocalAtomicWriter {
 }
 
 impl LocalAtomicWriter {
+    /// Reports whether parent preparation created any directory for this writer.
+    ///
+    /// The result comes from the successful directory-creation calls retained
+    /// by this writer and does not inspect the destination path afterward.
     pub(crate) fn created_parent(&self) -> bool {
         !self.parent_dirs_to_sync.is_empty()
     }

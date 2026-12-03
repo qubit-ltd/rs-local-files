@@ -21,8 +21,6 @@ use std::time::Duration;
 
 use qubit_io::Output;
 
-#[cfg(windows)]
-use super::create_rooted_directory;
 #[cfg(unix)]
 use super::internal::AtomicInstallRecovery;
 #[cfg(any(unix, windows))]
@@ -175,6 +173,9 @@ pub struct LocalRootAtomicWriter {
     /// Whether commit must observe and verify an existing regular file.
     #[cfg(windows)]
     destination_is_regular: bool,
+    /// Whether this writer's Windows parent preparation created a directory.
+    #[cfg(windows)]
+    created_parent: bool,
     /// Durability requested for staging and parent synchronization.
     #[cfg(windows)]
     durability: LocalDurabilityRequirement,
@@ -187,6 +188,11 @@ pub struct LocalRootAtomicWriter {
 }
 
 impl LocalRootAtomicWriter {
+    /// Reports whether this writer created any parent directory.
+    ///
+    /// Unix derives this from retained synchronization descriptors for actual
+    /// successful `mkdirat` calls. Windows retains the native `FILE_CREATED`
+    /// disposition result for each component opened during parent preparation.
     pub(crate) fn created_parent(&self) -> bool {
         #[cfg(unix)]
         {
@@ -194,7 +200,7 @@ impl LocalRootAtomicWriter {
         }
         #[cfg(windows)]
         {
-            false
+            self.created_parent
         }
     }
 
@@ -441,6 +447,7 @@ impl LocalRootAtomicWriter {
         defer_destination_check: bool,
     ) -> Result<Self, LocalAtomicWriteError> {
         let requested_path = path.as_path().to_path_buf();
+        let mut created_parent = false;
         if options.creates_parent()
             && let Some(parent) = path
                 .as_path()
@@ -457,96 +464,81 @@ impl LocalRootAtomicWriter {
                 )
             })?;
             map_atomic_error(
-                create_rooted_directory(root, diagnostic_root, &parent, true, true),
+                crate::local::internal::create_rooted_directory_with_progress(
+                    root,
+                    diagnostic_root,
+                    &parent,
+                    true,
+                    true,
+                    &mut created_parent,
+                ),
                 LocalAtomicWriteStage::PrepareParent,
                 &requested_path,
                 None,
                 LocalAtomicDestinationState::Unchanged,
-            )?;
+            )
+            .map_err(|error| error.with_created_parent(created_parent))?;
         }
-        let (destination_existed, destination_is_regular) = if defer_destination_check {
-            (false, false)
-        } else {
-            match read_rooted_symlink_metadata(root, diagnostic_root, path) {
-                Ok(file) => {
-                    if options.publication_mode() == LocalAtomicPublicationMode::CreateNew {
+        let result = (|| {
+            let (destination_existed, destination_is_regular) = if defer_destination_check {
+                (false, false)
+            } else {
+                match read_rooted_symlink_metadata(root, diagnostic_root, path) {
+                    Ok(file) => {
+                        if options.publication_mode() == LocalAtomicPublicationMode::CreateNew {
+                            return Err(LocalAtomicWriteError::new(
+                                LocalAtomicWriteStage::InspectDestination,
+                                requested_path,
+                                None,
+                                LocalAtomicDestinationState::Unchanged,
+                                io::Error::new(
+                                    io::ErrorKind::AlreadyExists,
+                                    "rooted atomic create-new destination already exists",
+                                ),
+                            ));
+                        }
+                        let metadata = file.metadata().map_err(|source| {
+                            LocalAtomicWriteError::new(
+                                LocalAtomicWriteStage::InspectDestination,
+                                requested_path.clone(),
+                                None,
+                                LocalAtomicDestinationState::Unchanged,
+                                source,
+                            )
+                        })?;
+                        if metadata.is_file() {
+                            (true, true)
+                        } else if options.replaces_target_symlink()
+                            && metadata.file_type().is_symlink()
+                        {
+                            (true, false)
+                        } else {
+                            return Err(LocalAtomicWriteError::new(
+                                LocalAtomicWriteStage::InspectDestination,
+                                requested_path,
+                                None,
+                                LocalAtomicDestinationState::Unchanged,
+                                io::Error::new(
+                                    io::ErrorKind::InvalidInput,
+                                    "rooted atomic destination is not a regular file",
+                                ),
+                            ));
+                        }
+                    }
+                    Err(source) if source.kind() == io::ErrorKind::NotFound => (false, false),
+                    Err(source) => {
                         return Err(LocalAtomicWriteError::new(
                             LocalAtomicWriteStage::InspectDestination,
                             requested_path,
-                            None,
-                            LocalAtomicDestinationState::Unchanged,
-                            io::Error::new(
-                                io::ErrorKind::AlreadyExists,
-                                "rooted atomic create-new destination already exists",
-                            ),
-                        ));
-                    }
-                    let metadata = file.metadata().map_err(|source| {
-                        LocalAtomicWriteError::new(
-                            LocalAtomicWriteStage::InspectDestination,
-                            requested_path.clone(),
                             None,
                             LocalAtomicDestinationState::Unchanged,
                             source,
-                        )
-                    })?;
-                    if metadata.is_file() {
-                        (true, true)
-                    } else if options.replaces_target_symlink() && metadata.file_type().is_symlink()
-                    {
-                        (true, false)
-                    } else {
-                        return Err(LocalAtomicWriteError::new(
-                            LocalAtomicWriteStage::InspectDestination,
-                            requested_path,
-                            None,
-                            LocalAtomicDestinationState::Unchanged,
-                            io::Error::new(
-                                io::ErrorKind::InvalidInput,
-                                "rooted atomic destination is not a regular file",
-                            ),
                         ));
                     }
                 }
-                Err(source) if source.kind() == io::ErrorKind::NotFound => (false, false),
-                Err(source) => {
-                    return Err(LocalAtomicWriteError::new(
-                        LocalAtomicWriteStage::InspectDestination,
-                        requested_path,
-                        None,
-                        LocalAtomicDestinationState::Unchanged,
-                        source,
-                    ));
-                }
-            }
-        };
-        let relative_parent = path.as_path().parent().unwrap_or(Path::new(""));
-        let staging_root = root.try_clone().map_err(|source| {
-            LocalAtomicWriteError::new(
-                LocalAtomicWriteStage::CreateTemporaryFile,
-                requested_path.clone(),
-                None,
-                LocalAtomicDestinationState::Unchanged,
-                source,
-            )
-        })?;
-        loop {
-            let name =
-                try_random_file_name(".qubit-atomic-", None, Some(".tmp")).map_err(|source| {
-                    LocalAtomicWriteError::new(
-                        LocalAtomicWriteStage::CreateTemporaryFile,
-                        requested_path.clone(),
-                        None,
-                        LocalAtomicDestinationState::Unchanged,
-                        source,
-                    )
-                })?;
-            let staging_path = if relative_parent.as_os_str().is_empty() {
-                LocalRelativePath::new(&name)
-            } else {
-                LocalRelativePath::new(relative_parent).and_then(|parent| parent.join(&name))
-            }
-            .map_err(|source| {
+            };
+            let relative_parent = path.as_path().parent().unwrap_or(Path::new(""));
+            let staging_root = root.try_clone().map_err(|source| {
                 LocalAtomicWriteError::new(
                     LocalAtomicWriteStage::CreateTemporaryFile,
                     requested_path.clone(),
@@ -555,39 +547,73 @@ impl LocalRootAtomicWriter {
                     source,
                 )
             })?;
-            let write_options = WriteOpenOptions::new(WriteMode::CreateNew);
-            match open_rooted_staging_writer(root, diagnostic_root, &staging_path, &write_options) {
-                Ok(file) => {
-                    return Ok(Self {
-                        path: requested_path,
-                        copy_permissions: None,
-                        destination: path.clone(),
-                        destination_existed,
-                        staged_file: WindowsRootedStagedFile {
-                            root: staging_root,
-                            path: staging_path.clone(),
-                            diagnostic_path: diagnostic_root.join(staging_path.as_path()),
-                            file: Some(file),
-                            armed: true,
-                        },
-                        destination_is_regular,
-                        metadata_policy: options.metadata_policy(),
-                        durability: options.durability(),
-                        file_sync: options.file_sync(),
-                    });
+            loop {
+                let name = try_random_file_name(".qubit-atomic-", None, Some(".tmp")).map_err(
+                    |source| {
+                        LocalAtomicWriteError::new(
+                            LocalAtomicWriteStage::CreateTemporaryFile,
+                            requested_path.clone(),
+                            None,
+                            LocalAtomicDestinationState::Unchanged,
+                            source,
+                        )
+                    },
+                )?;
+                let staging_path = if relative_parent.as_os_str().is_empty() {
+                    LocalRelativePath::new(&name)
+                } else {
+                    LocalRelativePath::new(relative_parent).and_then(|parent| parent.join(&name))
                 }
-                Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(source) => {
-                    return Err(LocalAtomicWriteError::new(
+                .map_err(|source| {
+                    LocalAtomicWriteError::new(
                         LocalAtomicWriteStage::CreateTemporaryFile,
-                        requested_path,
+                        requested_path.clone(),
                         None,
                         LocalAtomicDestinationState::Unchanged,
                         source,
-                    ));
+                    )
+                })?;
+                let write_options = WriteOpenOptions::new(WriteMode::CreateNew);
+                match open_rooted_staging_writer(
+                    root,
+                    diagnostic_root,
+                    &staging_path,
+                    &write_options,
+                ) {
+                    Ok(file) => {
+                        return Ok(Self {
+                            path: requested_path,
+                            copy_permissions: None,
+                            destination: path.clone(),
+                            destination_existed,
+                            staged_file: WindowsRootedStagedFile {
+                                root: staging_root,
+                                path: staging_path.clone(),
+                                diagnostic_path: diagnostic_root.join(staging_path.as_path()),
+                                file: Some(file),
+                                armed: true,
+                            },
+                            destination_is_regular,
+                            created_parent,
+                            metadata_policy: options.metadata_policy(),
+                            durability: options.durability(),
+                            file_sync: options.file_sync(),
+                        });
+                    }
+                    Err(source) if source.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(source) => {
+                        return Err(LocalAtomicWriteError::new(
+                            LocalAtomicWriteStage::CreateTemporaryFile,
+                            requested_path,
+                            None,
+                            LocalAtomicDestinationState::Unchanged,
+                            source,
+                        ));
+                    }
                 }
             }
-        }
+        })();
+        result.map_err(|error| error.with_created_parent(created_parent))
     }
 
     /// Consumes the writer and reports whether requested durability completed.

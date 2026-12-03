@@ -69,6 +69,8 @@ mod rooted_io_result;
 mod rooted_namespace_io;
 #[cfg(unix)]
 mod rooted_parent;
+#[cfg(any(unix, windows))]
+mod rooted_parent_creation_error;
 #[cfg(unix)]
 mod rooted_parent_mode;
 #[cfg(unix)]
@@ -216,7 +218,7 @@ pub(crate) use rooted_namespace_io::rename_rooted_entry;
 pub(crate) use rooted_namespace_io::set_rooted_permissions;
 #[cfg(unix)]
 pub(crate) use rooted_namespace_io::unlink_rooted_entry;
-pub(crate) use rooted_parent::RootedParentCreationError;
+pub(crate) use rooted_parent_creation_error::RootedParentCreationError;
 #[cfg(unix)]
 pub(super) use rooted_parent_mode::RootedParentMode;
 #[cfg(unix)]
@@ -236,6 +238,8 @@ pub(crate) use unix_nonblocking::open_with_nonblocking_retry;
 pub(crate) use windows_rooted::RootedLinkTargetRead;
 #[cfg(windows)]
 pub(crate) use windows_rooted::create_rooted_directory;
+#[cfg(windows)]
+pub(crate) use windows_rooted::create_rooted_directory_with_progress;
 #[cfg(windows)]
 pub(crate) use windows_rooted::create_rooted_symlink;
 #[cfg(windows)]

@@ -37,6 +37,10 @@ pub(crate) enum LocalFileWriterBackend {
 }
 
 impl LocalFileWriterBackend {
+    /// Forwards the parent-creation fact recorded by the active staged backend.
+    ///
+    /// Append backends do not prepare parent directories and therefore return
+    /// false.
     pub(crate) fn created_parent(&self) -> bool {
         match self {
             Self::Staged(writer) => writer.created_parent(),

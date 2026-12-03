@@ -35,6 +35,23 @@ use super::rooted_file_io::rooted_type_error;
 /// # Errors
 ///
 /// Returns a contextual operating-system error for any other negative result.
+/// Normalizes `mkdirat` outcomes while retaining the operation's creation fact.
+///
+/// A successful syscall reports `true`; an `EEXIST` race reports `false` after
+/// confirming the existing entry is a directory.
+///
+/// # Parameters
+///
+/// * `result` is the native `mkdirat` result.
+/// * `diagnostic_path` identifies the entry for contextual errors.
+///
+/// # Returns
+///
+/// Whether this call created the directory.
+///
+/// # Errors
+///
+/// Returns the native error unless `EEXIST` names a valid directory.
 pub(super) fn normalize_mkdirat_result(
     result: libc::c_int,
     diagnostic_path: &Path,
