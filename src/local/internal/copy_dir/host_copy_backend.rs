@@ -109,7 +109,11 @@ impl CopyTreeBackend for HostCopyBackend {
     /// # Returns
     ///
     /// The child's source path, destination path, and logical depth.
-    fn child_context(&self, frame: &CopyTreeFrameContext, entry: &Self::Entry) -> CopyTreeFrameContext {
+    fn child_context(
+        &self,
+        frame: &CopyTreeFrameContext,
+        entry: &Self::Entry,
+    ) -> CopyTreeFrameContext {
         CopyTreeFrameContext {
             source: entry.path(),
             destination: frame.destination.join(entry.file_name()),
@@ -148,8 +152,18 @@ impl CopyTreeBackend for HostCopyBackend {
     ) -> Result<Option<Self::Frame>, LocalCopyDirError> {
         let source_path = &frame.source;
         let destination_path = &frame.destination;
+        let file_type_result = entry.file_type();
+        budget.check_deadline().map_err(|source| {
+            super::error::copy_dir_error(
+                LocalCopyDirStage::InspectSourceEntry,
+                source_path,
+                destination_path,
+                stats,
+                source,
+            )
+        })?;
         let file_type = with_copy_context(
-            entry.file_type(),
+            file_type_result,
             LocalCopyDirStage::InspectSourceEntry,
             source_path,
             destination_path,
@@ -168,7 +182,12 @@ impl CopyTreeBackend for HostCopyBackend {
             );
         } else if file_type.is_symlink() {
             if self.options.symlink_policy().follows()
-                && symlink_target_is_directory(source_path, destination_path, stats, self.scope_root.as_deref())?
+                && symlink_target_is_directory(
+                    source_path,
+                    destination_path,
+                    stats,
+                    self.scope_root.as_deref(),
+                )?
             {
                 return enter_copy_directory(
                     source_path,
@@ -212,12 +231,18 @@ impl CopyTreeBackend for HostCopyBackend {
     ///
     /// `Ok(())` after permissions are restored or when preservation is
     /// disabled.
-    fn finish_frame(&mut self, frame: Self::Frame, stats: &mut LocalCopyDirStats) -> Result<(), LocalCopyDirError> {
+    fn finish_frame(
+        &mut self,
+        frame: Self::Frame,
+        stats: &mut LocalCopyDirStats,
+    ) -> Result<(), LocalCopyDirError> {
         let _ = self.active_sources.remove(frame.source_identity());
         if self.options.preserves_permissions() {
             let previous_effect = stats.metadata_effect;
             stats.metadata_effect = CopyMetadataEffect::Indeterminate;
-            if let Err(source_error) = fs::set_permissions(frame.dst(), frame.source_permissions().clone()) {
+            if let Err(source_error) =
+                fs::set_permissions(frame.dst(), frame.source_permissions().clone())
+            {
                 return Err(copy_dir_error(
                     LocalCopyDirStage::PreservePermissions,
                     frame.src(),
@@ -231,7 +256,8 @@ impl CopyTreeBackend for HostCopyBackend {
             }
             stats.permissions_applied = stats.permissions_applied.saturating_add(1);
             if !frame.destination_created() {
-                stats.directory_permissions_applied = stats.directory_permissions_applied.saturating_add(1);
+                stats.directory_permissions_applied =
+                    stats.directory_permissions_applied.saturating_add(1);
             }
         }
         Ok(())
@@ -257,6 +283,12 @@ impl CopyTreeBackend for HostCopyBackend {
         stats: &LocalCopyDirStats,
         source_error: Error,
     ) -> LocalCopyDirError {
-        copy_dir_error(stage, &context.source, &context.destination, stats, source_error)
+        copy_dir_error(
+            stage,
+            &context.source,
+            &context.destination,
+            stats,
+            source_error,
+        )
     }
 }
