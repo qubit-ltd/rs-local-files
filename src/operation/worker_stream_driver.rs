@@ -67,9 +67,20 @@ impl WorkerStreamDriver {
         handle_budget: Arc<super::super::internal::permits::Permit>,
         options: WorkerStreamOptions,
     ) -> io::Result<ResourceRef<LocalStreamResource>> {
+        #[cfg(test)]
+        let reject_registration = options.reject_registration;
+        let resources = scope
+            .resource_scope(qubit_operation::ResourceScopeOptions { capacity: 1 })
+            .map_err(|error| {
+                release_buffer_budget(&buffer_budget);
+                io::Error::other(error)
+            })?;
         let cleanup_permit = executor
             .reserve_cleanup()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "local stream cleanup capacity is full"))?;
+            .ok_or_else(|| {
+                release_buffer_budget(&buffer_budget);
+                io::Error::new(io::ErrorKind::WouldBlock, "local stream cleanup capacity is full")
+            })?;
         let cleanup = WorkerCleanup::<LocalStreamResource>::policy();
         let resource = LocalStreamResource::new_native(Self(Arc::new(WorkerStreamInner {
             executor,
@@ -92,9 +103,10 @@ impl WorkerStreamDriver {
             #[cfg(test)]
             panic_next_command: AtomicBool::new(false),
         })));
-        let resources = scope
-            .resource_scope(qubit_operation::ResourceScopeOptions { capacity: 1 })
-            .map_err(io::Error::other)?;
+        #[cfg(test)]
+        if reject_registration {
+            resources.end();
+        }
         match resources.manage_with(resource, Arc::clone(&cleanup)) {
             Ok(reference) => {
                 set_stream_resource_id(&reference.resource_id, reference.id());
@@ -141,6 +153,14 @@ impl WorkerStreamDriver {
         }
         Ok(())
     }
+}
+
+/// Returns byte capacity when native stream ownership was rejected before a
+/// worker cleanup task could take responsibility for it.
+fn release_buffer_budget(budget: &Arc<Mutex<super::super::internal::permits::Permit>>) {
+    let mut budget = budget.lock().unwrap_or_else(|error| error.into_inner());
+    let reserved = budget.amount();
+    budget.shrink(reserved);
 }
 
 /// Stores the registered operation id while recovering a poisoned id lock.
@@ -1421,12 +1441,14 @@ mod tests {
         )
         .unwrap();
         let held_cleanup = executor.reserve_cleanup().unwrap();
-        let buffer_budget = Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap()));
+        let buffer_budget = Arc::new(Mutex::new(executor.reserve_bytes(128).unwrap()));
+        let worker_budget = Arc::clone(&buffer_budget);
         let handle_budget = Arc::new(executor.reserve_handle().unwrap());
         let fixture = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(fixture.path(), b"stream").unwrap();
         let native = crate::LocalFileReader::from_file(fixture.reopen().unwrap()).unwrap();
         let executor_for_operation = executor.clone();
+        let probe_executor = executor.clone();
         let (result_tx, result_rx) = mpsc::channel();
         let mut operation = manager
             .try_submit(Default::default(), move |scope| {
@@ -1434,18 +1456,22 @@ mod tests {
                     &scope,
                     executor_for_operation,
                     LocalNativeStream::Reader(native),
-                    buffer_budget,
+                    worker_budget,
                     handle_budget,
                     super::WorkerStreamOptions {
                         observer: None,
                         append_mode: false,
                         #[cfg(feature = "test-support")]
                         authority_identity: 0,
+                        #[cfg(test)]
+                        reject_registration: false,
                     },
                 );
                 result_tx
                     .send(result.err().expect("cleanup capacity must reject stream").kind())
                     .unwrap();
+                assert_eq!(buffer_budget.lock().unwrap().amount(), 0);
+                assert!(probe_executor.reserve_bytes(128).is_some());
                 Ok::<_, ()>(())
             })
             .unwrap();
@@ -1455,6 +1481,64 @@ mod tests {
             qubit_operation::OperationOutcome::Succeeded(())
         ));
         drop(held_cleanup);
+    }
+
+    #[test]
+    fn test_registration_rejection_disposes_owner_before_returning_permits() {
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            LocalExecutionConfig {
+                max_open_handles: 1,
+                max_owned_bytes: 128,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let executor_for_operation = executor.clone();
+        let mut operation = manager
+            .try_submit(Default::default(), move |scope| {
+                let buffer_budget = Arc::new(Mutex::new(executor_for_operation.reserve_bytes(128).unwrap()));
+                let handle_budget = Arc::new(executor_for_operation.reserve_handle().unwrap());
+                let fixture = tempfile::NamedTempFile::new().unwrap();
+                std::fs::write(fixture.path(), b"stream").unwrap();
+                let native = crate::LocalFileReader::from_file(fixture.reopen().unwrap()).unwrap();
+                let result = WorkerStreamDriver::managed(
+                    &scope,
+                    executor_for_operation.clone(),
+                    LocalNativeStream::Reader(native),
+                    Arc::clone(&buffer_budget),
+                    handle_budget,
+                    super::WorkerStreamOptions {
+                        observer: None,
+                        append_mode: false,
+                        #[cfg(feature = "test-support")]
+                        authority_identity: 0,
+                        #[cfg(test)]
+                        reject_registration: true,
+                    },
+                );
+                assert!(result.is_err(), "the ended resource scope rejects registration");
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+        assert!(matches!(
+            operation.wait_outcome().unwrap(),
+            qubit_operation::OperationOutcome::Succeeded(())
+        ));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let bytes = executor.reserve_bytes(128);
+            let handle = executor.reserve_handle();
+            let cleanup = executor.reserve_cleanup();
+            if bytes.is_some() && handle.is_some() && cleanup.is_some() {
+                break;
+            }
+            drop((bytes, handle, cleanup));
+            assert!(std::time::Instant::now() < deadline, "async dispose should return all permits");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
 
     #[test]

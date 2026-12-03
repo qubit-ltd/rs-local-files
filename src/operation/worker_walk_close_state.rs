@@ -22,9 +22,57 @@ pub(super) struct WorkerWalkCloseState {
     legacy_waiters: Vec<Waker>,
     /// Next unique identifier assigned to a cancellable close waiter.
     pub(super) next_waiter_id: u64,
+    /// Result of the current or most recent managed cleanup attempt.
+    attempt_result: Option<Result<(), (io::ErrorKind, String)>>,
+    /// Whether a cleanup worker currently owns the active attempt.
+    attempt_running: bool,
+    /// Number assigned to the active cleanup attempt.
+    attempt_id: u64,
+    /// Waiters observing managed cleanup attempts independently of close.
+    attempt_waiters: Vec<Waker>,
 }
 
 impl WorkerWalkCloseState {
+    /// Starts a cleanup attempt unless one is running or has succeeded.
+    pub(super) fn begin_attempt(&mut self) -> Option<u64> {
+        if self.attempt_running || matches!(self.attempt_result, Some(Ok(()))) {
+            return None;
+        }
+        self.attempt_id = self.attempt_id.saturating_add(1);
+        self.attempt_result = None;
+        self.attempt_running = true;
+        Some(self.attempt_id)
+    }
+
+    /// Publishes one cleanup attempt and wakes its independent waiters.
+    pub(super) fn finish_attempt(&mut self, id: u64, result: io::Result<()>) -> Option<Vec<Waker>> {
+        if !self.attempt_running || self.attempt_id != id {
+            return None;
+        }
+        self.attempt_running = false;
+        self.attempt_result = Some(match result {
+            Ok(()) => Ok(()),
+            Err(error) => Err((error.kind(), error.to_string())),
+        });
+        Some(std::mem::take(&mut self.attempt_waiters))
+    }
+
+    /// Polls the latest managed cleanup attempt without changing close history.
+    pub(super) fn poll_attempt(&mut self, waker: Waker) -> (Poll<io::Result<()>>, Option<Waker>) {
+        if let Some(result) = &self.attempt_result {
+            let result = match result {
+                Ok(()) => Poll::Ready(Ok(())),
+                Err((kind, message)) => Poll::Ready(Err(io::Error::new(*kind, message.clone()))),
+            };
+            return (result, Some(waker));
+        }
+        if self.attempt_waiters.iter().any(|registered| registered.will_wake(&waker)) {
+            return (Poll::Pending, Some(waker));
+        }
+        self.attempt_waiters.push(waker);
+        (Poll::Pending, None)
+    }
+
     /// Returns a clone of the repeatable terminal close result when ready.
     pub(super) fn result(&self) -> Option<io::Result<()>> {
         self.terminal.as_ref().map(|result| match result {

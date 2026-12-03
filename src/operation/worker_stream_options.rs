@@ -17,4 +17,7 @@ pub(crate) struct WorkerStreamOptions {
     /// Identity of the filesystem authority that opened the stream.
     #[cfg(feature = "test-support")]
     pub(crate) authority_identity: usize,
+    /// Forces registration to observe a closed resource scope in unit tests.
+    #[cfg(test)]
+    pub(crate) reject_registration: bool,
 }

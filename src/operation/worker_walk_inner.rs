@@ -93,6 +93,22 @@ pub(super) struct WorkerWalkInner {
 }
 
 impl WorkerWalkInner {
+    /// Completes one worker cleanup attempt and wakes only its retry waiters.
+    pub(super) fn finish_cleanup_attempt(&self, id: u64, result: io::Result<()>) {
+        let waiters = self
+            .close_state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .finish_attempt(id, result);
+        if let Some(waiters) = waiters {
+            for waker in waiters {
+                if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker.wake())) {
+                    dispose_panic_payload(payload);
+                }
+            }
+        }
+    }
+
     /// Registers a waiter atomically with checking the published close result.
     ///
     /// # Parameters

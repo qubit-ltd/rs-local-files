@@ -389,6 +389,8 @@ impl AsyncLocalFileSystem {
                                 append_mode: false,
                                 #[cfg(feature = "test-support")]
                                 authority_identity: Arc::as_ptr(&filesystem.core) as usize,
+                                #[cfg(test)]
+                                reject_registration: false,
                             },
                         );
                         match resource.and_then(super::stream::AsyncLocalFileReader::new) {
@@ -539,6 +541,8 @@ impl AsyncLocalFileSystem {
                             append_mode: options.mode() == crate::LocalWriteMode::Append,
                             #[cfg(feature = "test-support")]
                             authority_identity: Arc::as_ptr(&filesystem.core) as usize,
+                            #[cfg(test)]
+                            reject_registration: false,
                         },
                     );
                     match resource.and_then(super::stream::AsyncLocalFileWriter::new) {
