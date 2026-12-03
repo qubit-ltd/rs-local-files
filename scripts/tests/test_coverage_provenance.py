@@ -623,32 +623,78 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertIn(b"second writer append\n", contents)
         self.assertIn(b"## New coverage\n", contents)
 
-    def _stop_zombie_fixture(self, wrapper, collector_owner, child_pid):
-        try:
-            collector_group = (collector_owner.pid if isinstance(collector_owner, subprocess.Popen)
-                               else int(Path(collector_owner).read_text(encoding="ascii")))
-            os.killpg(collector_group, signal.SIGKILL)
-        except (OSError, ValueError, FileNotFoundError):
-            pass
+    def _process_group_members(self, group_id):
+        members = []
+        for stat_file in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                fields = stat_file.read_text().split(")", 1)[1].split()
+                if int(fields[2]) == group_id:
+                    members.append(int(stat_file.parent.name))
+            except (FileNotFoundError, IndexError, ValueError):
+                continue
+        return members
+
+    def _stop_owned_fixture(self, wrapper, collector_group=None, child_pid=None):
+        """Reclaim only groups recorded at fixture launch boundaries, then witness exit."""
+        groups = {group for group in (collector_group, wrapper.pid) if group is not None}
+        for group_id in groups:
+            try:
+                os.killpg(group_id, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        graceful_deadline = time.monotonic() + 1
+        while time.monotonic() < graceful_deadline and any(
+                self._process_group_members(group_id) for group_id in groups):
+            time.sleep(0.01)
+        for group_id in groups:
+            if self._process_group_members(group_id):
+                try:
+                    os.killpg(group_id, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         if wrapper.poll() is None:
             try:
-                wrapper.wait(timeout=5)
+                wrapper.communicate(timeout=5)
             except subprocess.TimeoutExpired:
-                wrapper.kill()
-                wrapper.wait(timeout=5)
+                try:
+                    os.killpg(wrapper.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    wrapper.kill()
+                wrapper.communicate(timeout=5)
         for stream in (wrapper.stdout, wrapper.stderr):
             if stream is not None and not stream.closed:
                 stream.close()
-        if child_pid is not None:
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if child_pid is not None:
                 try:
-                    if os.waitpid(child_pid, os.WNOHANG)[0] == child_pid:
-                        return
+                    os.waitpid(child_pid, os.WNOHANG)
                 except ChildProcessError:
-                    return
-                time.sleep(0.01)
-            self.fail(f"collector descendant {child_pid} did not exit during fixture cleanup")
+                    pass
+            if all(not self._process_group_members(group_id) for group_id in groups):
+                break
+            time.sleep(0.01)
+        remaining = {group_id: self._process_group_members(group_id) for group_id in groups}
+        self.assertEqual(remaining, {group_id: [] for group_id in groups},
+                         f"owned fixture process groups remain after bounded cleanup: {remaining}")
+
+    def _stop_zombie_fixture(self, wrapper, collector_owner, child_pid):
+        # Existing lifecycle fixtures supply either their launch Popen or a
+        # diagnostic marker. Keep that path for the legacy checks; the
+        # marker-failure regression below uses its independent socket record.
+        try:
+            collector_group = (collector_owner.pid if isinstance(collector_owner, subprocess.Popen)
+                               else int(Path(collector_owner).read_text(encoding="ascii")))
+        except (OSError, ValueError, FileNotFoundError):
+            collector_group = None
+        if collector_group is not None:
+            try:
+                os.killpg(collector_group, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        if isinstance(collector_owner, subprocess.Popen):
+            collector_owner.wait(timeout=5)
+        self._stop_owned_fixture(wrapper, collector_group, child_pid)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process groups")
     def test_zombie_fixture_cleanup_stops_wrapper_after_signaling_collector_group(self):
@@ -718,7 +764,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
             f"pathlib.Path({str(collector_ready)!r}).touch()\n"
             "control=os.environ.get('FAKE_GROUP_CONTROL')\n"
             "if control:\n"
-            " try: pathlib.Path(control).write_text(str(os.getpid()))\n"
+            " try: pathlib.Path(control).write_text('invalid-group-id' if os.environ.get('FAKE_INVALID_GROUP_CONTROL') == '1' else str(os.getpid()))\n"
             " except OSError: pass\n"
             "if os.environ.get('FAKE_START_CHILD') == '1':\n"
             " child=subprocess.Popen([sys.executable,'-c',\"import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)\"])\n"
@@ -731,14 +777,18 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         failed_launcher = subprocess.Popen(
             [sys.executable, str(launcher)], stdin=failed_child,
             env={**os.environ, "FAKE_ACTUAL_COVERAGE_COMMAND": str(collector)},
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
         )
         failed_child.close()
         failed_parent.recv(64)
         failed_parent.close()
-        failed_stdout, failed_stderr = failed_launcher.communicate(timeout=3)
-        self.assertEqual(failed_launcher.returncode, 91,
-                         f"failed handshake must close the launcher within a bound: {failed_stdout}{failed_stderr}")
+        try:
+            failed_stdout, failed_stderr = failed_launcher.communicate(timeout=3)
+            self.assertEqual(failed_launcher.returncode, 91,
+                             f"failed handshake must close the launcher within a bound: {failed_stdout}{failed_stderr}")
+        finally:
+            # No collector was started: ownership contains only this launcher.
+            self._stop_owned_fixture(failed_launcher)
 
         historical = Path(__file__).parent / "fixtures" / "coverage-provenance-4fc6a118.py"
         cases = (("production", SCRIPT), ("historical", historical))
@@ -748,7 +798,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertEqual(libc.prctl(36, 1, 0, 0, 0), 0)
         self.addCleanup(libc.prctl, 36, previous_subreaper.value, 0, 0, 0)
         for wrapper_name, wrapper_script in cases:
-            for publication, start_child in (("missing", False), ("failed", True)):
+            for publication, start_child in (("missing", False), ("invalid", False), ("failed", True)):
                 with self.subTest(wrapper=wrapper_name, publication=publication,
                                   child_started=start_child):
                     marker.unlink(missing_ok=True)
@@ -765,9 +815,14 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                     if publication == "failed":
                         env["FAKE_GROUP_CONTROL"] = str(self.root / "missing-parent" / marker.name)
                         env["FAKE_COLLECTOR_GROUP_CONTROL"] = env["FAKE_GROUP_CONTROL"]
+                    elif publication == "invalid":
+                        env["FAKE_GROUP_CONTROL"] = str(marker)
+                        env["FAKE_COLLECTOR_GROUP_CONTROL"] = str(marker)
+                        env["FAKE_INVALID_GROUP_CONTROL"] = "1"
                     else:
                         env.pop("FAKE_GROUP_CONTROL", None)
                         env.pop("FAKE_COLLECTOR_GROUP_CONTROL", None)
+                        env.pop("FAKE_INVALID_GROUP_CONTROL", None)
                     wrapper = subprocess.Popen(
                         [sys.executable, str(wrapper_script), "--project-root", str(self.root)],
                         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
@@ -796,7 +851,10 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                             owned_child = int(child_pid_path.read_text(encoding="ascii"))
                         else:
                             self._wait_for_path(collector_ready, wrapper)
-                        self.assertFalse(marker.exists(), "diagnostic publication must be missing or fail")
+                        if publication == "invalid":
+                            self.assertEqual(marker.read_text(encoding="ascii"), "invalid-group-id")
+                        else:
+                            self.assertFalse(marker.exists(), "diagnostic publication must be missing or fail")
                         self.assertIsNone(wrapper.poll(), "collector must be running before interruption")
 
                         # First interrupt requests graceful stop. The fake collector and its
@@ -814,7 +872,10 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                         wrapper.send_signal(signal.SIGINT)
                         stdout, stderr = wrapper.communicate(timeout=15)
                         self.assertIsNotNone(wrapper.returncode)
-                        self.assertFalse(marker.exists())
+                        if publication == "invalid":
+                            self.assertEqual(marker.read_text(encoding="ascii"), "invalid-group-id")
+                        else:
+                            self.assertFalse(marker.exists())
                         if wrapper_name == "production":
                             self.assertEqual(wrapper.returncode, 130)
                             self.assertIn("coverage provenance: report generation failed:", stderr)
@@ -842,28 +903,12 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                                     break
                                 time.sleep(0.01)
                             self.assertFalse(stat_path.exists(), "owned collector child was not reclaimed")
-                        group_members = []
-                        for stat_file in Path("/proc").glob("[0-9]*/stat"):
-                            try:
-                                fields = stat_file.read_text().split(")", 1)[1].split()
-                                if int(fields[2]) == group_id:
-                                    group_members.append(stat_file)
-                            except (FileNotFoundError, IndexError, ValueError):
-                                continue
+                        group_members = self._process_group_members(group_id)
                         self.assertEqual(group_members, [], "confirmed collector group was not fully reclaimed")
                         wrapper_reclaimed_group = True
                     finally:
                         control_parent.close()
-                        if not wrapper_reclaimed_group and group_id is not None:
-                            # Emergency cleanup only after a failed assertion or timeout.
-                            try:
-                                os.killpg(group_id, signal.SIGKILL)
-                            except ProcessLookupError:
-                                pass
-                        if wrapper.poll() is None:
-                            stdout, stderr = wrapper.communicate(timeout=10)
-                        elif wrapper.stdout is not None and wrapper.stderr is not None:
-                            stdout, stderr = wrapper.communicate()
+                        self._stop_owned_fixture(wrapper, group_id, owned_child)
                     self.assertIsNotNone(group_id)
                     self.assertIsNotNone(wrapper.returncode)
 
