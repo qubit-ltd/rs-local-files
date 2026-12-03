@@ -457,10 +457,15 @@ from the selected coverage packages at the start and end of collection, and fail
 their observed state changes. Path dependency records include the resolved package
 directory, owning repository and revision, and a source digest; different dependency
 contents can therefore produce different records at the same project revision. This
-is not an immutable build snapshot; transient changes and external registry or Git
-dependency contents are outside this check. Stop editing and rerun with fixed inputs
-after a failure. Shared CI coverage artifacts remain
-attached to their workflow runs; the wrapper does not replace them.
+uses Git's tracked and nonignored file inventory, along with the coverage configuration.
+Ignored caches and build files are outside the input set. Collector reports, logs,
+transaction backups, and the `target/llvm-cov` report tree are excluded by their output
+paths; other source paths under a directory named `target` remain inputs. This is not
+an immutable build snapshot; transient changes and external registry or Git dependency
+contents are outside this check. Stop editing and rerun with fixed inputs after a
+failure. The provenance workflow is manually dispatched; regular CI continues to use
+`.infra/bin/coverage.sh`. Shared CI coverage artifacts remain attached to their
+workflow runs; the wrapper does not replace them.
 
 ## License
 

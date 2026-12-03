@@ -621,14 +621,19 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertIn(b"second writer append\n", contents)
         self.assertIn(b"## New coverage\n", contents)
 
-    def _stop_zombie_fixture(self, wrapper, started, child_pid):
+    def _stop_zombie_fixture(self, wrapper, collector_owner, child_pid):
         try:
-            os.killpg(int(started.read_text(encoding="ascii")), signal.SIGKILL)
-        except (OSError, ValueError):
+            collector_group = (collector_owner.pid if isinstance(collector_owner, subprocess.Popen)
+                               else int(Path(collector_owner).read_text(encoding="ascii")))
+            os.killpg(collector_group, signal.SIGKILL)
+        except (OSError, ValueError, FileNotFoundError):
             pass
         if wrapper.poll() is None:
-            wrapper.kill()
-        wrapper.wait(timeout=5)
+            try:
+                wrapper.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                wrapper.kill()
+                wrapper.wait(timeout=5)
         for stream in (wrapper.stdout, wrapper.stderr):
             if stream is not None and not stream.closed:
                 stream.close()
@@ -651,13 +656,43 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 started = self.root / "collector-process-group"
                 started.write_text(str(collector.pid), encoding="ascii")
                 try:
-                    self._stop_zombie_fixture(wrapper, started, None)
+                    self._stop_zombie_fixture(wrapper, collector, None)
                     self.assertIsNotNone(wrapper.poll())
                     self.assertEqual(collector.wait(timeout=5), -signal.SIGKILL)
                 finally:
                     for process in (wrapper, collector):
                         if process.poll() is None:
                             process.kill()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux collector process groups")
+    def test_collector_group_control_cleans_started_collector_without_ready_or_child(self):
+        outputs = self.write_old_outputs()
+        group_control = self.root / "collector-group-control"
+        self.coverage.write_text(
+            "import os,pathlib,time\n"
+            f"pathlib.Path({str(group_control)!r}).write_text(str(os.getpid()), encoding='ascii')\n"
+            "while True: time.sleep(1)\n",
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
+        env["RLF_COVERAGE_TEST_MODE"] = "1"
+        wrapper = subprocess.Popen(
+            [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True,
+        )
+        try:
+            self._wait_for_path(group_control, wrapper)
+            self.assertTrue(wrapper.poll() is None, "wrapper must still own the unready collector")
+            self.assertFalse((self.root / "collector-ready").exists())
+            self.assertFalse((self.root / "zombie-child-pid").exists())
+            self._stop_zombie_fixture(wrapper, group_control, None)
+            self.assertIsNotNone(wrapper.poll())
+            self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
+                             outputs["coverage-summary.md"])
+            self.assertFalse((self.root / "coverage-metadata.json").exists())
+        finally:
+            self._stop_zombie_fixture(wrapper, group_control, None)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux subreaper behavior")
     def test_linux_subreaper_state_is_restored_after_collector_spawn_failure(self):
@@ -1089,6 +1124,7 @@ while True:
         child_pid_path = self.root / "zombie-child-pid"
         child_exited = self.root / "zombie-child-exited"
         child_ready = self.root / "zombie-child-ready"
+        collector_group_control = self.root / "zombie-collector-group-control"
         child_code = (
             "import os,pathlib,signal,time\n"
             f"exited=pathlib.Path({str(child_exited)!r})\n"
@@ -1102,6 +1138,7 @@ while True:
         )
         collector_code = (
             "import os,pathlib,signal,subprocess,sys,time\n"
+            f"pathlib.Path({str(collector_group_control)!r}).write_text(str(os.getpid()), encoding='ascii')\n"
             f"child_code={child_code!r}\n"
             f"child=subprocess.Popen([sys.executable,'-c',child_code], cwd={str(self.root)!r})\n"
             f"pathlib.Path({str(child_pid_path)!r}).write_text(str(child.pid), encoding='ascii')\n"
@@ -1114,6 +1151,7 @@ while True:
         env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
         env["RLF_COVERAGE_TEST_MODE"] = "1"
         env["FAKE_ZOMBIE_PID"] = str(child_pid_path)
+        env["FAKE_COLLECTOR_GROUP_CONTROL"] = str(collector_group_control)
         # Behavior fixture preserves the unreaped-zombie implementation from 4fc6a118.
         baseline_script = Path(__file__).parent / "fixtures" / "coverage-provenance-4fc6a118.py"
         baseline = subprocess.Popen(
@@ -1151,9 +1189,9 @@ while True:
                 else:
                     self.assertEqual((self.root / relative).read_bytes(), content)
         finally:
-            self._stop_zombie_fixture(baseline, started, baseline_child_pid)
+            self._stop_zombie_fixture(baseline, collector_group_control, baseline_child_pid)
 
-        for marker in (started, child_pid_path, child_exited, child_ready):
+        for marker in (started, child_pid_path, child_exited, child_ready, collector_group_control):
             marker.unlink(missing_ok=True)
         wrapper = subprocess.Popen(
             [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
@@ -1178,7 +1216,7 @@ while True:
                 else:
                     self.assertEqual((self.root / relative).read_bytes(), content)
         finally:
-            self._stop_zombie_fixture(wrapper, started, child_pid)
+            self._stop_zombie_fixture(wrapper, collector_group_control, child_pid)
 
     @unittest.skipIf(os.name == "nt", "POSIX baseline process behavior")
     def test_baseline_interrupt_can_leave_a_late_report_writer(self):
@@ -1405,12 +1443,14 @@ while True:
 
         requests = module._SignalRequests()
         stderr = io.StringIO()
+        path_input_samples = iter((after, after, changed))
         with (mock.patch.dict(os.environ, {}, clear=True),
               mock.patch.object(module, "configured_build_toolchain", return_value="stable"),
               mock.patch.object(module, "load_configuration", return_value=(effective, source["config_sha256"])),
               mock.patch.object(module, "capture_source_state", return_value=source),
               mock.patch.object(module, "git_info", return_value={"head": source["head"], "dirty": False}),
-              mock.patch.object(module, "capture_path_dependency_inputs", side_effect=[after, after, changed]),
+              mock.patch.object(module, "capture_path_dependency_inputs",
+                                side_effect=lambda *_args, **_kwargs: next(path_input_samples)),
               mock.patch.object(module, "_collector_process", side_effect=write_reports),
               mock.patch.object(module, "_wait_collector_tree", return_value=0),
               mock.patch.object(module, "output", return_value="tool version"),
@@ -1423,6 +1463,133 @@ while True:
         self.assertIn("coverage source changed during collection", stderr.getvalue())
         self.assertFalse((root / "coverage-metadata.json").exists())
         for relative, content in outputs.items():
+            if relative != "coverage-metadata.json":
+                self.assertEqual((root / relative).read_bytes(), content, relative)
+        self.assert_old_metadata_recovery_backup(stderr.getvalue())
+
+    def test_production_path_inputs_ignore_generated_files_and_detect_dependency_mutation(self):
+        module = load_script()
+        root = self.root
+        dependency_temp = tempfile.TemporaryDirectory(prefix="coverage dependency ", dir=root.parent)
+        self.addCleanup(dependency_temp.cleanup)
+        dependency = Path(dependency_temp.name)
+        for repo, name, manifest in (
+            (root, "fixture-root", '[dependencies]\nlocal={package="fixture-local",path="../' + dependency.name + '"}\n'),
+            (dependency, "fixture-local", ""),
+        ):
+            (repo / "Cargo.toml").write_text(
+                f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2021"\n{manifest}',
+                encoding="utf-8",
+            )
+            (repo / "src").mkdir(exist_ok=True)
+            (repo / "src/lib.rs").write_text("pub fn value() -> u8 { 1 }\n", encoding="utf-8")
+            (repo / ".gitignore").write_text("cache/\ncoverage-provenance-failures/\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "coverage@example.invalid"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Coverage Test"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(repo), "commit", "-qm", "fixture"], check=True)
+        (root / "Cargo.lock").unlink(missing_ok=True)
+        lock_result = subprocess.run(["cargo", "generate-lockfile", "--manifest-path", str(root / "Cargo.toml")],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.assertEqual(lock_result.returncode, 0, lock_result.stderr)
+        subprocess.run(["git", "-C", str(root), "add", "Cargo.lock"], check=True)
+        subprocess.run(["git", "-C", str(root), "commit", "-qm", "lockfile"], check=True)
+
+        generated = dependency / "cache/build.bin"
+        generated.parent.mkdir()
+        generated.write_text("ignored", encoding="utf-8")
+        ignored_report = dependency / "coverage-provenance-failures/local-1/coverage-provenance.log"
+        ignored_report.parent.mkdir(parents=True)
+        ignored_report.write_text("log", encoding="utf-8")
+        (dependency / "target").mkdir()
+        (dependency / "target/source.rs").write_text("pub const TARGET_SOURCE: u8 = 1;\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(dependency), "add", "-f", "target/source.rs"], check=True)
+        subprocess.run(["git", "-C", str(dependency), "commit", "-qm", "track target source"], check=True)
+        facts = {
+            "manifest_path": str(root / "Cargo.toml"), "toolchain": "stable",
+            "features": ["all-features"], "target": os.environ.get("CARGO_BUILD_TARGET"),
+            "locked": True,
+            "package_ids": [next(package["id"] for package in json.loads(subprocess.run(
+                ["cargo", "metadata", "--format-version", "1", "--locked", "--manifest-path",
+                 str(root / "Cargo.toml")], cwd=root, text=True, capture_output=True, check=True).stdout)["packages"]
+                                    if package["name"] == "fixture-root")],
+        }
+        before = module.capture_path_dependency_inputs(root, facts)
+        local_record = next(item for item in before if item["name"] == "fixture-local")
+        self.assertEqual(local_record["head"], subprocess.run(
+            ["git", "-C", str(dependency), "rev-parse", "HEAD"], text=True,
+            capture_output=True, check=True).stdout.strip())
+
+        def collect(_command, *, cwd, dependency_change=False, **_kwargs):
+            for relative, content in {
+                "coverage-summary.md": "new summary\n", "coverage.json": "{}", "lcov.info": "",
+                "coverage.txt": "", "coverage-badge.json": "{}", "ci-summary.json": "{}",
+                "target/llvm-cov/html/index.html": "html", "target/llvm-cov/cobertura.xml": "<coverage/>",
+            }.items():
+                path = cwd / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            generated.write_text("ignored changed", encoding="utf-8")
+            ignored_report.write_text("log changed", encoding="utf-8")
+            if dependency_change:
+                (dependency / "target/source.rs").write_text(
+                    "pub const TARGET_SOURCE: u8 = 2;\n", encoding="utf-8")
+            return None
+
+        stable_project_state = module.capture_source_state(root)
+        real_capture_source_state = module.capture_source_state
+        real_metadata = module.capture_path_dependency_inputs
+        stderr = io.StringIO()
+        def invoke_collector(*, dependency_change):
+            with (mock.patch.dict(os.environ, {"RLF_COVERAGE_TEST_MODE": "", "RLF_COVERAGE_COMMAND": ""}),
+                  mock.patch.object(module, "_wait_collector_tree", return_value=0),
+                  mock.patch.object(module, "output", return_value="tool version"),
+                  mock.patch.object(module.shutil, "which", return_value=None),
+                  mock.patch.object(module, "capture_source_state",
+                                    side_effect=lambda path: (stable_project_state if Path(path).resolve() == root.resolve()
+                                                              else real_capture_source_state(path))),
+                  mock.patch.object(module, "git_info",
+                                    return_value={"head": stable_project_state["head"], "dirty": False}),
+                  mock.patch.object(module, "capture_path_dependency_inputs",
+                                    side_effect=lambda r, f, **kw: real_metadata(r, f, **kw)),
+                  mock.patch.object(module, "_collector_process",
+                                    side_effect=lambda command, **kw: (collect(
+                                        command, dependency_change=dependency_change, **kw), None)),
+                  redirect_stderr(stderr)):
+                return module._run_locked(module.argparse.Namespace(coverage_args=[]), root,
+                                          module._SignalRequests())
+
+        self.assertEqual(invoke_collector(dependency_change=False), 0, stderr.getvalue())
+        metadata = json.loads((root / "coverage-metadata.json").read_text(encoding="utf-8"))
+        dependency_record = next(item for item in metadata["path_dependency_sources"]
+                                 if item["name"] == "fixture-local")
+        self.assertEqual(dependency_record["path"], str(dependency))
+        self.assertRegex(dependency_record["head"], r"^[0-9a-f]{40,64}$")
+        self.assertEqual(stderr.getvalue(), "")
+
+        replaced_outputs = self.write_old_outputs()
+        stderr.seek(0)
+        stderr.truncate()
+        self.assertEqual(invoke_collector(dependency_change=False), 0, stderr.getvalue())
+        self.assertIn("coverage-metadata.json", replaced_outputs)
+        self.assertEqual(json.loads((root / "coverage-metadata.json").read_text(encoding="utf-8"))["schema"], 1)
+        self.assertEqual((root / "coverage-summary.md").read_text(encoding="utf-8").splitlines()[0],
+                         "new summary")
+
+        old_outputs = self.write_old_outputs()
+        target_state_before = module.capture_source_state(dependency)
+        stderr.seek(0)
+        stderr.truncate()
+        result = invoke_collector(dependency_change=True)
+        target_state_after = module.capture_source_state(dependency)
+        self.assertNotEqual(target_state_before["fingerprint_sha256"],
+                            target_state_after["fingerprint_sha256"])
+        self.assertNotEqual(result, 0)
+        self.assertFalse((root / "coverage-metadata.json").exists())
+        self.assertIn("coverage source changed during collection", stderr.getvalue())
+        self.assertFalse((root / "coverage-metadata.json").exists())
+        for relative, content in old_outputs.items():
             if relative != "coverage-metadata.json":
                 self.assertEqual((root / relative).read_bytes(), content, relative)
         self.assert_old_metadata_recovery_backup(stderr.getvalue())

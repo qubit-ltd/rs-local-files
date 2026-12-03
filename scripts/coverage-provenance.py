@@ -200,7 +200,9 @@ def _source_difference(before: dict[str, Any], after: dict[str, Any]) -> list[st
     return changes
 
 
-def capture_path_dependency_inputs(root: Path, facts: dict[str, Any]) -> list[dict[str, str]]:
+def capture_path_dependency_inputs(root: Path, facts: dict[str, Any], *,
+                                  source_states: dict[str, dict[str, Any]] | None = None
+                                  ) -> list[dict[str, str]]:
     """Fingerprint resolved local packages reachable from the selected coverage packages."""
     metadata_command = ["cargo", "metadata", "--format-version", "1"]
     features = facts["features"]
@@ -237,30 +239,25 @@ def capture_path_dependency_inputs(root: Path, facts: dict[str, Any]) -> list[di
                 raise RuntimeError("cargo metadata omitted a resolved package node")
             pending.extend(dependency["pkg"] for dependency in node["deps"])
         output = []
+        captured_states = source_states if source_states is not None else {}
         for package_id in sorted(reachable):
             package = packages[package_id]
             if package.get("source") is not None:
                 continue
             directory = Path(package["manifest_path"]).resolve().parent
             repository_result = run(["git", "rev-parse", "--show-toplevel"], cwd=directory)
-            head_result = run(["git", "rev-parse", "HEAD"], cwd=directory)
             tracked_manifest = run(["git", "ls-files", "--error-unmatch", "--", "Cargo.toml"], cwd=directory)
-            if repository_result.returncode or head_result.returncode or tracked_manifest.returncode:
+            if repository_result.returncode or tracked_manifest.returncode:
                 raise RuntimeError(f"cannot prove source repository for local package {package['name']!r}")
             repository = Path(repository_result.stdout.strip()).resolve()
-            digest = hashlib.sha256()
-            for path in sorted(directory.rglob("*"), key=lambda item: os.fsencode(item.relative_to(directory))):
-                relative = path.relative_to(directory)
-                if any(part in {".git", "target"} for part in relative.parts):
-                    continue
-                if path.is_file():
-                    encoded = relative.as_posix().encode("utf-8", errors="surrogateescape")
-                    digest.update(len(encoded).to_bytes(8, "big"))
-                    digest.update(encoded)
-                    digest.update(hashlib.sha256(path.read_bytes()).digest())
+            repository_key = os.path.normcase(str(repository))
+            state = captured_states.get(repository_key)
+            if state is None:
+                state = capture_source_state(repository)
+                captured_states[repository_key] = state
             output.append({"id": package_id, "name": package["name"], "path": str(directory),
-                           "repository": str(repository), "head": head_result.stdout.strip(),
-                           "source_sha256": digest.hexdigest()})
+                           "repository": str(repository), "head": state["head"],
+                           "source_sha256": state["fingerprint_sha256"]})
         return output
     except (KeyError, TypeError, json.JSONDecodeError, OSError) as error:
         raise RuntimeError(f"could not capture resolved local package sources: {error}") from error
@@ -934,13 +931,19 @@ def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalReques
             root, test_mode=test_mode, build_toolchain=build_toolchain,
             coverage_args=options.coverage_args,
         )
-        path_inputs = (capture_path_dependency_inputs(root, effective["_collection_facts"])
+        root_key = os.path.normcase(str(root.resolve()))
+        path_inputs = (capture_path_dependency_inputs(
+            root, effective["_collection_facts"], source_states={root_key: initial_source},
+        )
                        if not test_mode else [])
         initial_source = add_path_inputs(initial_source, path_inputs)
         git = git_info(root)
+        checked_root_source = capture_source_state(root)
         checked_source = add_path_inputs(
-            capture_source_state(root),
-            capture_path_dependency_inputs(root, effective["_collection_facts"]) if not test_mode else [],
+            checked_root_source,
+            capture_path_dependency_inputs(
+                root, effective["_collection_facts"], source_states={root_key: checked_root_source},
+            ) if not test_mode else [],
         )
         if (_source_difference(initial_source, checked_source) or
                 initial_source["fingerprint_sha256"] != checked_source["fingerprint_sha256"] or
@@ -1051,9 +1054,12 @@ def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalReques
             "artifact_sha256": hashes,
             "log": log_path.relative_to(root).as_posix(),
         }
+        final_root_source = capture_source_state(root)
         final_source = add_path_inputs(
-            capture_source_state(root),
-            capture_path_dependency_inputs(root, effective["_collection_facts"]) if not test_mode else [],
+            final_root_source,
+            capture_path_dependency_inputs(
+                root, effective["_collection_facts"], source_states={root_key: final_root_source},
+            ) if not test_mode else [],
         )
         changes = _source_difference(initial_source, final_source)
         if initial_source["config_sha256"] != final_source["config_sha256"] and not changes:
