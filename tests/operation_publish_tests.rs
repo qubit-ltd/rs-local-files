@@ -68,6 +68,304 @@ fn facade(manager: &OperationManager) -> AsyncLocalFileSystem {
     block_on(AsyncLocalFileSystem::host(executor)).unwrap()
 }
 
+#[cfg(all(feature = "digest", feature = "test-support"))]
+fn publication_matrix_filesystem(
+    manager: &OperationManager,
+    root: &std::path::Path,
+    rooted: bool,
+) -> AsyncLocalFileSystem {
+    let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+    if rooted {
+        block_on(AsyncLocalFileSystem::rooted(executor, root.to_path_buf()))
+            .unwrap()
+            .with_symlink_policy(qubit_local_files::policy::LocalSymlinkPolicy::Reject)
+            .unwrap()
+    } else {
+        block_on(AsyncLocalFileSystem::host(executor))
+            .unwrap()
+            .with_symlink_policy(qubit_local_files::policy::LocalSymlinkPolicy::Reject)
+            .unwrap()
+    }
+}
+
+#[cfg(all(feature = "digest", feature = "test-support"))]
+fn assert_publication_matrix_completion<T, E>(
+    mut operation: qubit_local_files::operation::LocalOperation<T, E>,
+    observer: qubit_local_files::operation::LocalFactObserver,
+    gate: Option<qubit_local_files::test_support::TestGateGuard>,
+    stop_before_publish: bool,
+    root: &std::path::Path,
+    target: &std::path::Path,
+) where
+    T: Send + 'static + std::fmt::Debug,
+    E: Send + 'static + std::fmt::Debug,
+{
+    if let Some(gate) = &gate {
+        if !gate.wait_until_entered_timeout(std::time::Duration::from_secs(5)) {
+            gate.release();
+            let outcome = operation.wait_outcome();
+            panic!(
+                "publication gate was not reached for {}: {outcome:?}",
+                target.display()
+            );
+        }
+        operation.request_stop(qubit_operation::StopReason::UserCancelled);
+        gate.release();
+    }
+    let outcome = operation.wait_outcome().unwrap();
+    if stop_before_publish {
+        assert!(
+            matches!(outcome, OperationOutcome::Stopped(_)),
+            "{outcome:?}"
+        );
+        operation.wait_settlement().unwrap();
+        assert!(root.join("outer/inner").is_dir());
+        assert!(!target.exists());
+        assert_eq!(
+            observer.snapshot().publication,
+            qubit_local_files::operation::LocalPublicationState::NotPublished
+        );
+        assert!(
+            observer.snapshot().modified_count >= 1,
+            "facts={:?}",
+            observer.snapshot()
+        );
+    } else {
+        assert!(
+            matches!(outcome, OperationOutcome::Succeeded(_)),
+            "{outcome:?}"
+        );
+        operation.wait_settlement().unwrap();
+        assert_eq!(std::fs::read(target).unwrap(), b"payload");
+        assert_eq!(
+            observer.snapshot().publication,
+            qubit_local_files::operation::LocalPublicationState::Published
+        );
+        assert!(
+            observer.snapshot().modified_count >= 1,
+            "facts={:?}",
+            observer.snapshot()
+        );
+        assert_eq!(observer.snapshot().modified_bytes, 7);
+    }
+}
+
+#[cfg(all(feature = "digest", feature = "test-support"))]
+#[test]
+fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
+    use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
+    use qubit_local_files::options::LocalWritePrecondition;
+    use qubit_local_files::test_support::install_test_fault_shared;
+    use sha2::Sha256;
+
+    let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let mut cases = 0;
+    for rooted in [false, true] {
+        for conditional in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let root = std::fs::canonicalize(directory.path()).unwrap();
+            let relative = PathBuf::from("outer/inner/payload");
+            let selected_path = root.join(&relative);
+            let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+            let filesystem = publication_matrix_filesystem(&manager, &root, rooted);
+            let selector = if rooted {
+                "rooted-parent-after-create"
+            } else {
+                "host-atomic-parent-after-create"
+            };
+            let _fault = install_test_fault_shared(selector).unwrap();
+            let options =
+                LocalWriteOptions::new(LocalWriteMode::CreateOrReplace).with_create_parent();
+            if conditional {
+                let (mut operation, observer) = filesystem
+                    .submit_conditional_writer_commit::<Sha256>(
+                        &manager,
+                        Default::default(),
+                        LocalConditionalWriterCommitRequest {
+                            path: if rooted {
+                                relative
+                            } else {
+                                selected_path.clone()
+                            },
+                            precondition: LocalWritePrecondition::Absent,
+                            options,
+                            bytes: b"payload".to_vec(),
+                        },
+                        LocalOperationOptions::default(),
+                    )
+                    .unwrap();
+                let outcome = operation.wait_outcome().unwrap();
+                assert!(
+                    matches!(
+                        &outcome,
+                        OperationOutcome::Failed(
+                            qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Open(error)
+                        ) if error.effect_state() == Some(qubit_local_files::error::LocalFileEffectState::PartiallyApplied)
+                            && error.io_error().is_some_and(|source| source.kind() == std::io::ErrorKind::Other)
+                    ),
+                    "rooted={rooted}, conditional=true, outcome={outcome:?}"
+                );
+                operation.wait_settlement().unwrap();
+                assert_eq!(
+                    observer.snapshot().publication,
+                    qubit_local_files::operation::LocalPublicationState::NotPublished
+                );
+                assert!(
+                    observer.snapshot().modified_count >= 1,
+                    "rooted={rooted}, conditional={conditional}, facts={:?}",
+                    observer.snapshot()
+                );
+            } else {
+                let (mut operation, observer) = filesystem
+                    .submit_writer_commit(
+                        &manager,
+                        Default::default(),
+                        LocalWriterCommitRequest {
+                            path: if rooted {
+                                relative
+                            } else {
+                                selected_path.clone()
+                            },
+                            options,
+                            bytes: b"payload".to_vec(),
+                        },
+                        LocalOperationOptions::default(),
+                    )
+                    .unwrap();
+                let outcome = operation.wait_outcome().unwrap();
+                assert!(
+                    matches!(
+                        &outcome,
+                        OperationOutcome::Failed(LocalWriterCommandError::Open(error))
+                            if error.effect_state() == Some(qubit_local_files::error::LocalFileEffectState::PartiallyApplied)
+                                && error.io_error().is_some_and(|source| source.kind() == std::io::ErrorKind::Other)
+                    ),
+                    "rooted={rooted}, conditional=false, outcome={outcome:?}"
+                );
+                operation.wait_settlement().unwrap();
+                assert_eq!(
+                    observer.snapshot().publication,
+                    qubit_local_files::operation::LocalPublicationState::NotPublished
+                );
+                assert!(
+                    observer.snapshot().modified_count >= 1,
+                    "rooted={rooted}, conditional={conditional}, facts={:?}",
+                    observer.snapshot()
+                );
+            }
+            assert!(root.join("outer").is_dir());
+            assert!(!root.join("outer/inner").exists());
+            assert!(!selected_path.exists());
+            cases += 1;
+        }
+    }
+    assert_eq!(
+        cases, 4,
+        "every Host/Rooted × ordinary/conditional cell ran"
+    );
+}
+
+#[cfg(all(feature = "digest", feature = "test-support"))]
+#[test]
+fn test_writer_parent_effect_publish_and_stop_matrix_retains_facts() {
+    use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
+    use qubit_local_files::options::LocalWritePrecondition;
+    use qubit_local_files::test_support::install_test_gate_for_filesystem;
+    use sha2::Sha256;
+
+    let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let mut cases = 0;
+    for rooted in [false, true] {
+        for conditional in [false, true] {
+            for stop_before_publish in [false, true] {
+                let directory = tempfile::tempdir().unwrap();
+                let root = std::fs::canonicalize(directory.path()).unwrap();
+                let relative = PathBuf::from("outer/inner/payload");
+                let selected_path = root.join(&relative);
+                let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+                let filesystem = publication_matrix_filesystem(&manager, &root, rooted);
+                let options =
+                    LocalWriteOptions::new(LocalWriteMode::CreateOrReplace).with_create_parent();
+                let gate = if stop_before_publish {
+                    Some(if conditional {
+                        install_test_gate_for_filesystem(
+                            "lf7-conditional-before-publish",
+                            &filesystem,
+                        )
+                        .unwrap()
+                    } else {
+                        install_test_gate_for_filesystem("lf7-writer-before-publish", &filesystem)
+                            .unwrap()
+                    })
+                } else {
+                    None
+                };
+                if conditional {
+                    let (operation, observer) = filesystem
+                        .submit_conditional_writer_commit::<Sha256>(
+                            &manager,
+                            Default::default(),
+                            LocalConditionalWriterCommitRequest {
+                                path: if rooted {
+                                    relative
+                                } else {
+                                    selected_path.clone()
+                                },
+                                precondition: LocalWritePrecondition::Absent,
+                                options,
+                                bytes: b"payload".to_vec(),
+                            },
+                            LocalOperationOptions::default(),
+                        )
+                        .unwrap();
+                    assert_publication_matrix_completion(
+                        operation,
+                        observer,
+                        gate,
+                        stop_before_publish,
+                        &root,
+                        &selected_path,
+                    );
+                } else {
+                    let (operation, observer) = filesystem
+                        .submit_writer_commit(
+                            &manager,
+                            Default::default(),
+                            LocalWriterCommitRequest {
+                                path: if rooted {
+                                    relative
+                                } else {
+                                    selected_path.clone()
+                                },
+                                options,
+                                bytes: b"payload".to_vec(),
+                            },
+                            LocalOperationOptions::default(),
+                        )
+                        .unwrap();
+                    assert_publication_matrix_completion(
+                        operation,
+                        observer,
+                        gate,
+                        stop_before_publish,
+                        &root,
+                        &selected_path,
+                    );
+                }
+                cases += 1;
+            }
+        }
+    }
+    assert_eq!(
+        cases, 8,
+        "every Host/Rooted × ordinary/conditional × success/stop cell ran"
+    );
+}
+
 #[test]
 fn test_successful_commit_publishes_and_records_effect_independently_of_outcome() {
     let directory = tempfile::tempdir().unwrap();
@@ -119,7 +417,10 @@ fn test_create_new_conflict_preserves_the_existing_destination_and_not_published
             LocalOperationOptions::default(),
         )
         .unwrap();
-    assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
+    assert!(matches!(
+        operation.wait_outcome().unwrap(),
+        OperationOutcome::Failed(_)
+    ));
     assert_eq!(std::fs::read(destination).unwrap(), b"original");
     assert_eq!(
         observer.snapshot().publication,
@@ -258,7 +559,10 @@ fn test_empty_staged_create_not_started_refunds_disk_quota_while_error_lives() {
             LocalOperationOptions::default(),
         )
         .expect("a no-mutation create error must not retain the only disk byte");
-    assert!(matches!(second.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+    assert!(matches!(
+        second.wait_outcome().unwrap(),
+        OperationOutcome::Succeeded(_)
+    ));
 
     let (create_error, reservation) = error.into_parts();
     assert_eq!(
@@ -309,7 +613,8 @@ fn test_staged_tree_rejects_nested_paths_before_creating_a_stage() {
             let filesystem = facade(&manager);
             let mut stage_options = LocalTempDirectoryOptions::new();
             if owner_policy {
-                stage_options = stage_options.with_owner_access_policy(LocalOwnerAccessPolicy::new());
+                stage_options =
+                    stage_options.with_owner_access_policy(LocalOwnerAccessPolicy::new());
             }
             let (mut operation, _) = filesystem
                 .submit_staged_tree_publish(
@@ -518,7 +823,9 @@ fn test_digest_conditional_conflict_keeps_existing_data_and_published_state_corr
         .unwrap();
     assert!(matches!(
         operation.wait_outcome().unwrap(),
-        OperationOutcome::Failed(qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(_))
+        OperationOutcome::Failed(
+            qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(_)
+        )
     ));
     assert_eq!(std::fs::read(destination).unwrap(), b"original");
     assert_eq!(
@@ -559,7 +866,9 @@ fn test_digest_conditional_content_mismatch_preserves_existing_data_and_effect_f
 
     assert!(matches!(
         operation.wait_outcome().unwrap(),
-        OperationOutcome::Failed(qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(_))
+        OperationOutcome::Failed(
+            qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(_)
+        )
     ));
     assert_eq!(std::fs::read(destination).unwrap(), b"current content");
     let facts = observer.snapshot();
@@ -632,7 +941,8 @@ fn test_conditional_writer_cancellation_at_precommit_gate_aborts_without_publish
     let filesystem = facade(&manager)
         .with_symlink_policy(qubit_local_files::policy::LocalSymlinkPolicy::Reject)
         .unwrap();
-    let gate = install_test_gate_for_filesystem("lf7-conditional-before-publish", &filesystem).unwrap();
+    let gate =
+        install_test_gate_for_filesystem("lf7-conditional-before-publish", &filesystem).unwrap();
     let (mut operation, observer) = filesystem
         .submit_conditional_writer_commit::<Sha256>(
             &manager,
@@ -689,7 +999,9 @@ fn test_conditional_abort_failure_after_stop_retains_recovery_owner() {
         .unwrap()
         .with_symlink_policy(qubit_local_files::policy::LocalSymlinkPolicy::Reject)
         .unwrap();
-    let gate = Arc::new(install_test_gate_for_filesystem("lf7-conditional-before-publish", &filesystem).unwrap());
+    let gate = Arc::new(
+        install_test_gate_for_filesystem("lf7-conditional-before-publish", &filesystem).unwrap(),
+    );
     let (mut operation, observer) = filesystem
         .submit_conditional_writer_commit::<Sha256>(
             &manager,
@@ -719,7 +1031,9 @@ fn test_conditional_abort_failure_after_stop_retains_recovery_owner() {
         let outcome = operation.wait_outcome();
         panic!("conditional operation did not reach publish gate; outcome: {outcome:?}");
     }
-    gate_waiter.join().expect("gate waiter should exit after entry");
+    gate_waiter
+        .join()
+        .expect("gate waiter should exit after entry");
     let fault = install_test_fault_shared("lf7-conditional-abort").unwrap();
     let _ = operation.request_stop(StopReason::UserCancelled);
     gate.release();
@@ -741,7 +1055,10 @@ fn test_conditional_abort_failure_after_stop_retains_recovery_owner() {
     drop(settlement);
     drop(fault);
     let report = recovery.try_retry().unwrap().wait().unwrap();
-    assert_eq!(report.recovery.phase, qubit_operation::RecoveryPhase::Resolved);
+    assert_eq!(
+        report.recovery.phase,
+        qubit_operation::RecoveryPhase::Resolved
+    );
     assert!(!destination.exists());
     drop(report);
     drop(observer);
@@ -785,7 +1102,11 @@ fn test_expired_deadline_rejects_owned_request_before_native_work() {
         fn now(&self) -> MonotonicTime {
             MonotonicTime::new(self.domain, self.ticks)
         }
-        fn register_deadline(&self, _at: MonotonicTime, _wake: Waker) -> Box<dyn TimerRegistration> {
+        fn register_deadline(
+            &self,
+            _at: MonotonicTime,
+            _wake: Waker,
+        ) -> Box<dyn TimerRegistration> {
             Box::new(NoTimer)
         }
     }
@@ -808,7 +1129,12 @@ fn test_expired_deadline_rejects_owned_request_before_native_work() {
         options: LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
         bytes: b"never written".to_vec(),
     };
-    let rejected = match filesystem.submit_writer_commit(&manager, options, request, LocalOperationOptions::default()) {
+    let rejected = match filesystem.submit_writer_commit(
+        &manager,
+        options,
+        request,
+        LocalOperationOptions::default(),
+    ) {
         Err(error) => error,
         Ok(_) => panic!("expired deadline should reject admission"),
     };
@@ -865,7 +1191,8 @@ fn test_partial_stage_write_failure_keeps_the_unpublished_stage_for_cleanup() {
 
             // Exercise mutable dereferencing as a caller configuring the
             // native retained stage through the recovery owner.
-            std::ops::DerefMut::deref_mut(&mut stage).set_cleanup_limits(LocalTempCleanupLimits::new());
+            std::ops::DerefMut::deref_mut(&mut stage)
+                .set_cleanup_limits(LocalTempCleanupLimits::new());
             stage.set_cleanup_limits(LocalTempCleanupLimits::new());
 
             stage.cleanup().unwrap();
@@ -888,7 +1215,10 @@ fn test_partial_stage_write_failure_keeps_the_unpublished_stage_for_cleanup() {
     );
     let settlement = operation.wait_settlement().unwrap();
     assert_eq!(settlement.effects.len(), 1);
-    assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+    assert_eq!(
+        settlement.effects[0].fact,
+        qubit_operation::EffectFact::Known
+    );
 }
 
 #[test]
@@ -970,7 +1300,8 @@ fn test_staged_tree_forces_private_file_creation_even_when_defaults_were_request
             LocalStagedTreePublishRequest {
                 parent: directory.path().into(),
                 name: "private-stage".into(),
-                stage_options: LocalTempDirectoryOptions::new().with_privacy(LocalPrivacyRequirement::PlatformDefault),
+                stage_options: LocalTempDirectoryOptions::new()
+                    .with_privacy(LocalPrivacyRequirement::PlatformDefault),
                 files: vec![
                     LocalStagedTreeFile {
                         path: PathBuf::from("partial"),
@@ -1034,11 +1365,14 @@ fn test_exhausted_fact_record_slots_reject_new_mutation_before_native_work() {
         OperationOutcome::Succeeded(_) => false,
         OperationOutcome::Failed(LocalWriterCommandError::Commit(error))
             if error.state() == LocalWriteFailureState::Published
-                && error.error().kind() == qubit_local_files::error::LocalFileErrorKind::PublicationIncomplete =>
+                && error.error().kind()
+                    == qubit_local_files::error::LocalFileErrorKind::PublicationIncomplete =>
         {
             true
         }
-        _ => panic!("first mutation must succeed or report a published commit failure: {first_outcome:?}"),
+        _ => panic!(
+            "first mutation must succeed or report a published commit failure: {first_outcome:?}"
+        ),
     };
     assert_eq!(std::fs::read(&first_path).unwrap(), b"first");
     let first_facts = first_observer.snapshot();
@@ -1255,7 +1589,11 @@ fn test_temp_seal_returns_a_read_lease_for_the_same_registered_resource() {
     drop(creation);
     drop(async_filesystem);
     let cleanup_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while std::fs::read_dir(directory.path()).unwrap().next().is_some() && std::time::Instant::now() < cleanup_deadline
+    while std::fs::read_dir(directory.path())
+        .unwrap()
+        .next()
+        .is_some()
+        && std::time::Instant::now() < cleanup_deadline
     {
         std::thread::yield_now();
     }
@@ -1362,7 +1700,11 @@ fn test_sealed_temp_rejects_repeat_lifecycle_commands_without_consuming_the_owne
     drop(creation);
     drop(async_filesystem);
     let cleanup_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while std::fs::read_dir(directory.path()).unwrap().next().is_some() && std::time::Instant::now() < cleanup_deadline
+    while std::fs::read_dir(directory.path())
+        .unwrap()
+        .next()
+        .is_some()
+        && std::time::Instant::now() < cleanup_deadline
     {
         std::thread::yield_now();
     }
@@ -1554,7 +1896,9 @@ fn test_queued_temp_persist_observes_stop_before_publishing() {
         OperationOutcome::Succeeded(access) => access,
         _ => panic!("temp creation failed"),
     };
-    let gate = install_test_gate_for_resource("lf7-temp-before-persist-primitive", access.resource_id()).unwrap();
+    let gate =
+        install_test_gate_for_resource("lf7-temp-before-persist-primitive", access.resource_id())
+            .unwrap();
     let (mut operation, same_access, _) = async_filesystem
         .submit_temp_lifecycle(
             &manager,
@@ -1573,7 +1917,10 @@ fn test_queued_temp_persist_observes_stop_before_publishing() {
     gate.release();
     let _ = block_on(operation.wait_outcome()).unwrap();
     block_on(operation.wait_settlement());
-    assert!(!target.exists(), "queued stop must prevent temp publication");
+    assert!(
+        !target.exists(),
+        "queued stop must prevent temp publication"
+    );
 
     let (mut kept, _, _) = async_filesystem
         .submit_temp_lifecycle(
@@ -1605,7 +1952,12 @@ fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let gate = Arc::new(
-        install_test_gate_for_filesystem_path("lf7-writer-before-publish", &filesystem, &destination).unwrap(),
+        install_test_gate_for_filesystem_path(
+            "lf7-writer-before-publish",
+            &filesystem,
+            &destination,
+        )
+        .unwrap(),
     );
     let (mut operation, observer) = filesystem
         .submit_writer_commit(
@@ -1625,7 +1977,9 @@ fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
         gate_waiter.wait_until_entered();
         let _ = entered_sender.send(());
     });
-    let target_reached_gate = entered_receiver.recv_timeout(std::time::Duration::from_secs(5)).is_ok();
+    let target_reached_gate = entered_receiver
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .is_ok();
     if !target_reached_gate {
         let _ = operation.request_stop(StopReason::UserCancelled);
         gate.release();
@@ -1633,7 +1987,9 @@ fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
         let outcome = operation.wait_outcome();
         panic!("target writer did not reach its path-scoped publish gate; outcome: {outcome:?}");
     }
-    gate_waiter.join().expect("gate waiter should exit after target entry");
+    gate_waiter
+        .join()
+        .expect("gate waiter should exit after target entry");
 
     let unrelated_destination = directory.path().join("unrelated-writer");
     let (mut unrelated_operation, _) = filesystem
@@ -1656,7 +2012,9 @@ fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
         );
         let _ = unrelated_sender.send(succeeded);
     });
-    let unrelated_result_before_release = unrelated_receiver.recv_timeout(std::time::Duration::from_secs(5)).ok();
+    let unrelated_result_before_release = unrelated_receiver
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .ok();
     let unrelated_completed_before_release = unrelated_result_before_release.is_some();
 
     operation.request_stop(StopReason::UserCancelled);
@@ -1666,7 +2024,9 @@ fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap_or(false)
     });
-    unrelated_waiter.join().expect("unrelated writer waiter should exit");
+    unrelated_waiter
+        .join()
+        .expect("unrelated writer waiter should exit");
     assert!(
         unrelated_completed_before_release,
         "a different destination must not enter the target writer's gate"
@@ -1702,7 +2062,12 @@ fn test_failed_abort_after_stop_returns_retryable_writer_and_cleanup_error() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
     let filesystem = block_on(AsyncLocalFileSystem::host(executor.clone())).unwrap();
-    let gate = install_test_gate_for_filesystem_path("lf7-writer-before-publish", &filesystem, &destination).unwrap();
+    let gate = install_test_gate_for_filesystem_path(
+        "lf7-writer-before-publish",
+        &filesystem,
+        &destination,
+    )
+    .unwrap();
     let (mut operation, _) = filesystem
         .submit_writer_commit(
             &manager,
@@ -1733,7 +2098,10 @@ fn test_failed_abort_after_stop_returns_retryable_writer_and_cleanup_error() {
     drop(settlement);
     drop(fault);
     let report = recovery.try_retry().unwrap().wait().unwrap();
-    assert_eq!(report.recovery.phase, qubit_operation::RecoveryPhase::Resolved);
+    assert_eq!(
+        report.recovery.phase,
+        qubit_operation::RecoveryPhase::Resolved
+    );
     assert!(!destination.exists());
     drop(report);
     let shutdown_report = executor
@@ -1901,7 +2269,8 @@ fn test_stop_during_native_publish_preserves_published_fact_when_parent_sync_fai
     );
     operation.wait_settlement().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while observer.snapshot().publication != qubit_local_files::operation::LocalPublicationState::Published
+    while observer.snapshot().publication
+        != qubit_local_files::operation::LocalPublicationState::Published
         && std::time::Instant::now() < deadline
     {
         std::thread::yield_now();
@@ -1928,21 +2297,33 @@ fn test_sync_atomic_publish_gate_isolated_by_filesystem_authority() {
     use qubit_local_files::LocalFileSystem;
     use qubit_local_files::test_support::install_test_gate_for_local_filesystem_path;
 
-    fn publish(filesystem: LocalFileSystem, destination: PathBuf, bytes: &'static [u8]) -> Result<(), String> {
+    fn publish(
+        filesystem: LocalFileSystem,
+        destination: PathBuf,
+        bytes: &'static [u8],
+    ) -> Result<(), String> {
         let mut writer = filesystem
-            .open_writer_with_options(&destination, &LocalWriteOptions::new(LocalWriteMode::CreateOrReplace))
+            .open_writer_with_options(
+                &destination,
+                &LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
+            )
             .map_err(|error| error.to_string())?;
         writer
             .write_vectored(&[std::io::IoSlice::new(bytes)])
             .map_err(|error| error.to_string())?;
-        writer.commit().map(|_| ()).map_err(|error| error.to_string())
+        writer
+            .commit()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 
     let _gate_lock = WRITER_PUBLISH_GATE_TEST_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let directory = tempfile::tempdir().unwrap();
-    let destination = std::fs::canonicalize(directory.path()).unwrap().join("published");
+    let destination = std::fs::canonicalize(directory.path())
+        .unwrap()
+        .join("published");
     let target_filesystem = LocalFileSystem::host().unwrap();
     let unrelated_filesystem = LocalFileSystem::host().unwrap();
     let gate = install_test_gate_for_local_filesystem_path(
@@ -1986,7 +2367,12 @@ fn test_sync_atomic_publish_gate_isolated_by_filesystem_authority() {
         "target authority remains paused until its gate is released"
     );
     gate.release();
-    assert!(target_rx.recv_timeout(Duration::from_secs(2)).unwrap().is_ok());
+    assert!(
+        target_rx
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .is_ok()
+    );
     target.join().unwrap();
     assert_eq!(std::fs::read(destination).unwrap(), b"target");
 }
@@ -2075,7 +2461,9 @@ fn test_writer_open_failure_returns_error_without_recording_publication() {
 
     assert!(matches!(
         operation.wait_outcome().unwrap(),
-        OperationOutcome::Failed(qubit_local_files::operation::publish::LocalWriterCommandError::Open(_))
+        OperationOutcome::Failed(
+            qubit_local_files::operation::publish::LocalWriterCommandError::Open(_)
+        )
     ));
     assert!(!destination.exists());
     let facts = observer.snapshot();
@@ -2117,7 +2505,9 @@ fn test_conditional_writer_open_failure_does_not_claim_a_destination_change() {
 
     assert!(matches!(
         operation.wait_outcome().unwrap(),
-        OperationOutcome::Failed(qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Open(_))
+        OperationOutcome::Failed(
+            qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Open(_)
+        )
     ));
     assert!(!destination.exists());
     let facts = observer.snapshot();
@@ -2154,7 +2544,8 @@ fn test_staged_tree_publish_preserves_caller_validation_limits_and_recovery() {
                     bytes: b"staged".to_vec(),
                 }],
                 publish_options: LocalTreePublishOptions::new().with_validation(
-                    LocalTreeValidationOptions::new().with_limits(LocalListOptions::new().with_max_entries(0)),
+                    LocalTreeValidationOptions::new()
+                        .with_limits(LocalListOptions::new().with_max_entries(0)),
                 ),
             },
             LocalOperationOptions::default(),
@@ -2379,7 +2770,10 @@ fn test_staged_publish_accepts_exact_owned_byte_budget_for_caller_manifest() {
         "the low quota must reject before stage creation"
     );
     let mut sufficient = 1 << 20;
-    assert!(attempt(sufficient), "the high quota must admit the exact manifest");
+    assert!(
+        attempt(sufficient),
+        "the high quota must admit the exact manifest"
+    );
     while sufficient - insufficient > 1 {
         let candidate = insufficient + (sufficient - insufficient) / 2;
         if attempt(candidate) {
@@ -2389,8 +2783,14 @@ fn test_staged_publish_accepts_exact_owned_byte_budget_for_caller_manifest() {
         }
     }
 
-    assert!(!attempt(sufficient - 1), "one byte below the exact budget must reject");
-    assert!(attempt(sufficient), "the exact sufficient budget must publish");
+    assert!(
+        !attempt(sufficient - 1),
+        "one byte below the exact budget must reject"
+    );
+    assert!(
+        attempt(sufficient),
+        "the exact sufficient budget must publish"
+    );
 }
 
 #[cfg(feature = "test-support")]
@@ -2419,8 +2819,11 @@ fn test_staged_write_observation_failure_records_applied_stage_and_retains_recov
     .unwrap();
     let filesystem = block_on(AsyncLocalFileSystem::host(executor)).unwrap();
     let injected_path = std::path::Path::new("observation-only-payload");
-    let fault =
-        install_test_fault_shared_for_path("lf10-staged-write-observation-after-create", injected_path).unwrap();
+    let fault = install_test_fault_shared_for_path(
+        "lf10-staged-write-observation-after-create",
+        injected_path,
+    )
+    .unwrap();
     let (mut operation, observer) = filesystem
         .submit_staged_tree_publish(
             &manager,
@@ -2470,7 +2873,9 @@ fn test_staged_write_observation_failure_records_applied_stage_and_retains_recov
         },
         LocalOperationOptions::default(),
     );
-    assert!(matches!(retained, Err(ref error) if error.rejection() == LocalSubmitRejection::CapacityExceeded));
+    assert!(
+        matches!(retained, Err(ref error) if error.rejection() == LocalSubmitRejection::CapacityExceeded)
+    );
 
     stage.cleanup().unwrap();
     let mut admitted = filesystem
@@ -2532,7 +2937,8 @@ fn test_staged_recovery_retains_and_refunds_handle_quota_across_cleanup() {
                     },
                 ],
                 publish_options: LocalTreePublishOptions::new().with_owner_access_policy(
-                    qubit_local_files::policy::LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600),
+                    qubit_local_files::policy::LocalOwnerAccessPolicy::new()
+                        .with_unix_modes(0o700, 0o600),
                 ),
             },
             LocalOperationOptions::default(),
@@ -2549,7 +2955,12 @@ fn test_staged_recovery_retains_and_refunds_handle_quota_across_cleanup() {
         bytes: b"writer".to_vec(),
     };
     let (mut writer_operation, _) = filesystem
-        .submit_writer_commit(&manager, Default::default(), writer, LocalOperationOptions::default())
+        .submit_writer_commit(
+            &manager,
+            Default::default(),
+            writer,
+            LocalOperationOptions::default(),
+        )
         .expect("shrunk recovery quota leaves capacity for this writer");
     assert!(matches!(
         writer_operation.wait_outcome().unwrap(),
@@ -2569,7 +2980,10 @@ fn test_staged_recovery_retains_and_refunds_handle_quota_across_cleanup() {
             LocalOperationOptions::default(),
         )
         .expect("successful cleanup refunds the retained handle quota");
-    assert!(matches!(writer.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+    assert!(matches!(
+        writer.wait_outcome().unwrap(),
+        OperationOutcome::Succeeded(_)
+    ));
 }
 
 #[test]
@@ -2624,7 +3038,10 @@ fn test_successful_staged_publish_refunds_transient_and_root_handle_quota() {
             LocalOperationOptions::default(),
         )
         .expect("successful publication refunds all staged handle quota");
-    assert!(matches!(writer.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+    assert!(matches!(
+        writer.wait_outcome().unwrap(),
+        OperationOutcome::Succeeded(_)
+    ));
 }
 
 #[test]
@@ -2639,7 +3056,11 @@ fn test_staged_publish_checks_caller_exact_manifest_against_generated_manifest()
     let directory = tempfile::tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
-    let wrong = LocalTreeEntry::new(PathBuf::from("other"), qubit_local_files::outcome::LocalFileKind::File).unwrap();
+    let wrong = LocalTreeEntry::new(
+        PathBuf::from("other"),
+        qubit_local_files::outcome::LocalFileKind::File,
+    )
+    .unwrap();
     let (mut operation, _) = filesystem
         .submit_staged_tree_publish(
             &manager,
@@ -2653,7 +3074,8 @@ fn test_staged_publish_checks_caller_exact_manifest_against_generated_manifest()
                     bytes: b"payload".to_vec(),
                 }],
                 publish_options: LocalTreePublishOptions::new().with_validation(
-                    qubit_local_files::directory::LocalTreeValidationOptions::new().with_exact_entries(vec![wrong]),
+                    qubit_local_files::directory::LocalTreeValidationOptions::new()
+                        .with_exact_entries(vec![wrong]),
                 ),
             },
             LocalOperationOptions::default(),
@@ -2667,7 +3089,10 @@ fn test_staged_publish_checks_caller_exact_manifest_against_generated_manifest()
             );
             let (native, _) = error.into_parts();
             let (_, stage, _) = native.into_parts();
-            stage.expect("manifest mismatch preserves stage").cleanup().unwrap();
+            stage
+                .expect("manifest mismatch preserves stage")
+                .cleanup()
+                .unwrap();
         }
         outcome => panic!("conflicting exact manifest must prevent publication, got {outcome:?}"),
     }
@@ -2714,8 +3139,9 @@ fn test_recovery_charges_retained_roots_and_rejects_over_remaining_quota() {
                         bytes: b"second".to_vec(),
                     },
                 ],
-                publish_options: LocalTreePublishOptions::new()
-                    .with_owner_access_policy(LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600)),
+                publish_options: LocalTreePublishOptions::new().with_owner_access_policy(
+                    LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600),
+                ),
             },
             LocalOperationOptions::default(),
         )
@@ -2730,7 +3156,8 @@ fn test_recovery_charges_retained_roots_and_rejects_over_remaining_quota() {
         name: name.into(),
         stage_options: LocalTempDirectoryOptions::new(),
         files: Vec::new(),
-        publish_options: LocalTreePublishOptions::new().with_owner_access_policy(LocalOwnerAccessPolicy::new()),
+        publish_options: LocalTreePublishOptions::new()
+            .with_owner_access_policy(LocalOwnerAccessPolicy::new()),
     };
     let (mut publish_operation, _) = filesystem
         .submit_staged_tree_publish(
@@ -2776,7 +3203,10 @@ fn test_recovery_charges_retained_roots_and_rejects_over_remaining_quota() {
             LocalOperationOptions::default(),
         )
         .expect("one handle fits the actual one-handle remainder");
-    assert!(matches!(writer.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+    assert!(matches!(
+        writer.wait_outcome().unwrap(),
+        OperationOutcome::Succeeded(_)
+    ));
 
     drop(write_recovery);
     drop(publish_recovery);
@@ -2834,7 +3264,8 @@ fn test_concurrent_staged_submissions_compete_for_shared_handle_quota() {
         }],
         publish_options: LocalTreePublishOptions::new(),
     };
-    let gate = install_test_gate_for_filesystem("lf10-staged-publish-after-admission", &filesystem).unwrap();
+    let gate = install_test_gate_for_filesystem("lf10-staged-publish-after-admission", &filesystem)
+        .unwrap();
     let (mut first, _) = filesystem
         .submit_staged_tree_publish(
             &manager,
@@ -2856,7 +3287,10 @@ fn test_concurrent_staged_submissions_compete_for_shared_handle_quota() {
     };
     assert_eq!(rejected.rejection(), LocalSubmitRejection::CapacityExceeded);
     gate.release();
-    assert!(matches!(first.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+    assert!(matches!(
+        first.wait_outcome().unwrap(),
+        OperationOutcome::Succeeded(_)
+    ));
 }
 
 #[cfg(feature = "test-support")]
@@ -2920,7 +3354,10 @@ fn test_staged_publish_gates_are_scoped_to_filesystem_authority() {
             .unwrap();
         gate.wait_until_entered();
         gate.release();
-        assert!(matches!(target.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        assert!(matches!(
+            target.wait_outcome().unwrap(),
+            OperationOutcome::Succeeded(_)
+        ));
     }
 }
 
@@ -2967,8 +3404,9 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
                         bytes: b"second".to_vec(),
                     },
                 ],
-                publish_options: LocalTreePublishOptions::new()
-                    .with_owner_access_policy(LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600)),
+                publish_options: LocalTreePublishOptions::new().with_owner_access_policy(
+                    LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600),
+                ),
             },
             LocalOperationOptions::default(),
         )
@@ -2980,7 +3418,8 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
     let stage_path = directory.path().join(write_recovery.relative_name());
     std::fs::set_permissions(&stage_path, std::fs::Permissions::from_mode(0o500)).unwrap();
     let _cleanup_fault =
-        qubit_local_files::test_support::install_test_fault_shared("lf10-staged-cleanup-failure").unwrap();
+        qubit_local_files::test_support::install_test_fault_shared("lf10-staged-cleanup-failure")
+            .unwrap();
     let cleanup_error = write_recovery
         .cleanup()
         .expect_err("injected Cleanup failure should retain its cleanup owner");
@@ -2994,7 +3433,8 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
         name: name.into(),
         stage_options: LocalTempDirectoryOptions::new(),
         files: Vec::new(),
-        publish_options: LocalTreePublishOptions::new().with_owner_access_policy(LocalOwnerAccessPolicy::new()),
+        publish_options: LocalTreePublishOptions::new()
+            .with_owner_access_policy(LocalOwnerAccessPolicy::new()),
     };
     let (mut publish_operation, _) = filesystem
         .submit_staged_tree_publish(
@@ -3027,7 +3467,10 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
         .cleanup()
         .expect_err("the configured cleanup retry should still fail");
     let (_cause, retry_owners) = retry_error.into_parts();
-    let recovery = retry_owners.into_iter().next().expect("failed retry keeps owner");
+    let recovery = retry_owners
+        .into_iter()
+        .next()
+        .expect("failed retry keeps owner");
     let retry_rejected = filesystem
         .submit_staged_tree_publish(
             &manager,
@@ -3037,7 +3480,10 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
         )
         .err()
         .expect("retry failure keeps both recovery roots charged");
-    assert_eq!(retry_rejected.rejection(), LocalSubmitRejection::CapacityExceeded);
+    assert_eq!(
+        retry_rejected.rejection(),
+        LocalSubmitRejection::CapacityExceeded
+    );
 
     drop(publish_recovery);
     std::fs::set_permissions(&stage_path, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -3054,7 +3500,10 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
             LocalOperationOptions::default(),
         )
         .expect("successful final cleanup refunds the staged handle quota");
-    assert!(matches!(writer.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+    assert!(matches!(
+        writer.wait_outcome().unwrap(),
+        OperationOutcome::Succeeded(_)
+    ));
 
     let (mut drop_operation, _) = filesystem
         .submit_staged_tree_publish(
@@ -3118,8 +3567,13 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
             LocalOperationOptions::default(),
         )
         .err()
-        .expect("two retained Write owners consume four handles, so a three-handle request must reject");
-    assert_eq!(oversized.rejection(), LocalSubmitRejection::CapacityExceeded);
+        .expect(
+            "two retained Write owners consume four handles, so a three-handle request must reject",
+        );
+    assert_eq!(
+        oversized.rejection(),
+        LocalSubmitRejection::CapacityExceeded
+    );
     drop(drop_recovery);
     let (mut after_drop, _) = filesystem
         .submit_staged_tree_publish(

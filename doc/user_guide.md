@@ -1389,6 +1389,13 @@ commit, abort, and cleanup errors use that snapshot rather than querying a
 possibly changed process PWD; physical Host paths remain optional diagnostics
 and never replace Rooted namespace paths.
 
+With `with_create_parent()`, opening a conditional writer may create missing
+destination parents before the candidate is published. If a later open step
+fails, the original error retains `PartiallyApplied` when this call created a
+parent. Async conditional commits record that parent fact in their observer and
+keep it when publication advances; after cancellation, inspect the final
+snapshot only after settlement.
+
 ## Publish, Copy, and Recover
 
 `CreateNew` and `CreateOrReplace` use same-directory staging. `Append` changes
@@ -1404,6 +1411,11 @@ terminal and returns `InvalidState`. Check both fields rather than treating
 leave the writer usable for retry. Other stream errors prevent further writes
 and commit: staging retains `NotPublished`; append reports `Published` if earlier
 writes succeeded, otherwise `NotPublished`. Abort remains available for cleanup.
+With `with_create_parent()`, writer opening may create destination parents
+before publication. A later open failure reports `PartiallyApplied`; async
+commit observers retain the confirmed parent fact and latest publication
+state, including `NotPublished` after a pre-publication stop. Wait for
+settlement before reading the final snapshot after cancellation.
 Commit failures can still report `Indeterminate`, so retain and inspect the
 returned resource/error where recovery is required. Vectored writes may succeed
 with a short count; advance through the buffers by the returned byte count.

@@ -57,6 +57,9 @@ impl LocalFileSystem {
     /// reader or transfer the files with
     /// [`into_recovery_files`](crate::error::LocalConditionalCommitError::into_recovery_files).
     /// Dropping a recovery handle does not delete its file.
+    /// When `options` enables parent creation, a later open failure retains
+    /// whether this call created any parent in the returned error's effect
+    /// state.
     ///
     /// # Type Parameters
     ///
@@ -119,15 +122,19 @@ impl LocalFileSystem {
                             )
                         })?;
                 ConditionalWriterBackend::host(&host_path, options).map_err(|error| {
-                    super::with_current_directory(
-                        LocalFileError::from_io(
+                    let created_parent = crate::local::internal::error_created_parent(&error);
+                    let error = LocalFileError::from_io(
                             LocalFileOperation::OpenWriter,
                             Some(resolved.namespace_absolute().to_path_buf()),
                             None,
                             error,
-                        ),
-                        resolver.current_directory(),
-                    )
+                        );
+                    let error = if created_parent {
+                        error.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
+                    } else {
+                        error
+                    };
+                    super::with_current_directory(error, resolver.current_directory())
                 })?
             }
             crate::local::LocalNamespace::Rooted(rooted) => rooted
@@ -137,9 +144,19 @@ impl LocalFileSystem {
                     None,
                     options,
                 )
-                .map_err(|error| match resolver.current_directory() {
-                    Some(directory) => error.with_current_directory(directory.to_path_buf()),
-                    None => error,
+                .map_err(|error| {
+                    let created_parent = error
+                        .io_error()
+                        .is_some_and(crate::local::internal::error_created_parent);
+                    let error = if created_parent {
+                        error.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
+                    } else {
+                        error
+                    };
+                    match resolver.current_directory() {
+                        Some(directory) => error.with_current_directory(directory.to_path_buf()),
+                        None => error,
+                    }
                 })?,
         };
         #[cfg(all(feature = "digest", feature = "test-support"))]

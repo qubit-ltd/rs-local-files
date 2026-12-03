@@ -105,7 +105,9 @@ impl UnixConditionalBackend {
     /// Returns an I/O error if the namespace or candidate cannot be opened.
     pub(crate) fn open_host(path: &Path, options: &LocalWriteOptions) -> io::Result<Self> {
         let namespace = Namespace::open_host(path, options)?;
+        let created_parent = namespace.created_parent;
         Self::open(namespace)
+            .map_err(|error| crate::local::internal::with_parent_creation_progress(error, created_parent))
     }
 
     /// Opens the target beneath a retained root descriptor and initializes a
@@ -134,7 +136,21 @@ impl UnixConditionalBackend {
         options: &LocalWriteOptions,
     ) -> io::Result<Self> {
         let namespace = Namespace::open_rooted(root, relative, namespace_absolute, diagnostic, options)?;
+        let created_parent = namespace.created_parent;
         Self::open(namespace)
+            .map_err(|error| crate::local::internal::with_parent_creation_progress(error, created_parent))
+    }
+
+    /// Reports whether opening this backend created any destination parent.
+    ///
+    /// The value comes from namespace preparation and is unaffected by later
+    /// staging or candidate cleanup.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this operation created at least one destination parent.
+    pub(crate) const fn created_parent(&self) -> bool {
+        self.namespace.created_parent
     }
 
     /// Creates and identity-checks a private staging entry in the supplied

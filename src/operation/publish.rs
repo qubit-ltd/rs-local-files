@@ -253,6 +253,14 @@ pub(super) fn abort_managed_writer_after_error(
     match writer.abort() {
         Ok(outcome) => {
             native.take();
+            if effect_already_recorded {
+                let publication = if outcome.failure_state() == Some(crate::LocalWriteFailureState::Published) {
+                    LocalPublicationState::Published
+                } else {
+                    LocalPublicationState::NotPublished
+                };
+                update_writer_effect_observer(observer, 0, 0, publication, LocalDurabilityState::Unknown);
+            }
             if !effect_already_recorded && outcome.failure_state() == Some(crate::LocalWriteFailureState::Published) {
                 record_writer_effect(
                     scope,
@@ -271,6 +279,12 @@ pub(super) fn abort_managed_writer_after_error(
         }
         Err(cleanup_error) => {
             if effect_already_recorded {
+                let publication = match writer.failure_state() {
+                    Some(crate::LocalWriteFailureState::Published) => LocalPublicationState::Published,
+                    Some(crate::LocalWriteFailureState::Indeterminate) => LocalPublicationState::Unknown,
+                    _ => LocalPublicationState::NotPublished,
+                };
+                update_writer_effect_observer(observer, 0, 0, publication, LocalDurabilityState::Unknown);
                 return LocalWriterCommandError::Write {
                     cause,
                     cleanup_error: Some(Box::new(cleanup_error)),
@@ -331,6 +345,14 @@ pub(super) fn abort_managed_writer_after_stop(
     match writer.abort() {
         Ok(outcome) => {
             native.take();
+            if effect_already_recorded {
+                let publication = if outcome.failure_state() == Some(crate::LocalWriteFailureState::Published) {
+                    LocalPublicationState::Published
+                } else {
+                    LocalPublicationState::NotPublished
+                };
+                update_writer_effect_observer(observer, 0, 0, publication, LocalDurabilityState::Unknown);
+            }
             if !effect_already_recorded && outcome.failure_state() == Some(crate::LocalWriteFailureState::Published) {
                 record_writer_effect(
                     scope,
@@ -344,6 +366,12 @@ pub(super) fn abort_managed_writer_after_stop(
         }
         Err(_cleanup_error) => {
             if effect_already_recorded {
+                let publication = match writer.failure_state() {
+                    Some(crate::LocalWriteFailureState::Published) => LocalPublicationState::Published,
+                    Some(crate::LocalWriteFailureState::Indeterminate) => LocalPublicationState::Unknown,
+                    _ => LocalPublicationState::NotPublished,
+                };
+                update_writer_effect_observer(observer, 0, 0, publication, LocalDurabilityState::Unknown);
                 return OperationOutcome::Stopped(stop);
             }
             match writer.failure_state() {

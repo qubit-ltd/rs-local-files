@@ -16,7 +16,6 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::ffi::OsString;
-use std::fs;
 use std::fs::File;
 use std::io;
 use std::io::ErrorKind;
@@ -42,7 +41,9 @@ use self::windows_handle::verify_directory_no_reparse;
 use self::windows_handle::verify_regular_no_reparse;
 use super::super::ConditionalEntry;
 use crate::LocalRelativePath;
-use crate::local::internal::windows_rooted::create_rooted_directory;
+use crate::local::internal::windows_rooted::create_rooted_directory_with_progress;
+use crate::local::internal::ensure_parent_path_with_sync_dirs_and_progress;
+use crate::local::internal::with_parent_creation_progress;
 use crate::local::internal::windows_rooted::native::nt_open_at_with_share_mode;
 use crate::local::internal::windows_rooted::open_conditional_entry_at;
 use crate::local::internal::windows_rooted::open_conditional_parent;
@@ -74,6 +75,8 @@ pub(super) struct Namespace {
     diagnostic_path: Option<PathBuf>,
     /// Retained directory handles for recovery containers.
     recovery_parents: RefCell<Vec<(PathBuf, File)>>,
+    /// Whether namespace preparation created at least one parent directory.
+    pub(super) created_parent: bool,
     /// Test-only switch for exercising recovery-container verification failure.
     #[cfg(test)]
     fail_container_verification: Cell<bool>,
@@ -101,14 +104,27 @@ impl Namespace {
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
-        if options.creates_parent() {
-            fs::create_dir_all(&parent_path)?;
-        }
+        let created_parent = if options.creates_parent() {
+            match ensure_parent_path_with_sync_dirs_and_progress(path) {
+                Ok(created) => !created.is_empty(),
+                Err((error, created)) => {
+                    return Err(with_parent_creation_progress(error, !created.is_empty()));
+                }
+            }
+        } else {
+            false
+        };
         let target_name = path
             .file_name()
-            .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "conditional target has no filename"))?
+            .ok_or_else(|| {
+                with_parent_creation_progress(
+                    io::Error::new(ErrorKind::InvalidInput, "conditional target has no filename"),
+                    created_parent,
+                )
+            })?
             .to_os_string();
-        let parent = open_root_directory(&parent_path)?;
+        let parent = open_root_directory(&parent_path)
+            .map_err(|error| with_parent_creation_progress(error, created_parent))?;
         Ok(Self {
             scope: Scope::Host {
                 parent_path: parent_path.clone(),
@@ -118,6 +134,7 @@ impl Namespace {
             target_path: path.to_path_buf(),
             diagnostic_path: Some(path.to_path_buf()),
             recovery_parents: RefCell::new(Vec::new()),
+            created_parent,
             #[cfg(test)]
             fail_container_verification: Cell::new(false),
         })
@@ -150,13 +167,27 @@ impl Namespace {
         options: &LocalWriteOptions,
     ) -> io::Result<Self> {
         let relative = LocalRelativePath::new(relative)?;
+        let mut created_parent = false;
         if options.creates_parent()
             && let Some(parent) = relative.as_path().parent().filter(|path| !path.as_os_str().is_empty())
         {
             let parent = LocalRelativePath::new(parent)?;
-            create_rooted_directory(&root, Path::new(""), &parent, true, true)?;
+            #[cfg(feature = "test-support")]
+            let diagnostic_path = Some(namespace_absolute.join(parent.as_path()));
+            #[cfg(not(feature = "test-support"))]
+            let diagnostic_path = None;
+            create_rooted_directory_with_progress(
+                &root,
+                diagnostic_path,
+                &parent,
+                true,
+                true,
+                &mut created_parent,
+            )
+            .map_err(|error| with_parent_creation_progress(error, created_parent))?;
         }
-        let (parent, target_name) = open_conditional_parent(&root, &relative)?;
+        let (parent, target_name) = open_conditional_parent(&root, &relative)
+            .map_err(|error| with_parent_creation_progress(error, created_parent))?;
         Ok(Self {
             scope: Scope::Rooted {
                 namespace_absolute: namespace_absolute.to_path_buf(),
@@ -166,6 +197,7 @@ impl Namespace {
             diagnostic_path: diagnostic.map(Path::to_path_buf),
             target_name,
             recovery_parents: RefCell::new(Vec::new()),
+            created_parent,
             #[cfg(test)]
             fail_container_verification: Cell::new(false),
         })

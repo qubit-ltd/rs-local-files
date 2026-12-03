@@ -96,7 +96,10 @@ impl WindowsConditionalBackend {
     /// Returns an I/O error if the namespace or private candidate cannot be
     /// opened.
     pub(crate) fn open_host(path: &Path, options: &LocalWriteOptions) -> io::Result<Self> {
-        Self::open(Namespace::open_host(path, options)?, options)
+        let namespace = Namespace::open_host(path, options)?;
+        let created_parent = namespace.created_parent;
+        Self::open(namespace, options)
+            .map_err(|error| crate::local::internal::with_parent_creation_progress(error, created_parent))
     }
 
     /// Opens a rooted namespace and stages a verified candidate within it.
@@ -125,10 +128,22 @@ impl WindowsConditionalBackend {
         diagnostic: Option<&Path>,
         options: &LocalWriteOptions,
     ) -> io::Result<Self> {
-        Self::open(
-            Namespace::open_rooted(root, relative, namespace_absolute, diagnostic, options)?,
-            options,
-        )
+        let namespace = Namespace::open_rooted(root, relative, namespace_absolute, diagnostic, options)?;
+        let created_parent = namespace.created_parent;
+        Self::open(namespace, options)
+            .map_err(|error| crate::local::internal::with_parent_creation_progress(error, created_parent))
+    }
+
+    /// Reports whether opening this backend created any destination parent.
+    ///
+    /// The value comes from namespace preparation and is unaffected by later
+    /// staging or candidate cleanup.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this operation created at least one destination parent.
+    pub(crate) const fn created_parent(&self) -> bool {
+        self.namespace.created_parent
     }
 
     /// Creates and verifies the private candidate entry owned by this backend.

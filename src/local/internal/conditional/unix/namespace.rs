@@ -21,8 +21,9 @@ use std::path::PathBuf;
 use super::super::ConditionalEntry;
 use super::entry_access::EntryAccess;
 use crate::local::internal::RootedParentMode;
-use crate::local::internal::ensure_parent_path_with_sync_dirs;
+use crate::local::internal::ensure_parent_path_with_sync_dirs_and_progress;
 use crate::local::internal::open_rooted_parent;
+use crate::local::internal::with_parent_creation_progress;
 use crate::options::LocalWriteOptions;
 use crate::recovery::LocalRecoveryFileRole;
 
@@ -47,6 +48,8 @@ pub(super) struct Namespace {
     pub(super) namespace_path: PathBuf,
     /// Optional user-facing path used to construct diagnostic entry paths.
     pub(super) diagnostic_path: Option<PathBuf>,
+    /// Whether namespace preparation created at least one parent directory.
+    pub(super) created_parent: bool,
 }
 
 impl Namespace {
@@ -71,15 +74,25 @@ impl Namespace {
             .file_name()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "target has no final component"))?;
         let created = if options.creates_parent() {
-            ensure_parent_path_with_sync_dirs(&absolute)?
+            match ensure_parent_path_with_sync_dirs_and_progress(&absolute) {
+                Ok(created) => created,
+                Err((error, created)) => {
+                    return Err(with_parent_creation_progress(error, !created.is_empty()));
+                }
+            }
         } else {
             Vec::new()
         };
-        let parent = File::open(parent_path)?;
+        let parent = File::open(parent_path)
+            .map_err(|error| with_parent_creation_progress(error, !created.is_empty()))?;
+        let created_parent = !created.is_empty();
         let mut sync_dirs = Vec::new();
         for directory in created {
             if let Some(parent) = directory.parent() {
-                sync_dirs.push(File::open(parent)?);
+                sync_dirs.push(
+                    File::open(parent)
+                        .map_err(|error| with_parent_creation_progress(error, created_parent))?,
+                );
             }
         }
         Ok(Self {
@@ -88,6 +101,7 @@ impl Namespace {
             sync_dirs,
             namespace_path: absolute.clone(),
             diagnostic_path: Some(absolute),
+            created_parent,
         })
     }
 
@@ -118,14 +132,19 @@ impl Namespace {
         } else {
             RootedParentMode::OpenExisting
         };
-        let (parent, target_name, sync_dirs) =
-            open_rooted_parent(&root, namespace_absolute, &relative, mode)?.into_parts();
+        let rooted_parent = open_rooted_parent(&root, namespace_absolute, &relative, mode).map_err(|error| {
+            let created = crate::local::internal::RootedParentCreationError::contains(&error);
+            with_parent_creation_progress(error, created)
+        })?;
+        let created_parent = rooted_parent.created_parent();
+        let (parent, target_name, sync_dirs) = rooted_parent.into_parts();
         Ok(Self {
             parent,
             target_name,
             sync_dirs,
             namespace_path: namespace_absolute.to_path_buf(),
             diagnostic_path: diagnostic.map(Path::to_path_buf),
+            created_parent,
         })
     }
 

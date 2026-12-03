@@ -48,6 +48,22 @@ impl ConditionalWriterBackend {
     }
 }
 
+impl ConditionalWriterBackend {
+    /// Reports whether namespace setup created a destination parent.
+    ///
+    /// # Returns
+    ///
+    /// `true` only when this operation created at least one parent directory.
+    pub(crate) fn created_parent(&self) -> bool {
+        match self {
+            #[cfg(any(unix, windows))]
+            Self::Native(backend) => backend.created_parent(),
+            #[cfg(not(any(unix, windows)))]
+            _ => match *self {},
+        }
+    }
+}
+
 #[cfg(unix)]
 impl ConditionalWriterBackend {
     /// Opens a conditional writer for a host path.

@@ -1130,6 +1130,11 @@ Conditional writer 创建时会保存本次操作的 PWD context。之后的 com
 使用该快照，不会重新查询可能已经变化的进程 PWD；Host 物理路径只是可选诊断，也不会替换
 Rooted namespace path。
 
+启用 `with_create_parent()` 后，打开条件 writer 可能会在发布 candidate 前创建缺失的目标父目录。
+若之后的打开阶段失败，且本次调用创建了父目录，原错误会保留 `PartiallyApplied`。异步条件提交的
+observer 会记录已确认的父目录事实，并在 publication 状态推进时继续保留它；取消后应等待 settlement
+再读取最终快照。
+
 ## 发布、复制与恢复
 
 `CreateNew` 与 `CreateOrReplace` 使用目标目录内的暂存；`Append` 直接修改已有普通文件，
@@ -1144,6 +1149,9 @@ Rooted namespace path。
 部分字节，调用方应按返回的字节数推进缓冲区。当同时启用 `create_parent` 与 Required 耐久性时，
 atomic writer 会创建缺失的祖先目录，并在发布后逐一同步新建目录；该阶段失败会以 `Published` 和
 不完整发布错误报告。
+启用 `with_create_parent()` 后，打开普通 writer 也可能在目标发布前创建缺失的父目录；之后的打开失败会
+报告 `PartiallyApplied`。异步 commit observer 会保留已确认的父目录事实和最新 publication 状态，
+包括发布前停止后的 `NotPublished`。取消时应等待 settlement 再读取最终快照。
 Windows Rooted writer 若在安装前最后一次 identity 检查中发现目标已被替换，会返回
 `NotPublished`，保留 staging 并保持竞争目标不变。native rename 已经尝试后的错误应按类型化
 commit failure 中记录的发布状态处理，不能套用这个结论。

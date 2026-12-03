@@ -7,7 +7,9 @@
 // =============================================================================
 //! Private path resolution, preparation, and cleanup operations.
 
+use std::error::Error as StdError;
 use std::ffi::OsString;
+use std::fmt;
 use std::fs;
 use std::io::Error;
 use std::io::ErrorKind;
@@ -20,6 +22,68 @@ use std::path::PathBuf;
 #[cfg(windows)]
 use super::super::file_move::remove_directory_symlink;
 use super::super::path_io_error::PathIoError;
+
+/// Native I/O failure retaining the source error after parent creation.
+///
+/// This wrapper lets an API boundary distinguish a failed parent preparation
+/// that already changed the namespace from one that failed without changes.
+#[derive(Debug)]
+pub(crate) struct ParentCreationError {
+    /// Original native error, preserving its kind and causal chain.
+    source: Error,
+}
+
+impl fmt::Display for ParentCreationError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.source.fmt(formatter)
+    }
+}
+
+impl StdError for ParentCreationError {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.source)
+    }
+}
+
+/// Retains an I/O error with evidence of confirmed parent creation.
+///
+/// When `created` is false, the original error is returned unchanged. When it
+/// is true, the wrapper preserves the I/O kind and source chain for conversion
+/// into a structured local file error.
+///
+/// # Parameters
+///
+/// - `error`: Native error produced after parent preparation.
+/// - `created`: Whether this operation confirmed creating at least one parent.
+///
+/// # Returns
+///
+/// The original error or a wrapper that preserves it and marks parent progress.
+pub(crate) fn with_parent_creation_progress(error: Error, created: bool) -> Error {
+    if created {
+        let kind = error.kind();
+        Error::new(kind, ParentCreationError { source: error })
+    } else {
+        error
+    }
+}
+
+/// Reports whether a native error retains confirmed parent creation.
+///
+/// # Parameters
+///
+/// - `error`: Native I/O error to inspect.
+///
+/// # Returns
+///
+/// `true` when the error contains the parent-progress wrapper created by
+/// [`with_parent_creation_progress`]; otherwise `false`.
+pub(crate) fn error_created_parent(error: &Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<ParentCreationError>())
+        .is_some()
+}
 
 /// Resolves `path` to a lexical absolute path at the current point in time.
 ///

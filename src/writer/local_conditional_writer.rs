@@ -140,6 +140,20 @@ impl<D: Digest> fmt::Debug for LocalConditionalWriter<D> {
 }
 
 impl<D: Digest> LocalConditionalWriter<D> {
+    /// Returns whether opening this writer created a destination parent.
+    ///
+    /// The flag records namespace setup only; it does not infer ownership from
+    /// directories that happen to exist when the method is called.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this writer's open operation created a parent directory.
+    pub(crate) fn created_parent(&self) -> bool {
+        self.backend
+            .as_ref()
+            .is_some_and(ConditionalWriterBackend::created_parent)
+    }
+
     /// Creates an open writer from its resolved paths, backend and condition.
     ///
     /// The caller provides the namespace authority and optional diagnostic
