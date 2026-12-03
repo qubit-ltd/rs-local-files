@@ -118,24 +118,30 @@ pub(super) fn enter_copy_directory(
     budget: &mut CopyBudget,
     depth: usize,
 ) -> CopyDirResult<Option<CopyDirFrame>> {
-    budget
-        .check_deadline()
-        .map_err(|source| copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source))?;
-    budget
-        .check_depth(depth)
-        .map_err(|source| copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source))?;
-    let source_result = inspect_copy_source_directory(src, options.symlink_policy(), destination_root);
+    budget.check_deadline().map_err(|source| {
+        copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source)
+    })?;
+    budget.check_depth(depth).map_err(|source| {
+        copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source)
+    })?;
+    let source_result =
+        inspect_copy_source_directory(src, options.symlink_policy(), destination_root, budget);
     #[cfg(test)]
     if depth > 0 {
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyChildDirectorySourceInspected,
         );
     }
-    budget
-        .check_deadline()
-        .map_err(|source| copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source))?;
-    let (source_metadata, source_identity) =
-        with_copy_context(source_result, LocalCopyDirStage::InspectSource, src, dst, stats)?;
+    budget.check_deadline().map_err(|source| {
+        copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source)
+    })?;
+    let (source_metadata, source_identity) = with_copy_context(
+        source_result,
+        LocalCopyDirStage::InspectSource,
+        src,
+        dst,
+        stats,
+    )?;
     if active_sources.contains(&source_identity) {
         return Err(copy_dir_error(
             LocalCopyDirStage::InspectSource,
@@ -157,7 +163,13 @@ pub(super) fn enter_copy_directory(
         budget,
     )
     .map_err(|source| {
-        let error = copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source);
+        let error = copy_dir_error(
+            LocalCopyDirStage::PrepareDestination,
+            src,
+            dst,
+            stats,
+            source,
+        );
         if destination_removed {
             error.with_failure_state(LocalCopyFailureState::PartiallyPublished)
         } else {
@@ -184,7 +196,8 @@ pub(super) fn enter_copy_directory(
         )?;
     }
     if action == CopyDestinationAction::Replace
-        || (action == CopyDestinationAction::Merge && options.conflict_policy() == LocalCopyConflictPolicy::Overwrite)
+        || (action == CopyDestinationAction::Merge
+            && options.conflict_policy() == LocalCopyConflictPolicy::Overwrite)
     {
         with_copy_context(
             record_overwritten_entry(stats),
@@ -194,11 +207,31 @@ pub(super) fn enter_copy_directory(
             stats,
         )?;
     }
-    let directory_permit = budget
-        .acquire_directory()
-        .map_err(|source| copy_dir_error(LocalCopyDirStage::ReadSourceDirectory, src, dst, stats, source))?;
+    let directory_permit = budget.acquire_directory().map_err(|source| {
+        copy_dir_error(
+            LocalCopyDirStage::ReadSourceDirectory,
+            src,
+            dst,
+            stats,
+            source,
+        )
+    })?;
+    let entries_result = fs::read_dir(src);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyReadDirectoryProbed,
+    );
+    budget.check_deadline().map_err(|source| {
+        copy_dir_error(
+            LocalCopyDirStage::ReadSourceDirectory,
+            src,
+            dst,
+            stats,
+            source,
+        )
+    })?;
     let entries = with_copy_context(
-        fs::read_dir(src),
+        entries_result,
         LocalCopyDirStage::ReadSourceDirectory,
         src,
         dst,
@@ -248,10 +281,22 @@ pub(super) fn symlink_target_is_directory(
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyFollowedLinkCanonicalized,
         );
-        budget
-            .check_deadline()
-            .map_err(|source| copy_dir_error(LocalCopyDirStage::InspectSourceEntry, src, dst, stats, source))?;
-        let target = with_copy_context(target_result, LocalCopyDirStage::InspectSourceEntry, src, dst, stats)?;
+        budget.check_deadline().map_err(|source| {
+            copy_dir_error(
+                LocalCopyDirStage::InspectSourceEntry,
+                src,
+                dst,
+                stats,
+                source,
+            )
+        })?;
+        let target = with_copy_context(
+            target_result,
+            LocalCopyDirStage::InspectSourceEntry,
+            src,
+            dst,
+            stats,
+        )?;
         if !target.starts_with(scope_root) {
             return Err(copy_dir_error(
                 LocalCopyDirStage::InspectSourceEntry,
@@ -260,7 +305,10 @@ pub(super) fn symlink_target_is_directory(
                 stats,
                 Error::new(
                     ErrorKind::InvalidInput,
-                    format!("followed symbolic-link directory escaped copy scope: {}", src.display()),
+                    format!(
+                        "followed symbolic-link directory escaped copy scope: {}",
+                        src.display()
+                    ),
                 ),
             ));
         }
@@ -270,9 +318,15 @@ pub(super) fn symlink_target_is_directory(
     crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyFollowedLinkMetadata,
     );
-    budget
-        .check_deadline()
-        .map_err(|source| copy_dir_error(LocalCopyDirStage::InspectSourceEntry, src, dst, stats, source))?;
+    budget.check_deadline().map_err(|source| {
+        copy_dir_error(
+            LocalCopyDirStage::InspectSourceEntry,
+            src,
+            dst,
+            stats,
+            source,
+        )
+    })?;
     let target_metadata = match with_copy_context(
         target_metadata_result,
         LocalCopyDirStage::InspectSourceEntry,
@@ -362,7 +416,10 @@ mod error_contract_tests {
             assert_eq!(stats, LocalCopyDirStats::default());
             assert!(active_sources.is_empty());
             assert!(!destination.exists());
-            assert_eq!(fs::read(source.join("payload")).expect("source should remain"), b"keep");
+            assert_eq!(
+                fs::read(source.join("payload")).expect("source should remain"),
+                b"keep"
+            );
         }
     }
 
@@ -426,15 +483,30 @@ mod error_contract_tests {
         assert_eq!(error.stage(), LocalCopyDirStage::InspectSourceEntry);
         assert_eq!(error.error().kind(), ErrorKind::Unsupported);
         let canonical_boundary = fs::canonicalize(&boundary).expect("canonical boundary");
-        let error = symlink_target_is_directory(&source, &destination, &stats, Some(&canonical_boundary), &budget)
-            .expect_err("link escapes boundary");
+        let error = symlink_target_is_directory(
+            &source,
+            &destination,
+            &stats,
+            Some(&canonical_boundary),
+            &budget,
+        )
+        .expect_err("link escapes boundary");
         assert_eq!(error.error().kind(), ErrorKind::InvalidInput);
         assert_eq!(error.stats(), &stats);
         fs::remove_file(&source).expect("replace link fixture");
         std::os::unix::fs::symlink("missing", &source).expect("dangling source");
-        assert!(!symlink_target_is_directory(&source, &destination, &stats, None, &budget).expect("dangling leaf"));
-        let error = symlink_target_is_directory(&source, &destination, &stats, Some(&canonical_boundary), &budget)
-            .expect_err("scoped dangling target cannot canonicalize");
+        assert!(
+            !symlink_target_is_directory(&source, &destination, &stats, None, &budget)
+                .expect("dangling leaf")
+        );
+        let error = symlink_target_is_directory(
+            &source,
+            &destination,
+            &stats,
+            Some(&canonical_boundary),
+            &budget,
+        )
+        .expect_err("scoped dangling target cannot canonicalize");
         assert_eq!(error.error().kind(), ErrorKind::NotFound);
     }
 
@@ -453,10 +525,18 @@ mod error_contract_tests {
         let budget = CopyBudget::new(options);
         let canonical_scope = fs::canonicalize(&scope).expect("canonical scope");
         let stats = LocalCopyDirStats::default();
-        let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyFollowedLinkCanonicalized);
+        let _clock = observations::DeadlineClockGuard::expire_at(
+            DeadlineBoundary::HostCopyFollowedLinkCanonicalized,
+        );
 
-        let error = symlink_target_is_directory(&source, &destination, &stats, Some(&canonical_scope), &budget)
-            .expect_err("deadline must take priority over canonicalize NotFound");
+        let error = symlink_target_is_directory(
+            &source,
+            &destination,
+            &stats,
+            Some(&canonical_scope),
+            &budget,
+        )
+        .expect_err("deadline must take priority over canonicalize NotFound");
 
         assert_eq!(ErrorKind::TimedOut, error.error().kind());
     }
@@ -475,7 +555,9 @@ mod error_contract_tests {
         let options = LocalCopyDirOptions::new().with_deadline(std::time::Duration::from_secs(60));
         let budget = CopyBudget::new(options);
         let stats = LocalCopyDirStats::default();
-        let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyFollowedLinkMetadata);
+        let _clock = observations::DeadlineClockGuard::expire_at(
+            DeadlineBoundary::HostCopyFollowedLinkMetadata,
+        );
 
         let error = symlink_target_is_directory(&source, &destination, &stats, None, &budget)
             .expect_err("expired deadline must reject metadata after the native probe");

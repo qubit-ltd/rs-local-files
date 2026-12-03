@@ -68,8 +68,17 @@ pub(super) fn ensure_copy_destination_dir(
     budget: &CopyBudget,
 ) -> Result<(CopyDestinationAction, bool)> {
     budget.check_deadline()?;
-    let action = prepare_existing_directory_destination(dst, conflict, type_conflict, destination_removed, budget)?;
-    if !matches!(action, CopyDestinationAction::Create | CopyDestinationAction::Replace) {
+    let action = prepare_existing_directory_destination(
+        dst,
+        conflict,
+        type_conflict,
+        destination_removed,
+        budget,
+    )?;
+    if !matches!(
+        action,
+        CopyDestinationAction::Create | CopyDestinationAction::Replace
+    ) {
         return Ok((action, false));
     }
     create_copy_destination_dir(dst, budget).map(|created| {
@@ -125,6 +134,7 @@ pub(super) fn existing_file_destination_should_be_skipped(
 /// # Parameters
 ///
 /// * `dst` - Destination to inspect without following its final component.
+/// * `budget` - Shared deadline checked before interpreting the probe result.
 ///
 /// # Returns
 ///
@@ -133,8 +143,23 @@ pub(super) fn existing_file_destination_should_be_skipped(
 /// # Errors
 ///
 /// Returns metadata errors other than `NotFound`.
-pub(super) fn destination_metadata_if_exists(dst: &Path) -> Result<Option<fs::Metadata>> {
-    match inspect_destination_metadata(dst) {
+pub(super) fn destination_metadata_if_exists(
+    dst: &Path,
+    budget: &CopyBudget,
+) -> Result<Option<fs::Metadata>> {
+    #[cfg(test)]
+    let result = crate::tests::native_io_fault_tests::check(
+        crate::tests::native_io_fault_tests::NativeIoPoint::HostCopyDestinationMetadata,
+    )
+    .and_then(|()| inspect_destination_metadata(dst));
+    #[cfg(not(test))]
+    let result = inspect_destination_metadata(dst);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyDestinationMetadataProbed,
+    );
+    budget.check_deadline()?;
+    match result {
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
@@ -233,18 +258,24 @@ fn prepare_existing_directory_destination(
     destination_removed: &mut bool,
     budget: &CopyBudget,
 ) -> Result<CopyDestinationAction> {
-    let Some(metadata) = destination_metadata_if_exists(dst)? else {
-        budget.check_deadline()?;
+    let Some(metadata) = destination_metadata_if_exists(dst, budget)? else {
         return Ok(CopyDestinationAction::Create);
     };
-    budget.check_deadline()?;
-    let action = decide_copy_destination(true, Some(is_real_directory(&metadata)), conflict, type_conflict)
-        .ok_or_else(|| {
-            Error::new(
-                ErrorKind::AlreadyExists,
-                format!("destination type conflicts with source directory: {}", dst.display(),),
-            )
-        })?;
+    let action = decide_copy_destination(
+        true,
+        Some(is_real_directory(&metadata)),
+        conflict,
+        type_conflict,
+    )
+    .ok_or_else(|| {
+        Error::new(
+            ErrorKind::AlreadyExists,
+            format!(
+                "destination type conflicts with source directory: {}",
+                dst.display(),
+            ),
+        )
+    })?;
     #[cfg(test)]
     if action == CopyDestinationAction::Replace {
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
@@ -295,6 +326,10 @@ fn create_copy_destination_dir(dst: &Path, budget: &CopyBudget) -> Result<bool> 
     }
     budget.check_deadline()?;
     let result = create_private_dir(dst);
+    if result.is_err() {
+        // Reconciliation may perform a race recheck; preserve timeout priority.
+        budget.check_deadline()?;
+    }
     reconcile_directory_creation(dst, result, |path| {
         #[cfg(feature = "test-support")]
         if test_support::is_enabled("copy-directory-race-inspect") {
@@ -325,12 +360,16 @@ fn remove_destination_non_directory_if_unchanged(dst: &Path, budget: &CopyBudget
     let result = inspect_destination_metadata(dst);
     #[cfg(feature = "test-support")]
     let result = if test_support::is_enabled("copy-removal-race-not-found") {
-        Err(Error::new(ErrorKind::NotFound, "injected destination disappearance"))
+        Err(Error::new(
+            ErrorKind::NotFound,
+            "injected destination disappearance",
+        ))
     } else if test_support::is_enabled("copy-removal-race-inspect") {
         Err(Error::other("injected destination reinspection failure"))
     } else {
         result
     };
+    budget.check_deadline()?;
     let metadata = removable_non_directory_metadata(result)?;
     #[cfg(test)]
     if metadata.is_some() {
@@ -384,7 +423,8 @@ mod tests {
     #[test]
     fn test_unchanged_real_directory_destination_can_be_removed() {
         let parent = tempfile::tempdir().expect("parent directory should be created");
-        let parent_path = std::fs::canonicalize(parent.path()).expect("parent path should canonicalize");
+        let parent_path =
+            std::fs::canonicalize(parent.path()).expect("parent path should canonicalize");
         let absent = parent_path.join("absent");
         let mut destination_removed = false;
         assert_eq!(
@@ -418,7 +458,8 @@ mod tests {
     fn test_existing_file_conflict_for_directory_destination_reports_policy_error() {
         let parent = tempfile::tempdir().expect("parent directory should be created");
         let destination = parent.path().join("destination");
-        std::fs::write(&destination, b"preserve existing file").expect("file destination should be created");
+        std::fs::write(&destination, b"preserve existing file")
+            .expect("file destination should be created");
         let mut destination_removed = false;
 
         let error = prepare_existing_directory_destination(
