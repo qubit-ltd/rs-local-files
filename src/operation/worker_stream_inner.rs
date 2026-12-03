@@ -19,7 +19,11 @@ use super::worker_stream_state::WorkerStreamState;
 pub(super) struct WorkerStreamInner {
     /// Executor that serializes native I/O and cleanup.
     pub(super) executor: super::super::LocalIoExecutor,
-    /// Native reader or writer, retained until confirmed terminal cleanup.
+    /// Optional native reader or writer owned by this worker.
+    ///
+    /// `None` is valid after an empty owner is registered and before
+    /// `install_native` transfers in a writer. Once installed, the handle
+    /// remains owned here until terminal cleanup confirms its closure.
     pub(super) native: Mutex<Option<LocalNativeStream>>,
     /// Results exposed to polling resource handles.
     pub(super) state: Mutex<WorkerStreamState>,
