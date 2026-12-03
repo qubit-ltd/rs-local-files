@@ -3259,13 +3259,20 @@ fn test_staged_writer_parent_preparation_failure_retains_actual_progress() {
         .unwrap();
         let relative = PathBuf::from("outer/inner/item");
         let target = directory.path().join(&relative);
-        let submission_path = if rooted { relative } else { target.clone() };
+        let submission_path = if rooted { relative.clone() } else { target.clone() };
         let selector = if rooted {
             "rooted-parent-after-create"
         } else {
             "host-atomic-parent-after-create"
         };
-        let fault = install_test_fault_shared_for_path(selector, &target).unwrap();
+        let selector_path = if rooted {
+            target.clone()
+        } else {
+            std::fs::canonicalize(directory.path())
+                .unwrap()
+                .join(&relative)
+        };
+        let fault = install_test_fault_shared_for_path(selector, &selector_path).unwrap();
         let (mut opening, facts) = filesystem
             .submit_open_writer(
                 &manager,
