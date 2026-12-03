@@ -32,6 +32,14 @@ except KeyboardInterrupt:
         os.killpg(collector.pid, signal.SIGTERM)
     except ProcessLookupError:
         pass
+
+    def force_collector(_signum, _frame):
+        try:
+            os.killpg(collector.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    signal.signal(signal.SIGINT, force_collector)
     collector.wait()
     child_pid_path = Path(os.environ["FAKE_ZOMBIE_PID"])
     deadline = time.monotonic() + 10

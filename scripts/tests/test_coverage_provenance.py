@@ -777,6 +777,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                     group_id = None
                     owned_child = None
                     stdout = stderr = ""
+                    wrapper_reclaimed_group = False
                     try:
                         handshake = b""
                         deadline = time.monotonic() + 10
@@ -797,16 +798,64 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                             self._wait_for_path(collector_ready, wrapper)
                         self.assertFalse(marker.exists(), "diagnostic publication must be missing or fail")
                         self.assertIsNone(wrapper.poll(), "collector must be running before interruption")
+
+                        # First interrupt requests graceful stop. The fake collector and its
+                        # optional child ignore SIGTERM, so the wrapper must still be waiting.
                         wrapper.send_signal(signal.SIGINT)
-                        try:
+                        with self.assertRaises(subprocess.TimeoutExpired):
                             wrapper.communicate(timeout=1)
-                        except subprocess.TimeoutExpired:
-                            pass
-                        else:
-                            self.fail(f"wrapper exited before confirmed group cleanup: rc={wrapper.returncode}")
+                        self.assertIsNone(wrapper.poll(), "graceful cleanup unexpectedly completed")
+                        # The group identity must still resolve while graceful
+                        # cleanup is pending; the force request must come from
+                        # the wrapper rather than test-side group termination.
+                        os.killpg(group_id, 0)
+
+                        # The second interrupt is handled by the wrapper's force-drain path.
+                        wrapper.send_signal(signal.SIGINT)
+                        stdout, stderr = wrapper.communicate(timeout=15)
+                        self.assertIsNotNone(wrapper.returncode)
+                        self.assertFalse(marker.exists())
+                        if wrapper_name == "production":
+                            self.assertEqual(wrapper.returncode, 130)
+                            self.assertIn("coverage provenance: report generation failed:", stderr)
+                            self.assertNotIn("coverage command failed", stderr)
+
+                        if owned_child is not None:
+                            try:
+                                os.waitpid(owned_child, os.WNOHANG)
+                            except ChildProcessError:
+                                pass
+                            stat_path = Path(f"/proc/{owned_child}/stat")
+                            deadline = time.monotonic() + 5
+                            while stat_path.exists() and time.monotonic() < deadline:
+                                try:
+                                    waited, _ = os.waitpid(owned_child, os.WNOHANG)
+                                    if waited == owned_child:
+                                        break
+                                except ChildProcessError:
+                                    break
+                                try:
+                                    state = stat_path.read_text().split(")", 1)[1].split()[0]
+                                except (FileNotFoundError, IndexError):
+                                    break
+                                if state == "Z":
+                                    break
+                                time.sleep(0.01)
+                            self.assertFalse(stat_path.exists(), "owned collector child was not reclaimed")
+                        group_members = []
+                        for stat_file in Path("/proc").glob("[0-9]*/stat"):
+                            try:
+                                fields = stat_file.read_text().split(")", 1)[1].split()
+                                if int(fields[2]) == group_id:
+                                    group_members.append(stat_file)
+                            except (FileNotFoundError, IndexError, ValueError):
+                                continue
+                        self.assertEqual(group_members, [], "confirmed collector group was not fully reclaimed")
+                        wrapper_reclaimed_group = True
                     finally:
                         control_parent.close()
-                        if group_id is not None:
+                        if not wrapper_reclaimed_group and group_id is not None:
+                            # Emergency cleanup only after a failed assertion or timeout.
                             try:
                                 os.killpg(group_id, signal.SIGKILL)
                             except ProcessLookupError:
@@ -817,44 +866,6 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                             stdout, stderr = wrapper.communicate()
                     self.assertIsNotNone(group_id)
                     self.assertIsNotNone(wrapper.returncode)
-                    self.assertFalse(marker.exists())
-                    if owned_child is not None:
-                        try:
-                            os.waitpid(owned_child, os.WNOHANG)
-                        except ChildProcessError:
-                            pass
-                        stat_path = Path(f"/proc/{owned_child}/stat")
-                        deadline = time.monotonic() + 5
-                        while stat_path.exists() and time.monotonic() < deadline:
-                            try:
-                                waited, _ = os.waitpid(owned_child, os.WNOHANG)
-                                if waited == owned_child:
-                                    break
-                            except ChildProcessError:
-                                break
-                            try:
-                                state = stat_path.read_text().split(")", 1)[1].split()[0]
-                            except (FileNotFoundError, IndexError):
-                                break
-                            if state == "Z":
-                                break
-                            time.sleep(0.01)
-                        self.assertFalse(stat_path.exists(), "owned collector child was not reclaimed")
-                    group_members = []
-                    for stat_file in Path("/proc").glob("[0-9]*/stat"):
-                        try:
-                            fields = stat_file.read_text().split(")", 1)[1].split()
-                            if int(fields[2]) == group_id:
-                                group_members.append(stat_file)
-                        except (FileNotFoundError, IndexError, ValueError):
-                            continue
-                    self.assertEqual(group_members, [], "confirmed collector group was not fully reclaimed")
-                    if wrapper_name == "production":
-                        self.assertEqual(wrapper.returncode, 130)
-                        self.assertIn("coverage provenance: report generation failed:", stderr)
-                        # The timeout above is the retained failure diagnosis: the interrupted
-                        # wrapper cannot finish while the collector tree remains alive.
-                        self.assertNotIn("coverage command failed", stderr)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux subreaper behavior")
     def test_linux_subreaper_state_is_restored_after_collector_spawn_failure(self):
