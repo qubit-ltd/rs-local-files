@@ -1445,12 +1445,14 @@ fn test_rooted_temp_file_stream_keep_and_cleanup_rejects_replacement() {
         let mut temporary = rooted
             .create_temp_file_with_options(&LocalTempFileOptions::new())
             .expect("rooted temporary file should be created");
-        assert_eq!(
-            7,
-            temporary
-                .write_vectored(&[IoSlice::new(b"root"), IoSlice::new(b"ed!")])
-                .expect("rooted temporary file should accept vectored bytes"),
-        );
+        let expected = b"rooted!";
+        let accepted = temporary
+            .write_vectored(&[IoSlice::new(b"root"), IoSlice::new(b"ed!")])
+            .expect("rooted temporary file should accept vectored bytes");
+        assert!(accepted > 0 && accepted <= expected.len());
+        temporary
+            .write_fully(&expected[accepted..])
+            .expect("remaining rooted temporary bytes should be written");
         temporary.flush().expect("rooted temporary file should flush");
         temporary
             .seek(SeekFrom::Start(0))
