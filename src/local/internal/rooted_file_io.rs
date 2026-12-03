@@ -505,29 +505,7 @@ fn open_directory_at(parent: &File, name: &OsStr) -> Result<File> {
     )
 }
 
-/// Creates one private directory entry relative to `parent`.
-///
-/// # Parameters
-///
-/// * `parent` - The open parent-directory handle used by `mkdirat`.
-/// * `name` - The single native path component to create.
-/// * `diagnostic_path` - The path attached to a creation error.
-///
-/// # Returns
-///
-/// `Ok(())` after creating the directory or observing that it already exists.
-///
-/// # Errors
-///
-/// Returns a contextual operating-system error when `mkdirat` fails for a
-/// reason other than an existing entry.
-///
-/// # Panics
-///
-/// Panics if `name` violates the validated-component invariant by containing
-/// an interior NUL.
-#[inline]
-/// Creates one child directory relative to an opened parent handle.
+/// Creates one private child directory relative to an opened parent handle.
 ///
 /// Existing-directory races return `false`; `true` means this call's
 /// `mkdirat` succeeded and created the entry.
@@ -545,6 +523,12 @@ fn open_directory_at(parent: &File, name: &OsStr) -> Result<File> {
 /// # Errors
 ///
 /// Returns path-contextualized native creation errors.
+///
+/// # Panics
+///
+/// Panics if `name` violates the validated-component invariant by containing
+/// an interior NUL.
+#[inline]
 fn create_directory_at(parent: &File, name: &OsStr, diagnostic_path: &Path) -> Result<bool> {
     let name = component_c_string(name);
     #[cfg(feature = "test-support")]
