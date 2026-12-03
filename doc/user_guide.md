@@ -100,7 +100,12 @@ let mut reader = match opening.wait_outcome().await? {
         eprintln!("reader open stopped: {report:?}");
         return Ok(settlement.recoveries.to_vec());
     }
-    _ => return Err(std::io::Error::other("reader open did not produce a reader").into()),
+    other => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("reader settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("reader recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other("reader open returned a non-reader outcome").into());
+    },
 };
 let close_result = reader.close().await;
 drop(reader);
@@ -298,9 +303,25 @@ let mut opening = filesystem.submit_open_walker(
 )?.into_async();
 let mut walker = match opening.wait_outcome().await? {
     OperationOutcome::Succeeded(walker) => walker,
-    OperationOutcome::Failed(error) => return Err(error.into()),
-    OperationOutcome::Stopped(_) => return Err(std::io::Error::other("walker open stopped").into()),
-    _ => return Err(std::io::Error::other("walker open failed").into()),
+    OperationOutcome::Failed(error) => {
+        eprintln!("walker typed open error: {error}");
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
+        return Err(error.into());
+    }
+    OperationOutcome::Stopped(report) => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("walker open stopped: {report:?}")).into());
+    }
+    other => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other("walker open returned a non-walker outcome").into());
+    },
 };
 let observer = walker.close_observer();
 let walk_result: qubit_local_files::LocalResult<()> = async {
@@ -464,14 +485,35 @@ let opening = filesystem.submit_open_writer(
     LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
 )?.0;
 let mut opening = opening.into_async();
-let mut writer = match opening.wait_outcome().await? {
+// BEGIN executable async writer open example
+let outcome = opening.wait_outcome().await?;
+let mut writer = match outcome {
     OperationOutcome::Succeeded(writer) => writer,
-    _ => return Err(std::io::Error::other("writer open failed").into()),
+    OperationOutcome::Failed(error) => {
+        eprintln!("typed writer open error: {error}");
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(error.into());
+    }
+    OperationOutcome::Stopped(report) => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("writer open stopped: {report:?}")).into());
+    }
+    other => {
+        let settlement = opening.wait_settlement().await;
+        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other("writer open returned a non-writer outcome").into());
+    }
 };
 let close_result = writer.close().await;
 drop(writer);
 let settlement = opening.wait_settlement().await;
 Ok((close_result, settlement))
+// END executable async writer open example
 # }
 ```
 
@@ -1418,8 +1460,10 @@ replacement. If a later step fails, inspect `LocalCopyFailure::state()` and
 was counted as copied. An error alone does not imply that the destination is
 unchanged.
 
-With `with_create_parent()`, a copy creates missing parent directories before
-opening the source and publishing the requested destination. If a later step
+With `with_create_parent()`, preflight completes before the copy creates missing
+destination parent directories. A Host single-link copy reads the source link
+before this preparation; a Rooted regular-file copy prepares the destination
+parent before entering the copy backend. If a later step
 fails, those helper directories remain. The library leaves them in place
 because another operation may already be using them. If this copy created a
 parent before failing, its state is `PartiallyPublished` even when the target

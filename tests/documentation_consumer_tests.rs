@@ -44,6 +44,8 @@ const ASYNC_READER_FAILURE_START: &str = "// BEGIN executable async reader failu
 const ASYNC_READER_FAILURE_END: &str = "// END executable async reader failure example";
 const ASYNC_WALKER_FAILURE_START: &str = "// BEGIN executable async walker recovery example";
 const ASYNC_WALKER_FAILURE_END: &str = "// END executable async walker recovery example";
+const ASYNC_WRITER_START: &str = "// BEGIN executable async writer open example";
+const ASYNC_WRITER_END: &str = "// END executable async writer open example";
 const TREE_SYNC_START: &str = "// BEGIN executable tree sync example";
 const TREE_SYNC_END: &str = "// END executable tree sync example";
 const EXPORT_START: &str = "// BEGIN executable export example";
@@ -68,6 +70,35 @@ fn lock_documentation_consumer() -> MutexGuard<'static, ()> {
     DOCUMENTATION_CONSUMER_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+#[test]
+fn test_documented_writer_and_walker_open_failures_keep_typed_errors_and_settlement() {
+    for (language, guide) in GUIDES {
+        let writer = extract_marked(guide, ASYNC_WRITER_START, ASYNC_WRITER_END, language);
+        let walker = extract_marked(guide, ASYNC_WALKER_FAILURE_START, ASYNC_WALKER_FAILURE_END, language);
+
+        for (name, example, resource) in [("writer", writer, "writer"), ("walker", walker, "walker")] {
+            let failed = example
+                .find("OperationOutcome::Failed(error)")
+                .unwrap_or_else(|| panic!("{language} {name} example keeps the typed failure"));
+            let next_settlement = example[failed..]
+                .find("wait_settlement().await")
+                .unwrap_or_else(|| panic!("{language} {name} failure waits for settlement"));
+            let branch = &example[failed..failed + next_settlement];
+            assert!(branch.contains("{error}"), "{language} {name} reports the typed open error");
+            let settled_branch = &example[failed + next_settlement..];
+            assert!(
+                settled_branch.contains("settlement.recoveries"),
+                "{language} {name} exposes recovery handles after settlement"
+            );
+            assert!(
+                settled_branch.contains(&format!("{resource} recovery owner retained"))
+                    || settled_branch.contains(&format!("{resource} 恢复 owner 仍被保留")),
+                "{language} {name} labels recovery ownership"
+            );
+        }
+    }
 }
 
 #[test]
