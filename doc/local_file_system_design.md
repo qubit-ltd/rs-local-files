@@ -1887,6 +1887,13 @@ let mut writer = match outcome {
         for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
         return Err(std::io::Error::other(format!("writer open stopped: {report:?}")).into());
     }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("writer executor failure: {failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("writer execution failed: {failure:?}")).into());
+    }
     other => {
         let settlement = opening.wait_settlement().await;
         for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }

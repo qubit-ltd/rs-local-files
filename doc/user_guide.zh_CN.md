@@ -95,6 +95,13 @@ let mut reader = match opening.wait_outcome().await? {
         eprintln!("reader 打开已停止：{report:?}");
         return Ok(settlement.recoveries.to_vec());
     }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("操作执行失败：{failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement 诊断：{cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("恢复 owner 仍被保留：{recovery:?}"); }
+        return Err(std::io::Error::other(format!("操作执行失败：{failure:?}")).into());
+    }
     _ => return Err(std::io::Error::other("reader 打开未返回 reader").into()),
 };
 let close_result = reader.close().await;
@@ -171,6 +178,13 @@ let recoveries = match opening.wait_outcome().await? {
         }
         return Err(std::io::Error::other(format!("reader 打开已停止：{report:?}")).into());
     }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("操作执行失败：{failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement 诊断：{cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("恢复 owner 仍被保留：{recovery:?}"); }
+        return Err(std::io::Error::other(format!("操作执行失败：{failure:?}")).into());
+    }
     other => {
         let settlement = opening.wait_settlement().await;
         for failure in settlement.cleanup_failures.iter() { eprintln!("reader settlement 诊断：{failure:?}"); }
@@ -237,8 +251,10 @@ authority 与 cleanup reservation 使用各自的生命周期。并发 walker �
 walker 都会预留完整的 512 KiB；请根据目标并发数及其他活跃操作配置共享池。
 
 如果清理报告保留了 walker owner，settlement 会携带 recovery handle。清理成功或完成运维交接前应
-一直保留它。原生 walker 接纳时已预留清理队列槽位，普通队列饱和不会占用该槽位；worker 已停止或
-清理任务 panic 属于该 executor 的终止故障，`try_retry()` 无法恢复已停止的 worker。
+一直保留它。原生 walker 接纳时已预留清理队列槽位，因此普通队列饱和不会占用该槽位。清理失败后，
+settlement 会保留 `RecoveryHandle`；处理好失败原因后，可通过 `try_retry()` 发起新的清理尝试。原来的
+`close()` 和 observer 结果仍记录失败，重试结果单独说明资源是否已清理。如果 executor 永久拒绝清理，
+应继续保留 handle 或将责任移交运维。
 
 ```rust,no_run
 # #[cfg(feature = "async")]
@@ -273,6 +289,13 @@ let mut walker = match opening.wait_outcome().await? {
         for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
         return Err(std::io::Error::other(format!("walker open stopped: {report:?}")).into());
     }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("操作执行失败：{failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement 诊断：{cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("恢复 owner 仍被保留：{recovery:?}"); }
+        return Err(std::io::Error::other(format!("操作执行失败：{failure:?}")).into());
+    }
     other => {
         let settlement = opening.wait_settlement().await;
         for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
@@ -301,6 +324,12 @@ let diagnostics = [walk_result, close_result, observer_result]
     .collect::<Vec<_>>();
 for diagnostic in &diagnostics {
     eprintln!("walker 操作诊断：{diagnostic}");
+}
+for recovery in settlement.recoveries.iter() {
+    match recovery.try_retry() {
+        Ok(attempt) => eprintln!("walker 清理重试：{:?}", attempt.wait()?.recovery.phase),
+        Err(error) => eprintln!("walker 清理责任仍保留，之后可重试：{error}"),
+    }
 }
 Ok((diagnostics, settlement.recoveries.to_vec()))
 // END executable async walker recovery example
@@ -431,6 +460,13 @@ let mut writer = match outcome {
         for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
         for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
         return Err(std::io::Error::other(format!("writer open stopped: {report:?}")).into());
+    }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("操作执行失败：{failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement 诊断：{cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("恢复 owner 仍被保留：{recovery:?}"); }
+        return Err(std::io::Error::other(format!("操作执行失败：{failure:?}")).into());
     }
     other => {
         let settlement = opening.wait_settlement().await;
