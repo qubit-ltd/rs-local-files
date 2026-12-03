@@ -662,6 +662,9 @@ impl LocalDirectoryHandle {
     /// by that policy.
     ///
     /// Invalid operands produce an unchanged typed copy failure.
+    /// Source and destination aliases, including hard links, are reported as
+    /// `InvalidPath`; the same classification propagates through async copy
+    /// submissions that delegate to this filesystem operation.
     ///
     /// # Parameters
     /// - `source`: Source path beneath this authority.

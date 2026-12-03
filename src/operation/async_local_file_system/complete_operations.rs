@@ -695,6 +695,8 @@ impl AsyncLocalFileSystem {
     /// corresponding per-operation handle limit. Shared-pool admission
     /// failures instead occur before traversal; retry after other
     /// operations release their handles.
+    /// Copy failures, including same-entry `InvalidPath` rejections, retain
+    /// the underlying structured failure and its unchanged or partial state.
     ///
     /// # Parameters
     /// - `manager` — operation manager that owns the admission scope.

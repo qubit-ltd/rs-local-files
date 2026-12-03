@@ -608,7 +608,7 @@ fn test_local_file_system_copy_symlink_rejects_textual_self_alias_before_overwri
         )
         .expect_err("a symbolic-link source cannot overwrite itself");
 
-    assert_eq!(LocalFileErrorKind::InvalidOptions, failure.error().kind());
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
     assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
     assert!(
         fs::symlink_metadata(&source)
@@ -851,10 +851,35 @@ fn test_local_file_system_copy_rejects_hard_link_alias() {
         )
         .expect_err("copying onto a hard-link alias must be rejected");
 
-    assert_eq!(LocalFileErrorKind::InvalidOptions, error.error().kind());
+    assert_eq!(LocalFileErrorKind::InvalidPath, error.error().kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, error.state());
     assert_eq!(
         b"payload",
         fs::read(&source).expect("source should remain intact").as_slice()
+    );
+}
+
+/// Verifies a textual self-copy is an unchanged invalid-path failure.
+#[test]
+fn test_local_file_system_copy_rejects_same_path_as_invalid_path() {
+    let directory = tempdir().expect("temporary directory should be created");
+    let source = directory.path().join("same");
+    fs::write(&source, b"original").expect("source should be written");
+
+    let failure = LocalFileSystem::host()
+        .expect("Host filesystem should open")
+        .copy_with_options(&source, &source, &LocalCopyOptions::new())
+        .expect_err("copying a file onto itself must fail");
+
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(Some(source.as_path()), failure.error().path());
+    assert_eq!(Some(source.as_path()), failure.error().target());
+    assert_eq!(
+        b"original",
+        fs::read(&source)
+            .expect("source should remain readable")
+            .as_slice()
     );
 }
 

@@ -846,10 +846,10 @@ fn windows_file_identity(path: &Path) -> io::Result<(u32, u64)> {
 ///
 /// # Returns
 ///
-/// Invalid-options copy error.
+/// Invalid-path error for a copy alias.
 #[inline]
 fn copy_alias_error(source: &Path, target: &Path) -> LocalFileError {
-    LocalFileError::new(LocalFileErrorKind::InvalidOptions, LocalFileOperation::Copy)
+    LocalFileError::new(LocalFileErrorKind::InvalidPath, LocalFileOperation::Copy)
         .with_path(source.to_path_buf())
         .with_target(target.to_path_buf())
 }
