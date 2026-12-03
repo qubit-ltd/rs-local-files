@@ -69,6 +69,7 @@ pub(crate) enum DeadlineBoundary {
     RootedWriterIdentityVerified,
     RootedCopySourceIdentityInspected,
     RootedCopyTargetIdentityInspected,
+    RootedCopyFileSourceOpenReturned,
     RootedCopyFileSourceMetadataInspected,
     RootedCopyFileDestinationMetadataInspected,
     RootedCopyRootReaderIdentityInspected,

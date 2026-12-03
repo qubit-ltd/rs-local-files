@@ -92,6 +92,10 @@ pub(super) fn copy_file(
         ));
     }
     let reader_result = root.open_reader(source, &read::OpenOptions::default());
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedCopyFileSourceOpenReturned,
+    );
     budget
         .check_deadline()
         .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;

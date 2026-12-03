@@ -693,6 +693,30 @@ fn test_rooted_copy_deadline_overrides_failed_facade_target_identity_probe() {
 
 #[cfg(feature = "test-support")]
 #[test]
+fn test_rooted_file_copy_deadline_after_failed_source_open_overrides_native_error() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    fs::write(fixture.path().join("source"), b"payload").expect("source should exist");
+    fs::create_dir(fixture.path().join("target")).expect("target root should exist");
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _fault = crate::test_support::install_test_fault("rooted-copy-source-open-native")
+        .expect("native source open fault should install");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedCopyFileSourceOpenReturned);
+
+    let failure = filesystem
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("target/file"),
+            &LocalCopyOptions::new().with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("expired deadline after failed source open must override the native error");
+
+    assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert!(!fixture.path().join("target/file").exists());
+}
+
+#[cfg(feature = "test-support")]
+#[test]
 fn test_rooted_file_copy_deadline_overrides_failed_source_handle_metadata() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
     fs::write(fixture.path().join("source"), b"payload").expect("source should exist");
