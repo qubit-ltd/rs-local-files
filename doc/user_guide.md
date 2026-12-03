@@ -1479,9 +1479,10 @@ replacement. If a later step fails, inspect `LocalCopyFailure::state()` and
 was counted as copied. An error alone does not imply that the destination is
 unchanged.
 
-With `with_create_parent()`, missing destination parents may be created
-immediately before publication. The exact order of parent creation, source
-opening, and copying depends on the backend and source kind. If a later step
+With `with_create_parent()`, missing destination parents may be created before
+publication. Host and Rooted file, link, and tree copies may create them before
+later fallible work; the exact order of parent creation, source opening, and
+copying depends on the backend and source kind. If a later step
 fails, those helper directories remain. The library leaves them in place
 because another operation may already be using them. If this copy created a
 parent before failing, its state is `PartiallyPublished` even when the target
@@ -1556,8 +1557,9 @@ copies cannot provide required atomicity. Unsupported `Required` guarantees
 fail with `RequirementNotMet` before destination mutation. Link durability
 depends on platform support and synchronization of the destination parent and
 newly created ancestors. Windows link copies preserve the source link's file/directory kind
-even for dangling links and replace destination links without deleting their
-referents.
+even for dangling links. When the configured conflict policy replaces a
+destination link, the copy replaces the link entry without deleting its
+referent; `Skip` and `Fail` retain their configured conflict behavior.
 
 ## Walk and Temporary Resources
 

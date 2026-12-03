@@ -22,7 +22,8 @@ pub(super) struct StageBytesSubmission {
     pub(super) stage: LocalStageOptions,
     /// Reservation for the input allocation.
     pub(super) owned: Permit,
-    /// Reservation for staged disk capacity beyond the native owner byte.
+    /// Full stage disk reservation transferred to the native temporary-file
+    /// owner and retained while it owns the staged contents.
     pub(super) disk: DiskPermit,
     /// Native temporary-file creation policy.
     pub(super) temp_options: crate::options::LocalTempFileOptions,
