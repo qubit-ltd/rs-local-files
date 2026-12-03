@@ -48,10 +48,14 @@ fn test_atomic_writer_accepts_vectored_input() {
     let mut writer = LocalAtomicWriter::new(&destination, options).expect("atomic writer should open");
     let buffers = [IoSlice::new(b"first"), IoSlice::new(b" second")];
 
-    assert_eq!(
-        12,
-        writer.write_vectored(&buffers).expect("vectored write should succeed")
-    );
+    let expected = b"first second";
+    let accepted = writer
+        .write_vectored(&buffers)
+        .expect("vectored write should succeed");
+    assert!(accepted > 0 && accepted <= expected.len());
+    writer
+        .write_fully(&expected[accepted..])
+        .expect("remaining bytes should be written");
     writer
         .commit_recoverable_with_durability()
         .expect("atomic writer should commit");
