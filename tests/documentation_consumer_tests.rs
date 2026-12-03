@@ -55,6 +55,25 @@ const READONLY_RECOVERY_START: &str = "// BEGIN executable readonly stage recove
 #[cfg(target_os = "linux")]
 const READONLY_RECOVERY_END: &str = "// END executable readonly stage recovery example";
 const SENTINEL: &str = "QUBIT_LOCAL_FILES_DOCUMENTATION_CONSUMER_SENTINEL";
+const ASYNC_OPEN_REPORT_TYPES: &str = r#"
+#[derive(Debug)]
+enum OpenOutcome<E> {
+    Succeeded,
+    Failed(E),
+    ChildFailed(qubit_operation::ChildFailureSummary),
+    Panicked(qubit_operation::PanicSummary),
+    Stopped(qubit_operation::StopReport),
+    ExecutionFailed(qubit_operation::ExecutionFailure),
+}
+struct AsyncOpenReport<E, C> {
+    outcome: OpenOutcome<E>,
+    close: Option<C>,
+    traversal: Option<qubit_local_files::LocalResult<()>>,
+    observer: Option<qubit_local_files::LocalResult<()>>,
+    settlement: std::sync::Arc<qubit_operation::SettlementReport>,
+    recoveries: Vec<qubit_operation::RecoveryHandle>,
+}
+"#;
 // Regenerate this fixture from the documented dependencies when they change.
 // Both consumers have the same package identity and use this reviewed graph.
 const CONSUMER_LOCK: &str = include_str!("fixtures/documentation_consumer/Cargo.lock");
@@ -78,32 +97,14 @@ fn test_documented_writer_and_walker_open_failures_keep_typed_errors_and_settlem
         let writer = extract_marked(guide, ASYNC_WRITER_START, ASYNC_WRITER_END, language);
         let walker = extract_marked(guide, ASYNC_WALKER_FAILURE_START, ASYNC_WALKER_FAILURE_END, language);
 
-        for (name, example, resource) in [("writer", writer, "writer"), ("walker", walker, "walker")] {
-            let failed = example
-                .find("OperationOutcome::Failed(error)")
-                .unwrap_or_else(|| panic!("{language} {name} example keeps the typed failure"));
-            let next_settlement = example[failed..]
-                .find("wait_settlement().await")
-                .unwrap_or_else(|| panic!("{language} {name} failure waits for settlement"));
-            let branch = &example[failed..failed + next_settlement];
-            assert!(
-                branch.contains("{error}"),
-                "{language} {name} reports the typed open error"
-            );
-            let settled_branch = &example[failed + next_settlement..];
-            assert!(
-                settled_branch.contains("settlement.recoveries"),
-                "{language} {name} exposes recovery handles after settlement"
-            );
-            assert!(
-                settled_branch.contains(&format!("{resource} recovery owner retained"))
-                    || settled_branch.contains(&format!("{resource} 恢复 owner 仍被保留")),
-                "{language} {name} labels recovery ownership"
-            );
-            assert!(
-                example.contains("OperationOutcome::ExecutionFailed(failure)"),
-                "{language} {name} settles executor failures"
-            );
+        for (name, example, _resource) in [("writer", writer, "writer"), ("walker", walker, "walker")] {
+            assert!(example.contains("OperationOutcome::Failed(error)"), "{language} {name} keeps the typed application error");
+            for variant in ["ChildFailed(failure)", "Panicked(panic)", "Stopped(report)", "ExecutionFailed(failure)"] {
+                assert!(example.contains(&format!("OperationOutcome::{variant}")), "{language} {name} handles {variant}");
+            }
+            assert!(example.contains("let settlement = opening.wait_settlement().await"), "{language} {name} uses the shared settlement path");
+            assert!(example.contains("settlement.recoveries.to_vec()"), "{language} {name} returns recovery handles in the report");
+            assert!(example.contains("AsyncOpenReport { outcome, close"), "{language} {name} returns typed outcome and close result together");
         }
     }
 }
@@ -824,7 +825,7 @@ fn test_documented_async_reader_examples_execute_as_consumers() {
         .expect("consumer manifest is written");
         fs::write(project.join("Cargo.lock"), &consumer_lock).expect("reviewed consumer lock is written");
         let source = format!(
-            "use std::future::Future;\nuse std::sync::Arc;\nuse std::task::{{Context, Poll, Wake, Waker}};\n\nasync fn example() -> Result<Vec<qubit_operation::RecoveryHandle>, Box<dyn std::error::Error>> {{\n{code}\n}}\nstruct ThreadWake(std::thread::Thread);\nimpl Wake for ThreadWake {{ fn wake(self: Arc<Self>) {{ self.0.unpark(); }} fn wake_by_ref(self: &Arc<Self>) {{ self.0.unpark(); }} }}\nfn block_on<T>(future: impl Future<Output = T>) -> T {{ let mut future = Box::pin(future); let waker = Waker::from(Arc::new(ThreadWake(std::thread::current()))); let mut context = Context::from_waker(&waker); loop {{ match future.as_mut().poll(&mut context) {{ Poll::Ready(value) => return value, Poll::Pending => std::thread::park(), }} }} }}\nfn main() {{ assert!(block_on(example()).expect(\"documented reader open, close, and settlement succeed\").is_empty()); }}\n"
+            "use std::future::Future;\nuse std::sync::Arc;\nuse std::task::{{Context, Poll, Wake, Waker}};\n{ASYNC_OPEN_REPORT_TYPES}\nasync fn example() -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, std::io::Result<()>>, Box<dyn std::error::Error>> {{\n{code}\n}}\nstruct ThreadWake(std::thread::Thread);\nimpl Wake for ThreadWake {{ fn wake(self: Arc<Self>) {{ self.0.unpark(); }} fn wake_by_ref(self: &Arc<Self>) {{ self.0.unpark(); }} }}\nfn block_on<T>(future: impl Future<Output = T>) -> T {{ let mut future = Box::pin(future); let waker = Waker::from(Arc::new(ThreadWake(std::thread::current()))); let mut context = Context::from_waker(&waker); loop {{ match future.as_mut().poll(&mut context) {{ Poll::Ready(value) => return value, Poll::Pending => std::thread::park(), }} }} }}\nfn main() {{ let report = block_on(example()).expect(\"documented reader open, close, and settlement succeed\"); assert!(matches!(report.outcome, OpenOutcome::Succeeded)); assert!(report.close.expect(\"reader was acquired and closed\").is_ok()); assert!(report.settlement.all_released()); assert!(report.recoveries.is_empty()); }}\n"
         );
         fs::write(project.join("src/main.rs"), source).expect("consumer source is written");
 
@@ -882,7 +883,8 @@ fn test_documented_async_reader_failure_executes_as_consumer() {
             &local_files_path_dependency(dependency_line, &dependency_path),
         );
         let dependencies = candidate_operation_path_dependency(&dependencies, &crate_path);
-        let code = extract_marked(guide, ASYNC_READER_FAILURE_START, ASYNC_READER_FAILURE_END, language);
+        let code = extract_marked(guide, ASYNC_READER_FAILURE_START, ASYNC_READER_FAILURE_END, language)
+            .replace("PathBuf::from(\"missing-input.txt\")", "input.clone()");
         let project = workspace.path().join(format!("async-reader-failure-consumer-{index}"));
         fs::create_dir_all(project.join("src")).expect("consumer source directory is created");
         fs::write(
@@ -892,7 +894,7 @@ fn test_documented_async_reader_failure_executes_as_consumer() {
         .expect("consumer manifest is written");
         fs::write(project.join("Cargo.lock"), &consumer_lock).expect("reviewed consumer lock is written");
         let source = format!(
-            "use std::future::Future;\nuse std::sync::Arc;\nuse std::task::{{Context, Poll, Wake, Waker}};\n\nasync fn example() -> Result<Vec<qubit_operation::RecoveryHandle>, Box<dyn std::error::Error>> {{\n{code}\n}}\nstruct ThreadWake(std::thread::Thread);\nimpl Wake for ThreadWake {{ fn wake(self: Arc<Self>) {{ self.0.unpark(); }} fn wake_by_ref(self: &Arc<Self>) {{ self.0.unpark(); }} }}\nfn block_on<T>(future: impl Future<Output = T>) -> T {{ let mut future = Box::pin(future); let waker = Waker::from(Arc::new(ThreadWake(std::thread::current()))); let mut context = Context::from_waker(&waker); loop {{ match future.as_mut().poll(&mut context) {{ Poll::Ready(value) => return value, Poll::Pending => std::thread::park(), }} }} }}\nfn main() {{ assert!(block_on(example()).expect(\"documented controlled reader failure is handled\").is_empty()); }}\n"
+            "use std::future::Future;\nuse std::sync::Arc;\nuse std::task::{{Context, Poll, Wake, Waker}};\n{ASYNC_OPEN_REPORT_TYPES}\nasync fn example(input: std::path::PathBuf) -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, std::io::Result<()>>, Box<dyn std::error::Error>> {{\n{code}\n}}\nstruct ThreadWake(std::thread::Thread);\nimpl Wake for ThreadWake {{ fn wake(self: Arc<Self>) {{ self.0.unpark(); }} fn wake_by_ref(self: &Arc<Self>) {{ self.0.unpark(); }} }}\nfn block_on<T>(future: impl Future<Output = T>) -> T {{ let mut future = Box::pin(future); let waker = Waker::from(Arc::new(ThreadWake(std::thread::current()))); let mut context = Context::from_waker(&waker); loop {{ match future.as_mut().poll(&mut context) {{ Poll::Ready(value) => return value, Poll::Pending => std::thread::park(), }} }} }}\nfn main() {{ let directory = tempfile::tempdir().unwrap(); let missing = block_on(example(directory.path().join(\"missing.txt\"))).expect(\"missing-source outcome is reported\"); match missing.outcome {{ OpenOutcome::Failed(error) => assert_eq!(error.kind(), qubit_local_files::error::LocalFileErrorKind::NotFound), other => panic!(\"expected typed NotFound, got {{other:?}}\") }} assert!(missing.settlement.all_released()); assert!(missing.recoveries.is_empty()); assert!(missing.close.is_none()); let existing_path = directory.path().join(\"existing.txt\"); std::fs::write(&existing_path, b\"input\").unwrap(); let unexpected_success = block_on(example(existing_path)).expect(\"unexpected reader success still returns the common report\"); assert!(matches!(unexpected_success.outcome, OpenOutcome::Succeeded)); assert!(unexpected_success.close.expect(\"unexpectedly acquired reader is closed\").is_ok()); assert!(unexpected_success.settlement.all_released()); }}\n"
         );
         fs::write(project.join("src/main.rs"), source).expect("consumer source is written");
 
@@ -954,16 +956,16 @@ fn test_documented_async_writer_and_walker_open_failures_execute_as_consumers() 
             (
                 "writer",
                 extract_marked(guide, ASYNC_WRITER_START, ASYNC_WRITER_END, language),
-                "async fn example(output: std::path::PathBuf) -> Result<(std::io::Result<()>, std::sync::Arc<qubit_operation::SettlementReport>), Box<dyn std::error::Error>>",
-                "use qubit_local_files::options::{LocalWriteMode, LocalWriteOptions};\nuse qubit_local_files::{AsyncLocalFileSystem, LocalExecutionConfig, LocalIoExecutor};\nuse qubit_operation::{ManagerOptions, OperationManager, OperationOptions, OperationOutcome};\nlet manager = OperationManager::new(ManagerOptions::default())?;\nlet executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())?;\nlet filesystem = AsyncLocalFileSystem::host(executor).await?;\nlet opening = filesystem.submit_open_writer(&manager, OperationOptions::default(), output, LocalWriteOptions::new(LocalWriteMode::CreateOrReplace))?.0;\nlet mut opening = opening.into_async();",
-                "let directory = tempfile::tempdir().unwrap();\nlet result = block_on(example(directory.path().join(\"missing-parent/output.txt\")));\nassert!(result.is_err(), \"missing writer parent is handled after settlement\");",
+                "async fn example(output: std::path::PathBuf) -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, std::io::Result<()>>, Box<dyn std::error::Error>>",
+                "use qubit_local_files::options::{LocalWriteMode, LocalWriteOptions};\nuse qubit_local_files::{AsyncLocalFileSystem, LocalExecutionConfig, LocalIoExecutor};\nuse qubit_operation::{ManagerOptions, OperationManager, OperationOptions, OperationOutcome};\nlet manager = OperationManager::new(ManagerOptions::default())?;\nlet executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())?;\nlet filesystem = AsyncLocalFileSystem::host(executor).await?;\nlet (opening, fact_observer) = filesystem.submit_open_writer(&manager, OperationOptions::default(), output, LocalWriteOptions::new(LocalWriteMode::CreateOrReplace))?;\nlet mut opening = opening.into_async();",
+                "let directory = tempfile::tempdir().unwrap();\nlet report = block_on(example(directory.path().join(\"missing-parent/output.txt\"))).expect(\"accepted writer request returns its report\");\nmatch report.outcome { OpenOutcome::Failed(error) => assert_eq!(error.kind(), qubit_local_files::error::LocalFileErrorKind::NotFound), other => panic!(\"expected typed writer NotFound, got {other:?}\") }\nassert!(report.settlement.all_released());\nassert!(report.close.is_none());\nassert!(report.recoveries.is_empty());",
             ),
             (
                 "walker",
                 extract_marked(guide, ASYNC_WALKER_FAILURE_START, ASYNC_WALKER_FAILURE_END, language),
-                "async fn example(root: std::path::PathBuf) -> Result<(Vec<String>, Vec<qubit_operation::RecoveryHandle>), Box<dyn std::error::Error>>",
+                "async fn example(root: std::path::PathBuf) -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, qubit_local_files::LocalResult<()>>, Box<dyn std::error::Error>>",
                 "",
-                "let directory = tempfile::tempdir().unwrap();\nlet result = block_on(example(directory.path().join(\"missing\")));\nassert!(result.is_err(), \"missing walker root is handled after settlement\");",
+                "let directory = tempfile::tempdir().unwrap();\nlet report = block_on(example(directory.path().join(\"missing\"))).expect(\"accepted walker request returns its report\");\nmatch report.outcome { OpenOutcome::Failed(error) => assert_eq!(error.kind(), qubit_local_files::error::LocalFileErrorKind::NotFound), other => panic!(\"expected typed walker NotFound, got {other:?}\") }\nassert!(report.settlement.all_released());\nassert!(report.close.is_none());\nassert!(report.recoveries.is_empty());",
             ),
         ]
         .into_iter()
@@ -978,7 +980,7 @@ fn test_documented_async_writer_and_walker_open_failures_execute_as_consumers() 
                 code
             };
             let source = format!(
-                "use std::future::Future;\nuse std::sync::Arc;\nuse std::task::{{Context, Poll, Wake, Waker}};\n\n{signature} {{\n{body}\n}}\nstruct ThreadWake(std::thread::Thread);\nimpl Wake for ThreadWake {{ fn wake(self: Arc<Self>) {{ self.0.unpark(); }} fn wake_by_ref(self: &Arc<Self>) {{ self.0.unpark(); }} }}\nfn block_on<T>(future: impl Future<Output = T>) -> T {{ let mut future = Box::pin(future); let waker = Waker::from(Arc::new(ThreadWake(std::thread::current()))); let mut context = Context::from_waker(&waker); loop {{ match future.as_mut().poll(&mut context) {{ Poll::Ready(value) => return value, Poll::Pending => std::thread::park(), }} }} }}\nfn main() {{ {main} }}\n"
+                "use std::future::Future;\nuse std::sync::Arc;\nuse std::task::{{Context, Poll, Wake, Waker}};\n{ASYNC_OPEN_REPORT_TYPES}\n{signature} {{\n{body}\n}}\nstruct ThreadWake(std::thread::Thread);\nimpl Wake for ThreadWake {{ fn wake(self: Arc<Self>) {{ self.0.unpark(); }} fn wake_by_ref(self: &Arc<Self>) {{ self.0.unpark(); }} }}\nfn block_on<T>(future: impl Future<Output = T>) -> T {{ let mut future = Box::pin(future); let waker = Waker::from(Arc::new(ThreadWake(std::thread::current()))); let mut context = Context::from_waker(&waker); loop {{ match future.as_mut().poll(&mut context) {{ Poll::Ready(value) => return value, Poll::Pending => std::thread::park(), }} }} }}\nfn main() {{ {main} }}\n"
             );
             let project = workspace.path().join(format!("async-{name}-open-failure-{language_index}-{example_index}"));
             fs::create_dir_all(project.join("src")).expect("consumer source directory is created");
@@ -1054,12 +1056,12 @@ fn test_documented_async_walker_preserves_dual_failures_and_recovery() {
                 &format!("PathBuf::from({:?})", directory.to_string_lossy()),
             )
             .replace(
-                "let walk_result:",
-                "let walk_fault = qubit_local_files::test_support::install_test_fault_shared(\"walker-entry\").unwrap();\nlet walk_result:",
+                "let traversal:",
+                "let walk_fault = qubit_local_files::test_support::install_test_fault_shared(\"walker-entry\").unwrap();\nlet traversal:",
             )
             .replace(
-                "let close_result = walker.close().await;",
-                "drop(walk_fault);\nlet close_fault = qubit_local_files::test_support::install_test_fault_shared(\"walker-cleanup-panic\").unwrap();\nlet close_result = walker.close().await;\ndrop(close_fault);",
+                "let close = walker.close().await;",
+                "drop(walk_fault);\nlet close_fault = qubit_local_files::test_support::install_test_fault_shared(\"walker-cleanup-panic\").unwrap();\nlet close = walker.close().await;\ndrop(close_fault);",
             );
         assert!(
             code.contains("settlement.recoveries.to_vec()"),
@@ -1074,8 +1076,16 @@ fn test_documented_async_walker_preserves_dual_failures_and_recovery() {
             "{language} walker guidance exposes the T3 cleanup retry"
         );
         assert!(
-            code.contains("diagnostics") && code.contains("settlement.recoveries.to_vec()"),
-            "{language} walker returns close diagnostics with recovery ownership"
+            code.contains("attempt.wait_async().await"),
+            "{language} walker observes the same recovery attempt asynchronously"
+        );
+        assert!(
+            code.contains("let close = walker.close().await") && code.contains("AsyncOpenReport { outcome, close"),
+            "{language} walker preserves its initial close diagnostic independently of retry"
+        );
+        assert!(
+            code.contains("traversal") && code.contains("close") && code.contains("settlement.recoveries.to_vec()"),
+            "{language} walker returns typed traversal and close diagnostics with recovery ownership"
         );
 
         let project = workspace.path().join(format!("async-walker-failure-consumer-{index}"));
@@ -1090,11 +1100,13 @@ fn test_documented_async_walker_preserves_dual_failures_and_recovery() {
         fs::write(project.join("Cargo.lock"), &consumer_lock).expect("reviewed consumer lock is written");
 
         let mut source = String::from(
-            "use std::future::Future;\nuse std::sync::Arc;\nuse std::task::{Context, Poll, Wake, Waker};\n\nasync fn example() -> Result<(Vec<String>, Vec<qubit_operation::RecoveryHandle>), Box<dyn std::error::Error>> {\n",
+            "use std::future::Future;\nuse std::sync::Arc;\nuse std::task::{Context, Poll, Wake, Waker};\n",
         );
+        source.push_str(ASYNC_OPEN_REPORT_TYPES);
+        source.push_str("\nasync fn example() -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, qubit_local_files::LocalResult<()>>, Box<dyn std::error::Error>> {\n");
         source.push_str(&code);
         source.push_str(
-            "\n}\nstruct ThreadWake(std::thread::Thread);\nimpl Wake for ThreadWake {\n    fn wake(self: Arc<Self>) { self.0.unpark(); }\n    fn wake_by_ref(self: &Arc<Self>) { self.0.unpark(); }\n}\nfn block_on<T>(future: impl Future<Output = T>) -> T {\n    let mut future = Box::pin(future);\n    let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));\n    let mut context = Context::from_waker(&waker);\n    loop {\n        match future.as_mut().poll(&mut context) {\n            Poll::Ready(value) => return value,\n            Poll::Pending => std::thread::park(),\n        }\n    }\n}\nfn main() {\n    let (diagnostics, recoveries) = block_on(example()).expect(\"the documented flow returns diagnostics\");\n    assert_eq!(diagnostics.len(), 3, \"traversal, close, and observer errors remain visible\");\n    assert!(diagnostics[0].contains(\"injected walker directory entry failure\"), \"{diagnostics:?}\");\n    assert!(diagnostics[1].contains(\"Unconfirmed: local walker cleanup task panicked\"), \"{diagnostics:?}\");\n    assert_eq!(diagnostics[1], diagnostics[2], \"the observer sees the same close result\");\n    assert_eq!(recoveries.len(), 1, \"settlement retains the failed walker owner\");\n}\n",
+            "\n}\nstruct ThreadWake(std::thread::Thread);\nimpl Wake for ThreadWake {\n    fn wake(self: Arc<Self>) { self.0.unpark(); }\n    fn wake_by_ref(self: &Arc<Self>) { self.0.unpark(); }\n}\nfn block_on<T>(future: impl Future<Output = T>) -> T {\n    let mut future = Box::pin(future);\n    let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));\n    let mut context = Context::from_waker(&waker);\n    loop {\n        match future.as_mut().poll(&mut context) {\n            Poll::Ready(value) => return value,\n            Poll::Pending => std::thread::park(),\n        }\n    }\n}\nfn main() {\n    let report = block_on(example()).expect(\"the documented flow returns settlement\");\n    let traversal = report.traversal.expect(\"walker was acquired\").expect_err(\"injected traversal failure\").to_string();\n    let close = report.close.expect(\"walker close was attempted\").expect_err(\"injected cleanup failure\").to_string();\n    let observer = report.observer.expect(\"close observer was acquired\").expect_err(\"observer sees close failure\").to_string();\n    assert!(traversal.contains(\"injected walker directory entry failure\"), \"{traversal:?}\");\n    assert!(close.contains(\"Unconfirmed: local walker cleanup task panicked\"), \"{close:?}\");\n    assert_eq!(close, observer, \"the observer sees the same close result\");\n    assert_eq!(report.recoveries.len(), 1, \"settlement retains the failed walker owner\");\n    let settlement_id = report.settlement.recoveries[0].id();\n    let handed_off = report.recoveries.into_iter().next().expect(\"recovery handle is handed to the caller\");\n    assert_eq!(handed_off.id(), settlement_id, \"the handed-off handle retains settlement recovery identity\");\n}\n",
         );
         fs::write(project.join("src/main.rs"), source).expect("consumer source is written");
 
