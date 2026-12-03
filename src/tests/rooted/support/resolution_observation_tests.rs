@@ -83,6 +83,10 @@ pub(crate) enum DeadlineBoundary {
     HostCopyDirectoryBeforeCreate,
     ObservedReaderBeforeContentResolution,
     ObservedReaderAfterMetadataBeforeContentOpen,
+    DirectoryBindingBeforeInitialClone,
+    DirectoryBindingBeforeInheritanceMerge,
+    DirectoryBindingBeforeParentObservation,
+    DirectoryBindingBeforeReturn,
 }
 
 pub(crate) fn resolution_now(deadline: Option<Instant>) -> Instant {
