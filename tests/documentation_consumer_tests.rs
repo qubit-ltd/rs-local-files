@@ -1074,6 +1074,15 @@ fn test_documented_async_walker_preserves_dual_failures_and_recovery() {
             "{language} walker guidance exposes the T3 cleanup retry"
         );
         assert!(
+            code.contains("attempt.wait_async().await"),
+            "{language} walker observes the same recovery attempt asynchronously"
+        );
+        assert!(
+            (code.contains("walker operation diagnostic") || code.contains("walker 操作诊断"))
+                && code.contains("close_result"),
+            "{language} walker preserves its initial close diagnostic independently of retry"
+        );
+        assert!(
             code.contains("diagnostics") && code.contains("settlement.recoveries.to_vec()"),
             "{language} walker returns close diagnostics with recovery ownership"
         );

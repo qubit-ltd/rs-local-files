@@ -328,7 +328,10 @@ for diagnostic in &diagnostics {
 }
 for recovery in settlement.recoveries.iter() {
     match recovery.try_retry() {
-        Ok(attempt) => eprintln!("walker 清理重试：{:?}", attempt.wait()?.recovery.phase),
+        Ok(attempt) => {
+            let retry_report = attempt.wait_async().await;
+            eprintln!("walker 清理重试：{:?}", retry_report.recovery.phase);
+        }
         Err(error) => eprintln!("walker 清理责任仍保留，之后可重试：{error}"),
     }
 }
