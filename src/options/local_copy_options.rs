@@ -303,10 +303,11 @@ impl LocalCopyOptions {
         self.with_source_mode(LocalCopySourceMode::Tree)
     }
 
-    /// Allows missing target parent directories to be created immediately
-    /// before publication. The exact ordering relative to source opening and
-    /// copying depends on the Host or Rooted backend and the copied entry kind.
-    /// This is a namespace side effect even when the requested target is still
+    /// Allows missing target parent directories to be created before
+    /// publication. Host and Rooted file, link, and tree copies may create
+    /// them before later fallible work; the exact order relative to source
+    /// opening and copying depends on the backend and copied entry kind. This
+    /// is a namespace side effect even when the requested target is still
     /// absent.
     ///
     /// A later copy failure does not automatically remove directories created
