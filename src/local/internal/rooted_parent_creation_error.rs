@@ -52,12 +52,26 @@ impl RootedParentCreationError {
 }
 
 impl std::fmt::Display for RootedParentCreationError {
+    /// Formats the wrapped operating-system error without exposing marker details.
+    ///
+    /// # Parameters
+    ///
+    /// * `formatter` is the destination for the error's display text.
+    ///
+    /// # Returns
+    ///
+    /// The result of formatting the wrapped source error.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.source.fmt(formatter)
     }
 }
 
 impl std::error::Error for RootedParentCreationError {
+    /// Exposes the wrapped I/O error to standard error-chain traversal.
+    ///
+    /// # Returns
+    ///
+    /// `Some` with the original source error, preserving its native cause.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(&self.source)
     }

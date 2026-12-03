@@ -18,40 +18,25 @@ use super::io_result_context::with_path_context;
 use super::path_operations::add_path_context;
 use super::rooted_file_io::rooted_type_error;
 
-/// Normalizes the native result of creating a rooted directory component.
+/// Normalizes one `mkdirat` result and reports whether this call created the
+/// directory entry.
 ///
-/// This function must be called immediately after `mkdirat` so it captures the
-/// matching operating-system error before any other syscall can replace it.
-///
-/// # Parameters
-///
-/// * `result` - The raw return value from `mkdirat`.
-/// * `diagnostic_path` - The path attached to a creation error.
-///
-/// # Returns
-///
-/// `Ok(())` after successful creation or an `AlreadyExists` race.
-///
-/// # Errors
-///
-/// Returns a contextual operating-system error for any other negative result.
-/// Normalizes `mkdirat` outcomes while retaining the operation's creation fact.
-///
-/// A successful syscall reports `true`; an `EEXIST` race reports `false` after
-/// confirming the existing entry is a directory.
+/// Capture the native error immediately after the syscall because another
+/// syscall could replace it. An `EEXIST` result is reported as not created;
+/// the caller validates the existing entry during handle-relative traversal.
 ///
 /// # Parameters
 ///
-/// * `result` is the native `mkdirat` result.
+/// * `result` is the raw return value from `mkdirat`.
 /// * `diagnostic_path` identifies the entry for contextual errors.
 ///
 /// # Returns
 ///
-/// Whether this call created the directory.
+/// `Ok(true)` if this call created the entry, or `Ok(false)` for `EEXIST`.
 ///
 /// # Errors
 ///
-/// Returns the native error unless `EEXIST` names a valid directory.
+/// Returns a path-contextualized native error for failures other than `EEXIST`.
 pub(super) fn normalize_mkdirat_result(
     result: libc::c_int,
     diagnostic_path: &Path,
