@@ -16,6 +16,7 @@ use std::path::Path;
 
 use super::super::directory_identity::DirectoryIdentity;
 use crate::LocalSymlinkPolicy;
+use crate::local::CopyBudget;
 
 /// Inspects a source directory before recursive copy enters it.
 ///
@@ -37,15 +38,18 @@ pub(super) fn inspect_copy_source_directory(
     src: &Path,
     symlink_policy: LocalSymlinkPolicy,
     destination_root: &Path,
+    budget: &CopyBudget,
 ) -> Result<(fs::Metadata, DirectoryIdentity)> {
-    let source_metadata = metadata_for_copy_source(src, symlink_policy)?;
+    let source_metadata = metadata_for_copy_source(src, symlink_policy, budget)?;
     if !source_metadata.is_dir() {
         return Err(Error::new(
             ErrorKind::InvalidInput,
             format!("source is not a directory: {}", src.display()),
         ));
     }
-    let canonical_source = fs::canonicalize(src)?;
+    let canonical_result = fs::canonicalize(src);
+    budget.check_deadline()?;
+    let canonical_source = canonical_result?;
     reject_destination_overlap(src, &canonical_source, destination_root)?;
     let source_identity = DirectoryIdentity::from_metadata(&source_metadata, &canonical_source);
     Ok((source_metadata, source_identity))
@@ -57,6 +61,7 @@ pub(super) fn inspect_copy_source_directory(
 ///
 /// * `path` - Source path to inspect.
 /// * `symlink_policy` - Symbolic-link policy used while inspecting the source.
+/// * `budget` - Shared deadline checked after each native metadata probe.
 ///
 /// # Returns
 ///
@@ -66,11 +71,19 @@ pub(super) fn inspect_copy_source_directory(
 ///
 /// Returns an I/O error when metadata cannot be loaded, or `Unsupported` when
 /// a symbolic link is forbidden.
-pub(super) fn metadata_for_copy_source(path: &Path, symlink_policy: LocalSymlinkPolicy) -> Result<fs::Metadata> {
-    let metadata = fs::symlink_metadata(path)?;
+pub(super) fn metadata_for_copy_source(
+    path: &Path,
+    symlink_policy: LocalSymlinkPolicy,
+    budget: &CopyBudget,
+) -> Result<fs::Metadata> {
+    let result = fs::symlink_metadata(path);
+    budget.check_deadline()?;
+    let metadata = result?;
     if metadata.file_type().is_symlink() {
         if symlink_policy.follows() {
-            fs::metadata(path)
+            let result = fs::metadata(path);
+            budget.check_deadline()?;
+            result
         } else {
             Err(Error::new(
                 ErrorKind::Unsupported,
@@ -108,7 +121,11 @@ pub(super) fn is_real_directory(metadata: &fs::Metadata) -> bool {
 /// # Errors
 ///
 /// Returns `InvalidInput` when the source and destination directories overlap.
-fn reject_destination_overlap(src: &Path, canonical_source: &Path, destination: &Path) -> Result<()> {
+fn reject_destination_overlap(
+    src: &Path,
+    canonical_source: &Path,
+    destination: &Path,
+) -> Result<()> {
     if destination.starts_with(canonical_source) || canonical_source.starts_with(destination) {
         return Err(Error::new(
             ErrorKind::InvalidInput,
@@ -130,6 +147,7 @@ mod error_contract_tests {
     use super::inspect_copy_source_directory;
     use super::metadata_for_copy_source;
     use crate::LocalSymlinkPolicy;
+    use crate::local::CopyBudget;
 
     #[test]
     fn test_source_inspection_rejects_files_and_overlapping_destinations() {
@@ -137,15 +155,26 @@ mod error_contract_tests {
         let file = fixture.path().join("file");
         fs::write(&file, b"source").expect("file");
         let outside = fixture.path().join("outside");
-        let error = inspect_copy_source_directory(&file, LocalSymlinkPolicy::Reject, &outside)
-            .expect_err("file is not a directory");
+        let budget = CopyBudget::new(crate::LocalCopyDirOptions::default());
+        let error =
+            inspect_copy_source_directory(&file, LocalSymlinkPolicy::Reject, &outside, &budget)
+                .expect_err("file is not a directory");
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
         let canonical = fs::canonicalize(fixture.path()).expect("canonical fixture");
         for destination in [canonical.clone(), canonical.join("child")] {
-            let error = inspect_copy_source_directory(fixture.path(), LocalSymlinkPolicy::Reject, &destination)
-                .expect_err("source may not contain destination");
+            let error = inspect_copy_source_directory(
+                fixture.path(),
+                LocalSymlinkPolicy::Reject,
+                &destination,
+                &budget,
+            )
+            .expect_err("source may not contain destination");
             assert_eq!(error.kind(), ErrorKind::InvalidInput);
-            assert!(error.to_string().contains("destination must not be inside source"));
+            assert!(
+                error
+                    .to_string()
+                    .contains("destination must not be inside source")
+            );
         }
     }
 
@@ -154,10 +183,13 @@ mod error_contract_tests {
         let fixture = tempfile::tempdir().expect("fixture");
         let link = fixture.path().join("link");
         std::os::unix::fs::symlink("missing", &link).expect("dangling link");
-        let rejected = metadata_for_copy_source(&link, LocalSymlinkPolicy::Reject).expect_err("link rejected");
+        let budget = CopyBudget::new(crate::LocalCopyDirOptions::default());
+        let rejected = metadata_for_copy_source(&link, LocalSymlinkPolicy::Reject, &budget)
+            .expect_err("link rejected");
         assert_eq!(rejected.kind(), ErrorKind::Unsupported);
-        let followed = metadata_for_copy_source(&link, LocalSymlinkPolicy::FollowAcrossScope)
-            .expect_err("dangling target missing");
+        let followed =
+            metadata_for_copy_source(&link, LocalSymlinkPolicy::FollowAcrossScope, &budget)
+                .expect_err("dangling target missing");
         assert_eq!(followed.kind(), ErrorKind::NotFound);
     }
 }

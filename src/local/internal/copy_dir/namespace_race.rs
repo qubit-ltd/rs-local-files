@@ -14,6 +14,7 @@ use std::io::Result;
 use std::path::Path;
 
 use super::source::is_real_directory;
+use crate::local::CopyBudget;
 #[cfg(feature = "test-support")]
 use crate::local::internal::test_support;
 
@@ -39,14 +40,21 @@ use crate::local::internal::test_support;
 ///
 /// Returns the creation error when the failure was not `AlreadyExists`, the
 /// racing entry cannot be inspected, or that entry is not a real directory.
-pub(super) fn reconcile_directory_creation<I>(dst: &Path, result: Result<()>, inspect: I) -> Result<bool>
+pub(super) fn reconcile_directory_creation<I>(
+    dst: &Path,
+    result: Result<()>,
+    budget: &CopyBudget,
+    inspect: I,
+) -> Result<bool>
 where
     I: FnOnce(&Path) -> Result<fs::Metadata>,
 {
     match result {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            let metadata = inspect(dst)?;
+            let metadata = inspect(dst);
+            budget.check_deadline()?;
+            let metadata = metadata?;
             if is_real_directory(&metadata) && !test_non_directory_race_enabled() {
                 Ok(false)
             } else {
@@ -83,9 +91,13 @@ fn test_non_directory_race_enabled() -> bool {
 /// # Errors
 ///
 /// Returns metadata errors other than `NotFound`.
-pub(super) fn removable_non_directory_metadata(result: Result<fs::Metadata>) -> Result<Option<fs::Metadata>> {
+pub(super) fn removable_non_directory_metadata(
+    result: Result<fs::Metadata>,
+) -> Result<Option<fs::Metadata>> {
     match result {
-        Ok(metadata) if is_real_directory(&metadata) || test_removal_directory_race_enabled() => Ok(None),
+        Ok(metadata) if is_real_directory(&metadata) || test_removal_directory_race_enabled() => {
+            Ok(None)
+        }
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),

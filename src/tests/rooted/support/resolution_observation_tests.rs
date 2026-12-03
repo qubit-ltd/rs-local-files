@@ -89,7 +89,12 @@ pub(crate) enum DeadlineBoundary {
     HostListPathResolved,
     HostCopyDirectoryDestinationInspected,
     HostCopyDirectoryDestinationReinspected,
+    HostCopyDirectoryRaceReinspected,
     HostCopyDirectoryBeforeCreate,
+    HostCopyDestinationMetadataProbed,
+    HostCopyTargetKindInspected,
+    HostCopyReadDirectoryProbed,
+    HostTreeEntryIdentityInspected,
     CopyTreeEntryRead,
     ObservedReaderBeforeContentResolution,
     ObservedReaderAfterMetadataBeforeContentOpen,
@@ -101,7 +106,11 @@ pub(crate) enum DeadlineBoundary {
 
 pub(crate) fn resolution_now(deadline: Option<Instant>) -> Instant {
     DEADLINE_CHECKS.set(DEADLINE_CHECKS.get() + 1);
-    if FORCED_EXPIRED.get() || EXPIRE_AFTER.get().is_some_and(|limit| DEADLINE_CHECKS.get() > limit) {
+    if FORCED_EXPIRED.get()
+        || EXPIRE_AFTER
+            .get()
+            .is_some_and(|limit| DEADLINE_CHECKS.get() > limit)
+    {
         deadline.unwrap_or_else(Instant::now)
     } else {
         Instant::now()
