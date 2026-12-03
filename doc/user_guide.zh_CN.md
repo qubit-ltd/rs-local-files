@@ -52,80 +52,84 @@ qubit-operation = "^0.3"
 
 ```rust,no_run
 # #[cfg(feature = "async")]
-# async fn example() -> Result<Vec<qubit_operation::RecoveryHandle>, Box<dyn std::error::Error>> {
+# #[derive(Debug)]
+# enum OpenOutcome<E> {
+#     Succeeded,
+#     Failed(E),
+#     ChildFailed(qubit_operation::ChildFailureSummary),
+#     Panicked(qubit_operation::PanicSummary),
+#     Stopped(qubit_operation::StopReport),
+#     ExecutionFailed(qubit_operation::ExecutionFailure),
+# }
+# struct AsyncOpenReport<E, C> {
+#     outcome: OpenOutcome<E>,
+#     close: Option<C>,
+#     traversal: Option<qubit_local_files::LocalResult<()>>,
+#     observer: Option<qubit_local_files::LocalResult<()>>,
+#     settlement: std::sync::Arc<qubit_operation::SettlementReport>,
+#     recoveries: Vec<qubit_operation::RecoveryHandle>,
+# }
+# async fn example() -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, std::io::Result<()>>, Box<dyn std::error::Error>> {
 // BEGIN executable async reader example
 use std::path::PathBuf;
-use qubit_local_files::{
-    AsyncLocalFileSystem, LocalExecutionConfig, LocalIoExecutor,
-};
+use qubit_local_files::{AsyncLocalFileSystem, LocalExecutionConfig, LocalIoExecutor};
 use qubit_local_files::options::LocalReadOptions;
 use qubit_operation::{ManagerOptions, OperationManager, OperationOptions, OperationOutcome};
 
 let manager = OperationManager::new(ManagerOptions::default())?;
 let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())?;
 let filesystem = AsyncLocalFileSystem::host(executor).await?;
-let mut opening = filesystem.submit_open_reader(
+let opening = filesystem.submit_open_reader(
     &manager,
     OperationOptions::default(),
     PathBuf::from("input.txt"),
     LocalReadOptions::default(),
 )?;
 let mut opening = opening.into_async();
-let mut reader = match opening.wait_outcome().await? {
-    OperationOutcome::Succeeded(reader) => reader,
-    OperationOutcome::Failed(error) => {
-        let settlement = opening.wait_settlement().await;
-        eprintln!("原生 reader 打开错误：{error}");
-        for failure in settlement.cleanup_failures.iter() {
-            eprintln!("reader 清理诊断：{failure:?}");
-        }
-        for recovery in settlement.recoveries.iter() {
-            eprintln!("reader 恢复 owner 仍被保留：{recovery:?}");
-        }
-        return Ok(settlement.recoveries.to_vec());
-    }
-    OperationOutcome::Stopped(report) => {
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() {
-            eprintln!("reader 清理诊断：{failure:?}");
-        }
-        for recovery in settlement.recoveries.iter() {
-            eprintln!("reader 恢复 owner 仍被保留：{recovery:?}");
-        }
-        eprintln!("reader 打开已停止：{report:?}");
-        return Ok(settlement.recoveries.to_vec());
-    }
-    OperationOutcome::ExecutionFailed(failure) => {
-        let settlement = opening.wait_settlement().await;
-        eprintln!("操作执行失败：{failure:?}");
-        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement 诊断：{cleanup:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("恢复 owner 仍被保留：{recovery:?}"); }
-        return Err(std::io::Error::other(format!("操作执行失败：{failure:?}")).into());
-    }
-    _ => return Err(std::io::Error::other("reader 打开未返回 reader").into()),
+let (outcome, reader) = match opening.wait_outcome().await? {
+    OperationOutcome::Succeeded(reader) => (OpenOutcome::Succeeded, Some(reader)),
+    OperationOutcome::Failed(error) => (OpenOutcome::Failed(error), None),
+    OperationOutcome::ChildFailed(failure) => (OpenOutcome::ChildFailed(failure), None),
+    OperationOutcome::Panicked(panic) => (OpenOutcome::Panicked(panic), None),
+    OperationOutcome::Stopped(report) => (OpenOutcome::Stopped(report), None),
+    OperationOutcome::ExecutionFailed(failure) => (OpenOutcome::ExecutionFailed(failure), None),
 };
-let close_result = reader.close().await;
-drop(reader);
+let close = if let Some(mut reader) = reader {
+    Some(reader.close().await)
+} else {
+    None
+};
 let settlement = opening.wait_settlement().await;
-if let Err(error) = close_result {
-    eprintln!("reader 关闭诊断：{error}");
-}
-for failure in settlement.cleanup_failures.iter() {
-    eprintln!("reader settlement 诊断：{failure:?}");
-}
-for recovery in settlement.recoveries.iter() {
-    eprintln!("reader 恢复 owner 仍被保留：{recovery:?}");
-}
-Ok(settlement.recoveries.to_vec())
+let recoveries = settlement.recoveries.to_vec();
+Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async reader example
 # }
 ```
 
-打开失败时，应记录原生错误，并等待 settlement。恢复 handle 应与打开诊断分开交给调用方：
+返回报告会把类型化 open outcome、适用的关闭结果、settlement 和恢复 handle 副本放在一起。
+若缺失输入意外成功打开，仍会关闭已取得的 reader，并走相同 settlement 收尾路径。
+executor 失败会保留为 `ExecutionFailure`，不会降为字符串。提交被拒绝时则直接返回，不会构造操作报告。
 
 ```rust,no_run
 # #[cfg(feature = "async")]
-# async fn example() -> Result<Vec<qubit_operation::RecoveryHandle>, Box<dyn std::error::Error>> {
+# #[derive(Debug)]
+# enum OpenOutcome<E> {
+#     Succeeded,
+#     Failed(E),
+#     ChildFailed(qubit_operation::ChildFailureSummary),
+#     Panicked(qubit_operation::PanicSummary),
+#     Stopped(qubit_operation::StopReport),
+#     ExecutionFailed(qubit_operation::ExecutionFailure),
+# }
+# struct AsyncOpenReport<E, C> {
+#     outcome: OpenOutcome<E>,
+#     close: Option<C>,
+#     traversal: Option<qubit_local_files::LocalResult<()>>,
+#     observer: Option<qubit_local_files::LocalResult<()>>,
+#     settlement: std::sync::Arc<qubit_operation::SettlementReport>,
+#     recoveries: Vec<qubit_operation::RecoveryHandle>,
+# }
+# async fn example() -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, std::io::Result<()>>, Box<dyn std::error::Error>> {
 // BEGIN executable async reader failure example
 use std::path::PathBuf;
 use qubit_local_files::{AsyncLocalFileSystem, LocalExecutionConfig, LocalIoExecutor};
@@ -135,64 +139,29 @@ use qubit_operation::{ManagerOptions, OperationManager, OperationOptions, Operat
 let manager = OperationManager::new(ManagerOptions::default())?;
 let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())?;
 let filesystem = AsyncLocalFileSystem::host(executor).await?;
-let mut opening = filesystem.submit_open_reader(
+let opening = filesystem.submit_open_reader(
     &manager,
     OperationOptions::default(),
     PathBuf::from("missing-input.txt"),
     LocalReadOptions::default(),
-)?.into_async();
-let recoveries = match opening.wait_outcome().await? {
-    OperationOutcome::Failed(error) => {
-        let settlement = opening.wait_settlement().await;
-        eprintln!("原生 reader 打开错误：{error}");
-        for failure in settlement.cleanup_failures.iter() {
-            eprintln!("reader settlement 诊断：{failure:?}");
-        }
-        for recovery in settlement.recoveries.iter() {
-            eprintln!("reader 恢复 owner 仍被保留：{recovery:?}");
-        }
-        settlement.recoveries.to_vec()
-    }
-    OperationOutcome::Succeeded(mut reader) => {
-        let close_result = reader.close().await;
-        drop(reader);
-        let settlement = opening.wait_settlement().await;
-        if let Err(error) = close_result {
-            eprintln!("reader 关闭诊断：{error}");
-        }
-        for failure in settlement.cleanup_failures.iter() {
-            eprintln!("reader settlement 诊断：{failure:?}");
-        }
-        for recovery in settlement.recoveries.iter() {
-            eprintln!("reader 恢复 owner 仍被保留：{recovery:?}");
-        }
-        return Err(std::io::Error::other("预期输入文件不存在").into());
-    }
-    OperationOutcome::Stopped(report) => {
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() {
-            eprintln!("reader 清理诊断：{failure:?}");
-        }
-        for recovery in settlement.recoveries.iter() {
-            eprintln!("reader 恢复 owner 仍被保留：{recovery:?}");
-        }
-        return Err(std::io::Error::other(format!("reader 打开已停止：{report:?}")).into());
-    }
-    OperationOutcome::ExecutionFailed(failure) => {
-        let settlement = opening.wait_settlement().await;
-        eprintln!("操作执行失败：{failure:?}");
-        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement 诊断：{cleanup:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("恢复 owner 仍被保留：{recovery:?}"); }
-        return Err(std::io::Error::other(format!("操作执行失败：{failure:?}")).into());
-    }
-    other => {
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("reader settlement 诊断：{failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("reader 恢复 owner 仍被保留：{recovery:?}"); }
-        return Err(std::io::Error::other("reader 打开未返回 reader").into());
-    },
+)?;
+let mut opening = opening.into_async();
+let (outcome, reader) = match opening.wait_outcome().await? {
+    OperationOutcome::Succeeded(reader) => (OpenOutcome::Succeeded, Some(reader)),
+    OperationOutcome::Failed(error) => (OpenOutcome::Failed(error), None),
+    OperationOutcome::ChildFailed(failure) => (OpenOutcome::ChildFailed(failure), None),
+    OperationOutcome::Panicked(panic) => (OpenOutcome::Panicked(panic), None),
+    OperationOutcome::Stopped(report) => (OpenOutcome::Stopped(report), None),
+    OperationOutcome::ExecutionFailed(failure) => (OpenOutcome::ExecutionFailed(failure), None),
 };
-Ok(recoveries)
+let close = if let Some(mut reader) = reader {
+    Some(reader.close().await)
+} else {
+    None
+};
+let settlement = opening.wait_settlement().await;
+let recoveries = settlement.recoveries.to_vec();
+Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async reader failure example
 # }
 ```
@@ -259,7 +228,24 @@ settlement 会保留 `RecoveryHandle`；处理好失败原因后，可通过 `tr
 
 ```rust,no_run
 # #[cfg(feature = "async")]
-# async fn example() -> Result<(Vec<String>, Vec<qubit_operation::RecoveryHandle>), Box<dyn std::error::Error>> {
+# #[derive(Debug)]
+# enum OpenOutcome<E> {
+#     Succeeded,
+#     Failed(E),
+#     ChildFailed(qubit_operation::ChildFailureSummary),
+#     Panicked(qubit_operation::PanicSummary),
+#     Stopped(qubit_operation::StopReport),
+#     ExecutionFailed(qubit_operation::ExecutionFailure),
+# }
+# struct AsyncOpenReport<E, C> {
+#     outcome: OpenOutcome<E>,
+#     close: Option<C>,
+#     traversal: Option<qubit_local_files::LocalResult<()>>,
+#     observer: Option<qubit_local_files::LocalResult<()>>,
+#     settlement: std::sync::Arc<qubit_operation::SettlementReport>,
+#     recoveries: Vec<qubit_operation::RecoveryHandle>,
+# }
+# async fn example() -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, qubit_local_files::LocalResult<()>>, Box<dyn std::error::Error>> {
 // BEGIN executable async walker recovery example
 use std::path::PathBuf;
 use qubit_local_files::{AsyncLocalFileSystem, LocalExecutionConfig, LocalIoExecutor};
@@ -269,73 +255,51 @@ use qubit_operation::{ManagerOptions, OperationManager, OperationOptions, Operat
 let manager = OperationManager::new(ManagerOptions::default())?;
 let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())?;
 let filesystem = AsyncLocalFileSystem::host(executor).await?;
-let mut opening = filesystem.submit_open_walker(
+let opening = filesystem.submit_open_walker(
     &manager,
     OperationOptions::default(),
     PathBuf::from("."),
     LocalListOptions::default(),
-)?.into_async();
-let mut walker = match opening.wait_outcome().await? {
-    OperationOutcome::Succeeded(walker) => walker,
-    OperationOutcome::Failed(error) => {
-        eprintln!("walker typed open error: {error}");
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
-        return Err(error.into());
-    }
-    OperationOutcome::Stopped(report) => {
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
-        return Err(std::io::Error::other(format!("walker open stopped: {report:?}")).into());
-    }
-    OperationOutcome::ExecutionFailed(failure) => {
-        let settlement = opening.wait_settlement().await;
-        eprintln!("操作执行失败：{failure:?}");
-        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement 诊断：{cleanup:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("恢复 owner 仍被保留：{recovery:?}"); }
-        return Err(std::io::Error::other(format!("操作执行失败：{failure:?}")).into());
-    }
-    other => {
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
-        return Err(std::io::Error::other("walker open returned a non-walker outcome").into());
-    },
+)?;
+let mut opening = opening.into_async();
+let (outcome, walker) = match opening.wait_outcome().await? {
+    OperationOutcome::Succeeded(walker) => (OpenOutcome::Succeeded, Some(walker)),
+    OperationOutcome::Failed(error) => (OpenOutcome::Failed(error), None),
+    OperationOutcome::ChildFailed(failure) => (OpenOutcome::ChildFailed(failure), None),
+    OperationOutcome::Panicked(panic) => (OpenOutcome::Panicked(panic), None),
+    OperationOutcome::Stopped(report) => (OpenOutcome::Stopped(report), None),
+    OperationOutcome::ExecutionFailed(failure) => (OpenOutcome::ExecutionFailed(failure), None),
 };
-let observer = walker.close_observer();
-let walk_result: qubit_local_files::LocalResult<()> = async {
-    while let Some(batch) = walker.next_batch().await? {
-        for path in batch {
-            println!("{}", path.display());
+let (traversal, close, observer_result) = if let Some(mut walker) = walker {
+    let observer = walker.close_observer();
+    let traversal: qubit_local_files::LocalResult<()> = async {
+        while let Some(batch) = walker.next_batch().await? {
+            for path in batch {
+                println!("{}", path.display());
+            }
         }
-    }
-    Ok(())
-}.await;
-let close_result = walker.close().await;
-let observer_result = observer.wait_closed().await;
-drop(observer);
-drop(walker);
+        Ok(())
+    }.await;
+    let close = walker.close().await;
+    let observer_result = observer.wait_closed().await;
+    drop(observer);
+    drop(walker);
+    (Some(traversal), Some(close), Some(observer_result))
+} else {
+    (None, None, None)
+};
 let settlement = opening.wait_settlement().await;
-let diagnostics = [walk_result, close_result, observer_result]
-    .into_iter()
-    .filter_map(Result::err)
-    .map(|error| error.to_string())
-    .collect::<Vec<_>>();
-for diagnostic in &diagnostics {
-    eprintln!("walker 操作诊断：{diagnostic}");
-}
 for recovery in settlement.recoveries.iter() {
     match recovery.try_retry() {
         Ok(attempt) => {
             let retry_report = attempt.wait_async().await;
-            eprintln!("walker 清理重试：{:?}", retry_report.recovery.phase);
+            eprintln!("walker cleanup retry: {:?}", retry_report.recovery.phase);
         }
-        Err(error) => eprintln!("walker 清理责任仍保留，之后可重试：{error}"),
+        Err(error) => eprintln!("walker cleanup remains owned for later retry: {error}"),
     }
 }
-Ok((diagnostics, settlement.recoveries.to_vec()))
+let recoveries = settlement.recoveries.to_vec();
+Ok(AsyncOpenReport { outcome, close, traversal, observer: observer_result, settlement, recoveries })
 // END executable async walker recovery example
 # }
 ```
@@ -433,56 +397,58 @@ if write_error.is_some() || commit_result.as_ref().is_some_and(Result::is_err) |
 
 ```rust,no_run
 # #[cfg(feature = "async")]
+# #[derive(Debug)]
+# enum OpenOutcome<E> {
+#     Succeeded,
+#     Failed(E),
+#     ChildFailed(qubit_operation::ChildFailureSummary),
+#     Panicked(qubit_operation::PanicSummary),
+#     Stopped(qubit_operation::StopReport),
+#     ExecutionFailed(qubit_operation::ExecutionFailure),
+# }
+# struct AsyncOpenReport<E, C> {
+#     outcome: OpenOutcome<E>,
+#     close: Option<C>,
+#     traversal: Option<qubit_local_files::LocalResult<()>>,
+#     observer: Option<qubit_local_files::LocalResult<()>>,
+#     settlement: std::sync::Arc<qubit_operation::SettlementReport>,
+#     recoveries: Vec<qubit_operation::RecoveryHandle>,
+# }
 # async fn example(
 #     filesystem: &qubit_local_files::operation::AsyncLocalFileSystem,
 #     manager: &qubit_operation::OperationManager,
-# ) -> Result<(std::io::Result<()>, std::sync::Arc<qubit_operation::SettlementReport>), Box<dyn std::error::Error>> {
+# ) -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, std::io::Result<()>>, Box<dyn std::error::Error>> {
 use std::path::PathBuf;
 use qubit_local_files::options::{LocalWriteMode, LocalWriteOptions};
 use qubit_operation::{OperationOptions, OperationOutcome};
 
-let opening = filesystem.submit_open_writer(
+let (opening, fact_observer) = filesystem.submit_open_writer(
     manager,
     OperationOptions::default(),
     PathBuf::from("output.txt"),
     LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
-)?.0;
+)?;
 let mut opening = opening.into_async();
 // BEGIN executable async writer open example
-let outcome = opening.wait_outcome().await?;
-let mut writer = match outcome {
-    OperationOutcome::Succeeded(writer) => writer,
-    OperationOutcome::Failed(error) => {
-        eprintln!("typed writer open error: {error}");
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
-        return Err(error.into());
-    }
-    OperationOutcome::Stopped(report) => {
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
-        return Err(std::io::Error::other(format!("writer open stopped: {report:?}")).into());
-    }
-    OperationOutcome::ExecutionFailed(failure) => {
-        let settlement = opening.wait_settlement().await;
-        eprintln!("操作执行失败：{failure:?}");
-        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement 诊断：{cleanup:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("恢复 owner 仍被保留：{recovery:?}"); }
-        return Err(std::io::Error::other(format!("操作执行失败：{failure:?}")).into());
-    }
-    other => {
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
-        return Err(std::io::Error::other("writer open returned a non-writer outcome").into());
-    }
+let (outcome, writer) = match opening.wait_outcome().await? {
+    OperationOutcome::Succeeded(writer) => (OpenOutcome::Succeeded, Some(writer)),
+    OperationOutcome::Failed(error) => (OpenOutcome::Failed(error), None),
+    OperationOutcome::ChildFailed(failure) => (OpenOutcome::ChildFailed(failure), None),
+    OperationOutcome::Panicked(panic) => (OpenOutcome::Panicked(panic), None),
+    OperationOutcome::Stopped(report) => (OpenOutcome::Stopped(report), None),
+    OperationOutcome::ExecutionFailed(failure) => (OpenOutcome::ExecutionFailed(failure), None),
 };
-let close_result = writer.close().await;
-drop(writer);
+let close = if let Some(mut writer) = writer {
+    let result = writer.close().await;
+    drop(writer);
+    Some(result)
+} else {
+    None
+};
+drop(fact_observer);
 let settlement = opening.wait_settlement().await;
-Ok((close_result, settlement))
+let recoveries = settlement.recoveries.to_vec();
+Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async writer open example
 # }
 ```

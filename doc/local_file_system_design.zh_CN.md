@@ -1949,55 +1949,57 @@ if write_error.is_some() || commit_result.as_ref().is_some_and(Result::is_err) |
 
 ```rust,no_run
 # #[cfg(feature = "async")]
+# #[derive(Debug)]
+# enum OpenOutcome<E> {
+#     Succeeded,
+#     Failed(E),
+#     ChildFailed(qubit_operation::ChildFailureSummary),
+#     Panicked(qubit_operation::PanicSummary),
+#     Stopped(qubit_operation::StopReport),
+#     ExecutionFailed(qubit_operation::ExecutionFailure),
+# }
+# struct AsyncOpenReport<E, C> {
+#     outcome: OpenOutcome<E>,
+#     close: Option<C>,
+#     traversal: Option<qubit_local_files::LocalResult<()>>,
+#     observer: Option<qubit_local_files::LocalResult<()>>,
+#     settlement: std::sync::Arc<qubit_operation::SettlementReport>,
+#     recoveries: Vec<qubit_operation::RecoveryHandle>,
+# }
 # async fn example(
 #     filesystem: &qubit_local_files::operation::AsyncLocalFileSystem,
 #     manager: &qubit_operation::OperationManager,
-# ) -> Result<(std::io::Result<()>, std::sync::Arc<qubit_operation::SettlementReport>), Box<dyn std::error::Error>> {
+# ) -> Result<AsyncOpenReport<qubit_local_files::error::LocalFileError, std::io::Result<()>>, Box<dyn std::error::Error>> {
 use std::path::PathBuf;
 use qubit_local_files::options::{LocalWriteMode, LocalWriteOptions};
 use qubit_operation::{OperationOptions, OperationOutcome};
 
-let opening = filesystem.submit_open_writer(
+let (opening, fact_observer) = filesystem.submit_open_writer(
     manager,
     OperationOptions::default(),
     PathBuf::from("output.txt"),
     LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
-)?.0;
+)?;
 let mut opening = opening.into_async();
-let outcome = opening.wait_outcome().await?;
-let mut writer = match outcome {
-    OperationOutcome::Succeeded(writer) => writer,
-    OperationOutcome::Failed(error) => {
-        eprintln!("typed writer open error: {error}");
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
-        return Err(error.into());
-    }
-    OperationOutcome::Stopped(report) => {
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
-        return Err(std::io::Error::other(format!("writer open stopped: {report:?}")).into());
-    }
-    OperationOutcome::ExecutionFailed(failure) => {
-        let settlement = opening.wait_settlement().await;
-        eprintln!("writer executor 执行失败：{failure:?}");
-        for cleanup in settlement.cleanup_failures.iter() { eprintln!("writer settlement 诊断：{cleanup:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("writer 恢复 owner 仍被保留：{recovery:?}"); }
-        return Err(std::io::Error::other(format!("writer 执行失败：{failure:?}")).into());
-    }
-    other => {
-        let settlement = opening.wait_settlement().await;
-        for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
-        for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
-        return Err(std::io::Error::other("writer open returned a non-writer outcome").into());
-    }
+let (outcome, writer) = match opening.wait_outcome().await? {
+    OperationOutcome::Succeeded(writer) => (OpenOutcome::Succeeded, Some(writer)),
+    OperationOutcome::Failed(error) => (OpenOutcome::Failed(error), None),
+    OperationOutcome::ChildFailed(failure) => (OpenOutcome::ChildFailed(failure), None),
+    OperationOutcome::Panicked(panic) => (OpenOutcome::Panicked(panic), None),
+    OperationOutcome::Stopped(report) => (OpenOutcome::Stopped(report), None),
+    OperationOutcome::ExecutionFailed(failure) => (OpenOutcome::ExecutionFailed(failure), None),
 };
-let close_result = writer.close().await;
-drop(writer);
+drop(fact_observer);
+let close = if let Some(mut writer) = writer {
+    let result = writer.close().await;
+    drop(writer);
+    Some(result)
+} else {
+    None
+};
 let settlement = opening.wait_settlement().await;
-Ok((close_result, settlement))
+let recoveries = settlement.recoveries.to_vec();
+Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 # }
 ```
 
