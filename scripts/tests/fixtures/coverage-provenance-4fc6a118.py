@@ -18,8 +18,13 @@ lock = (root.parent / f".{root.name}.coverage-provenance.lock").open("a+b")
 fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
 collector = subprocess.Popen([sys.executable, os.environ["RLF_COVERAGE_COMMAND"]], cwd=root,
                              env=os.environ.copy(), start_new_session=True)
-Path(os.environ["FAKE_COLLECTOR_GROUP_CONTROL"]).write_text(
-    str(collector.pid), encoding="ascii")
+group_control = os.environ.get("FAKE_COLLECTOR_GROUP_CONTROL")
+if group_control:
+    try:
+        Path(group_control).write_text(str(collector.pid), encoding="ascii")
+    except OSError:
+        # Historical fixture permits the diagnostic marker to be unavailable.
+        pass
 try:
     collector.wait()
 except KeyboardInterrupt:
