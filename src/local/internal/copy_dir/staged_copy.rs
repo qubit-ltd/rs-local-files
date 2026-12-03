@@ -597,6 +597,7 @@ pub(crate) fn copy_symlink_with_options(
                     &delete_options,
                     options.symlink_policy(),
                     started_at,
+                    budget,
                 )
             }
             #[cfg(windows)]
@@ -1140,6 +1141,7 @@ fn commit_staged_copy_file(
             &delete_options,
             options.symlink_policy,
             started_at,
+            budget,
         ) {
             let error = copy_dir_error_with_staging(
                 LocalCopyDirStage::PrepareDestination,

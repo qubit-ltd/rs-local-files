@@ -180,8 +180,23 @@ pub(super) fn remove_destination_directory_if_unchanged(
     options: &LocalDeleteOptions,
     symlink_policy: LocalSymlinkPolicy,
     started_at: Instant,
+    budget: &CopyBudget,
 ) -> std::result::Result<(), (Error, Option<crate::LocalCopyFailureState>)> {
-    match inspect_destination_metadata(dst) {
+    #[cfg(test)]
+    let result = crate::tests::native_io_fault_tests::check(
+        crate::tests::native_io_fault_tests::NativeIoPoint::HostCopyDestinationMetadata,
+    )
+    .and_then(|()| inspect_destination_metadata(dst));
+    #[cfg(not(test))]
+    let result = inspect_destination_metadata(dst);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyDirectoryDestinationReinspected,
+    );
+    if let Err(error) = budget.check_deadline() {
+        return Err((error, Some(crate::LocalCopyFailureState::Unchanged)));
+    }
+    match result {
         Ok(metadata) if is_real_directory(&metadata) => {
             #[cfg(feature = "test-support")]
             if test_support::is_enabled("copy-destination-remove-after-child") {
@@ -421,6 +436,39 @@ mod tests {
     use crate::local::CopyDestinationAction;
 
     #[test]
+    fn test_reinspection_deadline_precedes_native_error_and_removal() {
+        let parent = tempfile::tempdir().expect("parent directory should be created");
+        let destination = parent.path().join("destination");
+        std::fs::create_dir(&destination).expect("destination directory");
+        let child = destination.join("entry");
+        std::fs::write(&child, b"preserve").expect("destination child");
+        let fault = crate::tests::native_io_fault_tests::NativeIoFaultGuard::fail_on(
+            crate::tests::native_io_fault_tests::NativeIoPoint::HostCopyDestinationMetadata,
+            1,
+        );
+        let _clock = crate::tests::rooted::support::resolution_observation_tests::DeadlineClockGuard::expire_at(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyDirectoryDestinationReinspected,
+        );
+        let budget = CopyBudget::new(
+            crate::LocalCopyDirOptions::new().with_deadline(std::time::Duration::from_secs(60)),
+        );
+
+        let (error, state) = remove_destination_directory_if_unchanged(
+            &destination,
+            &crate::LocalDeleteOptions::new().with_recursive(),
+            crate::LocalSymlinkPolicy::Reject,
+            std::time::Instant::now(),
+            &budget,
+        )
+        .expect_err("expired deadline must precede the injected metadata error");
+
+        assert!(fault.fired(), "the reinspection must execute");
+        assert_eq!(std::io::ErrorKind::TimedOut, error.kind());
+        assert_eq!(Some(crate::LocalCopyFailureState::Unchanged), state);
+        assert!(child.exists(), "deletion must not begin after expiry");
+    }
+
+    #[test]
     fn test_unchanged_real_directory_destination_can_be_removed() {
         let parent = tempfile::tempdir().expect("parent directory should be created");
         let parent_path =
@@ -448,6 +496,7 @@ mod tests {
             &crate::LocalDeleteOptions::new().with_recursive(),
             crate::LocalSymlinkPolicy::Reject,
             std::time::Instant::now(),
+            &CopyBudget::new(crate::LocalCopyDirOptions::new()),
         )
         .expect("real directory should be removed");
 
@@ -494,6 +543,7 @@ mod tests {
             &crate::LocalDeleteOptions::new().with_recursive(),
             crate::LocalSymlinkPolicy::Reject,
             std::time::Instant::now(),
+            &CopyBudget::new(crate::LocalCopyDirOptions::new()),
         )
         .expect_err("injected failure follows a partial directory removal");
 
@@ -517,6 +567,7 @@ mod tests {
             &crate::LocalDeleteOptions::new(),
             crate::LocalSymlinkPolicy::Reject,
             std::time::Instant::now(),
+            &CopyBudget::new(crate::LocalCopyDirOptions::new()),
         )
         .expect_err("native removal failure is reported");
 
