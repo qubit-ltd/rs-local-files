@@ -555,6 +555,11 @@ fn schedule_cleanup_attempt(inner: Arc<WorkerWalkInner>) {
 /// # Returns
 ///
 /// The worker result or an `Other` error that preserves the unconfirmed state.
+///
+/// # Errors
+///
+/// Returns the worker's error unchanged, or an `Other` error if no result was
+/// recorded.
 fn cleanup_job_result(result: Option<io::Result<()>>) -> io::Result<()> {
     result.unwrap_or_else(|| {
         Err(io::Error::other(

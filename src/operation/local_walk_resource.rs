@@ -292,6 +292,17 @@ impl LocalWalkResource {
     /// # Parameters
     ///
     /// * `cx` - Task context used to register for the attempt result.
+    ///
+    /// # Returns
+    ///
+    /// Returns `Poll::Pending` while the cleanup attempt is running,
+    /// `Poll::Ready(Ok(()))` when it succeeds, or `Poll::Ready(Err(_))` when it
+    /// fails.
+    ///
+    /// # Errors
+    ///
+    /// Returns the cleanup failure, or an `Other` error if cloning the task's
+    /// waker or polling the legacy close driver panics.
     pub(super) fn poll_cleanup_attempt(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let Some(state) = &self.close_state else {
             return self.poll_closed(cx, None);
