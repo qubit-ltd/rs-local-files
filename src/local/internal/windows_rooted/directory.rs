@@ -16,6 +16,7 @@ use std::io::Result;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
+use std::path::PathBuf;
 use std::ptr::null;
 use std::ptr::null_mut;
 
@@ -48,6 +49,7 @@ use super::handle::open_entry_no_follow;
 use super::namespace_mutation::delete_open_entry;
 use super::namespace_mutation::delete_owned_read_only_entry;
 use super::native::nt_open_at;
+use super::native::nt_open_at_with_disposition_info;
 use super::native::verify_real_directory;
 use crate::local::LocalRelativePath;
 use crate::local::internal::rooted_directory_reader::RootedDirectoryReader;
@@ -338,6 +340,56 @@ pub(crate) fn create_rooted_directory(
     recursive: bool,
     exists_ok: bool,
 ) -> Result<()> {
+    let mut created_any = false;
+    #[cfg(feature = "test-support")]
+    let diagnostic_path = Some(_diagnostic_root.join(path.as_path()));
+    #[cfg(not(feature = "test-support"))]
+    let diagnostic_path = None;
+    create_rooted_directory_with_progress(
+        root,
+        diagnostic_path,
+        path,
+        recursive,
+        exists_ok,
+        &mut created_any,
+    )
+}
+
+/// Creates or opens rooted directory components and records which were
+/// created during this call.
+///
+/// The native disposition result distinguishes a directory created by this
+/// call from one opened because it already existed. `created_any` retains
+/// partial progress if a later component fails.
+///
+/// # Parameters
+///
+/// * `root` is the opened directory authority for the relative path.
+/// * `diagnostic_path` optionally identifies the target for test-support fault
+///   selection; production builds do not construct this path.
+/// * `path` is the validated relative directory path.
+/// * `recursive` controls whether missing intermediate components are created.
+/// * `exists_ok` permits the final directory to exist already.
+/// * `created_any` receives whether any component was created by this call.
+///
+/// # Returns
+///
+/// `Ok(())` after processing all components; `created_any` reports whether
+/// this call created any component. An error leaves partial creation progress
+/// in `created_any`.
+///
+/// # Errors
+///
+/// Returns a native traversal or creation error, preserving the creation bit
+/// for components successfully created before the failure.
+pub(crate) fn create_rooted_directory_with_progress(
+    root: &File,
+    diagnostic_path: Option<PathBuf>,
+    path: &LocalRelativePath,
+    recursive: bool,
+    exists_ok: bool,
+    created_any: &mut bool,
+) -> Result<()> {
     let components: Vec<OsString> = path
         .as_path()
         .components()
@@ -353,14 +405,25 @@ pub(crate) fn create_rooted_directory(
         } else {
             FILE_OPEN
         };
-        match nt_open_at(
+        match nt_open_at_with_disposition_info(
             &parent,
             component,
             FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
             disposition,
             FILE_DIRECTORY_FILE,
         ) {
-            Ok(directory) => {
+            Ok((directory, created)) => {
+                *created_any |= created;
+                #[cfg(feature = "test-support")]
+                if created
+                    && diagnostic_path.as_deref().is_some_and(|path| {
+                        crate::local::take_test_support_for_path("rooted-parent-after-create", path)
+                    })
+                {
+                    return Err(Error::other(
+                        "injected failure after rooted parent creation",
+                    ));
+                }
                 verify_real_directory(&directory)?;
                 parent = directory;
             }

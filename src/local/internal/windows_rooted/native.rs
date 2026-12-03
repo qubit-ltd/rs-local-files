@@ -46,6 +46,8 @@ use super::super::OwnedUnicodeString;
 pub(super) const ROOTED_SHARE_MODE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 /// Reparse-tag bit identifying name-surrogate entries.
 const IO_REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
+/// `IO_STATUS_BLOCK.Information` value returned when the native call created.
+const FILE_CREATED_INFORMATION: usize = 2;
 
 /// Opens one name relative to an already opened directory handle.
 /// The caller must supply one validated normal `name` and native `access`,
@@ -66,7 +68,8 @@ pub(in crate::local::internal) fn nt_open_at(
     disposition: u32,
     options: u32,
 ) -> Result<File> {
-    nt_open_at_with_share_mode(parent, name, access, disposition, options, ROOTED_SHARE_MODE)
+    nt_open_at_with_disposition_info(parent, name, access, disposition, options)
+        .map(|(file, _)| file)
 }
 
 /// Opens or creates one name relative to a retained directory with explicit
@@ -86,6 +89,81 @@ pub(in crate::local::internal) fn nt_open_at_with_share_mode(
     options: u32,
     share_mode: u32,
 ) -> Result<File> {
+    nt_open_at_with_disposition_info_and_share_mode(
+        parent,
+        name,
+        access,
+        disposition,
+        options,
+        share_mode,
+    )
+    .map(|(file, _)| file)
+}
+
+/// Opens one relative name and retains the native disposition result.
+///
+/// The returned flag is true only when `NtCreateFile` reports
+/// `FILE_CREATED`; opening an existing name reports false. This lets callers
+/// track creation performed by this operation without checking the path after
+/// the fact.
+///
+/// # Parameters
+///
+/// * `parent` is the retained directory handle used as the relative-open root.
+/// * `name` is the validated child name to open.
+/// * `access`, `disposition`, and `options` are native open flags.
+///
+/// # Returns
+///
+/// The opened handle and whether this native operation created the entry.
+///
+/// # Errors
+///
+/// Returns encoding/native errors or an invalid-handle error.
+pub(in crate::local::internal) fn nt_open_at_with_disposition_info(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    disposition: u32,
+    options: u32,
+) -> Result<(File, bool)> {
+    nt_open_at_with_disposition_info_and_share_mode(
+        parent,
+        name,
+        access,
+        disposition,
+        options,
+        ROOTED_SHARE_MODE,
+    )
+}
+
+/// Opens one relative name and retains its native disposition result and share
+/// policy.
+///
+/// `created` is true only when the native disposition reports `FILE_CREATED`.
+///
+/// # Parameters
+///
+/// * `parent` is the retained directory handle used as the relative-open root.
+/// * `name` is the validated child name to open.
+/// * `access`, `disposition`, and `options` are native open flags.
+/// * `share_mode` specifies access modes that concurrent opens may share.
+///
+/// # Returns
+///
+/// The opened handle and whether this native operation created the entry.
+///
+/// # Errors
+///
+/// Returns encoding/native errors or an invalid-handle error.
+fn nt_open_at_with_disposition_info_and_share_mode(
+    parent: &File,
+    name: &OsStr,
+    access: u32,
+    disposition: u32,
+    options: u32,
+    share_mode: u32,
+) -> Result<(File, bool)> {
     let name = unicode_string(name)?;
     let attributes = OBJECT_ATTRIBUTES {
         Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
@@ -110,17 +188,21 @@ pub(in crate::local::internal) fn nt_open_at_with_share_mode(
             FILE_ATTRIBUTE_NORMAL,
             share_mode,
             disposition,
-            options | FILE_OPEN_FOR_BACKUP_INTENT | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            options
+                | FILE_OPEN_FOR_BACKUP_INTENT
+                | FILE_OPEN_REPARSE_POINT
+                | FILE_SYNCHRONOUS_IO_NONALERT,
             null(),
             0,
         )
     };
     nt_result(status)?;
+    let created = status_block.Information == FILE_CREATED_INFORMATION;
     if handle.is_null() || handle == INVALID_HANDLE_VALUE {
         return Err(Error::other("NtCreateFile returned an invalid handle"));
     }
     // SAFETY: successful NtCreateFile returned a uniquely owned handle.
-    Ok(unsafe { File::from_raw_handle(handle) })
+    Ok((unsafe { File::from_raw_handle(handle) }, created))
 }
 
 /// Opens one already-validated child name relative to a retained directory.

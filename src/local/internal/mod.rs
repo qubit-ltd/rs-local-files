@@ -69,6 +69,8 @@ mod rooted_io_result;
 mod rooted_namespace_io;
 #[cfg(unix)]
 mod rooted_parent;
+#[cfg(any(unix, windows))]
+mod rooted_parent_creation_error;
 #[cfg(unix)]
 mod rooted_parent_mode;
 #[cfg(unix)]
@@ -155,6 +157,7 @@ pub(crate) use path_operations::clean_dir_path;
 pub(crate) use path_operations::ensure_parent_path;
 pub(crate) use path_operations::ensure_parent_path_with_budget;
 pub(crate) use path_operations::ensure_parent_path_with_sync_dirs;
+pub(crate) use path_operations::ensure_parent_path_with_sync_dirs_and_progress;
 #[cfg(test)]
 pub(crate) use path_operations::remove_any_path;
 pub(crate) use publication_state::copy_failure_indeterminate;
@@ -215,6 +218,7 @@ pub(crate) use rooted_namespace_io::rename_rooted_entry;
 pub(crate) use rooted_namespace_io::set_rooted_permissions;
 #[cfg(unix)]
 pub(crate) use rooted_namespace_io::unlink_rooted_entry;
+pub(crate) use rooted_parent_creation_error::RootedParentCreationError;
 #[cfg(unix)]
 pub(super) use rooted_parent_mode::RootedParentMode;
 #[cfg(unix)]
@@ -234,6 +238,8 @@ pub(crate) use unix_nonblocking::open_with_nonblocking_retry;
 pub(crate) use windows_rooted::RootedLinkTargetRead;
 #[cfg(windows)]
 pub(crate) use windows_rooted::create_rooted_directory;
+#[cfg(windows)]
+pub(crate) use windows_rooted::create_rooted_directory_with_progress;
 #[cfg(windows)]
 pub(crate) use windows_rooted::create_rooted_symlink;
 #[cfg(windows)]

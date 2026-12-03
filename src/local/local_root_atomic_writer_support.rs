@@ -45,7 +45,10 @@ use super::internal::test_support;
 /// Returns an I/O error if fault injection is active or synchronizing any
 /// directory fails.
 #[cfg(unix)]
-pub(super) fn sync_rooted_parent_chain(parent: &File, parent_dirs_to_sync: &[File]) -> io::Result<()> {
+pub(super) fn sync_rooted_parent_chain(
+    parent: &File,
+    parent_dirs_to_sync: &[File],
+) -> io::Result<()> {
     #[cfg(feature = "test-support")]
     if test_support::is_enabled("atomic-install-unlink-recover-sync")
         || test_support::is_enabled("atomic-install-unlink-persistent-sync")
@@ -95,13 +98,17 @@ pub(super) fn map_atomic_error<T>(
 ) -> Result<T, LocalAtomicWriteError> {
     match result {
         Ok(value) => Ok(value),
-        Err(source) => Err(LocalAtomicWriteError::new(
-            stage,
-            path.to_path_buf(),
-            temporary_path,
-            destination_state,
-            source,
-        )),
+        Err(source) => {
+            let created_parent = super::internal::RootedParentCreationError::contains(&source);
+            let error = LocalAtomicWriteError::new(
+                stage,
+                path.to_path_buf(),
+                temporary_path,
+                destination_state,
+                source,
+            );
+            Err(error.with_created_parent(created_parent))
+        }
     }
 }
 

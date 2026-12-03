@@ -37,6 +37,22 @@ pub(crate) enum LocalFileWriterBackend {
 }
 
 impl LocalFileWriterBackend {
+    /// Forwards the parent-creation fact recorded by the active staged backend.
+    ///
+    /// Append backends do not prepare parent directories and therefore return
+    /// false.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the active staged backend created at least one parent.
+    pub(crate) fn created_parent(&self) -> bool {
+        match self {
+            Self::Staged(writer) => writer.created_parent(),
+            Self::Rooted(writer) => writer.created_parent(),
+            Self::Append(_) => false,
+        }
+    }
+
     /// Commits a staged backend and preserves it when retry remains safe.
     ///
     /// # Parameters
@@ -61,20 +77,28 @@ impl LocalFileWriterBackend {
         observer: Option<&LocalCommitSyncObserver>,
     ) -> Result<LocalCommitSyncOutcome, LocalStagedCommitError> {
         match self {
-            Self::Staged(writer) => writer.commit_recoverable_with_sync(observer).map_err(|commit_error| {
-                let (error, retained) = commit_error.into_parts();
-                LocalStagedCommitError {
-                    error,
-                    backend: retained.map(Self::Staged).map(Box::new),
-                }
-            }),
-            Self::Rooted(writer) => writer.commit_recoverable_with_sync(observer).map_err(|commit_error| {
-                let (error, retained) = commit_error.into_parts();
-                LocalStagedCommitError {
-                    error,
-                    backend: retained.map(Self::Rooted).map(Box::new),
-                }
-            }),
+            Self::Staged(writer) => {
+                writer
+                    .commit_recoverable_with_sync(observer)
+                    .map_err(|commit_error| {
+                        let (error, retained) = commit_error.into_parts();
+                        LocalStagedCommitError {
+                            error,
+                            backend: retained.map(Self::Staged).map(Box::new),
+                        }
+                    })
+            }
+            Self::Rooted(writer) => {
+                writer
+                    .commit_recoverable_with_sync(observer)
+                    .map_err(|commit_error| {
+                        let (error, retained) = commit_error.into_parts();
+                        LocalStagedCommitError {
+                            error,
+                            backend: retained.map(Self::Rooted).map(Box::new),
+                        }
+                    })
+            }
             Self::Append(_) => {
                 unreachable!("direct append does not support staged commit")
             }

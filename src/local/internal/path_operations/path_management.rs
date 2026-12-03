@@ -188,6 +188,27 @@ pub(crate) fn ensure_parent_path(path: &Path) -> Result<()> {
 /// Returns an I/O error when a parent component cannot be inspected or
 /// created, or an existing component is not a directory.
 pub(crate) fn ensure_parent_path_with_sync_dirs(path: &Path) -> Result<Vec<PathBuf>> {
+    ensure_parent_path_with_sync_dirs_and_progress(path).map_err(|(error, _)| error)
+}
+
+/// Ensures parent directories and retains only directories created by this call,
+/// including partial progress when a later component cannot be created.
+///
+/// The returned progress remains available when a later directory creation
+/// fails, allowing the caller to report partial effects without inferring
+/// ownership from path existence.
+///
+/// # Parameters
+/// - `path`: Target whose parent hierarchy should be prepared.
+///
+/// # Returns
+/// The paths of parent directories created by this call, in creation order.
+///
+/// # Errors
+/// Returns the creation error and the successfully created prefix.
+pub(crate) fn ensure_parent_path_with_sync_dirs_and_progress(
+    path: &Path,
+) -> std::result::Result<Vec<PathBuf>, (Error, Vec<PathBuf>)> {
     let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -200,18 +221,21 @@ pub(crate) fn ensure_parent_path_with_sync_dirs(path: &Path) -> Result<Vec<PathB
         match fs::metadata(current) {
             Ok(metadata) if metadata.is_dir() => break,
             Ok(_) => {
-                return Err(Error::new(
-                    ErrorKind::AlreadyExists,
-                    format!(
-                        "parent path component is not a directory: {}",
-                        current.display()
+                return Err((
+                    Error::new(
+                        ErrorKind::AlreadyExists,
+                        format!(
+                            "parent path component is not a directory: {}",
+                            current.display()
+                        ),
                     ),
+                    Vec::new(),
                 ));
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 missing.push(current.to_path_buf());
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err((error, Vec::new())),
         }
         match current.parent() {
             Some(next) if !next.as_os_str().is_empty() => current = next,
@@ -223,13 +247,23 @@ pub(crate) fn ensure_parent_path_with_sync_dirs(path: &Path) -> Result<Vec<PathB
     let mut created = Vec::new();
     for directory in missing {
         match fs::create_dir(&directory) {
-            Ok(()) => created.push(directory),
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                if !fs::metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
-                    return Err(error);
+            Ok(()) => {
+                created.push(directory);
+                #[cfg(feature = "test-support")]
+                if crate::local::take_test_support_for_path("host-atomic-parent-after-create", path)
+                {
+                    return Err((
+                        Error::other("injected failure after host parent creation"),
+                        created,
+                    ));
                 }
             }
-            Err(error) => return Err(error),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                if !fs::metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
+                    return Err((error, created));
+                }
+            }
+            Err(error) => return Err((error, created)),
         }
     }
     Ok(created)

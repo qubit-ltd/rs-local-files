@@ -43,13 +43,20 @@ pub(crate) fn open_staged_writer(
     if let Some(timeout) = options.open_retry_timeout() {
         native_options = native_options.with_open_retry_timeout(timeout);
     }
-    crate::local::LocalAtomicWriter::new_with_authority(path, native_options, authority_identity).map_err(|error| {
-        let kind = error.kind();
-        LocalFileError::from_io(
-            LocalFileOperation::OpenWriter,
-            Some(path.to_path_buf()),
-            None,
-            io::Error::new(kind, error),
-        )
-    })
+    crate::local::LocalAtomicWriter::new_with_authority(path, native_options, authority_identity)
+        .map_err(|error| {
+            let created_parent = error.created_parent();
+            let kind = error.kind();
+            let error = LocalFileError::from_io(
+                LocalFileOperation::OpenWriter,
+                Some(path.to_path_buf()),
+                None,
+                io::Error::new(kind, error),
+            );
+            if created_parent {
+                error.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
+            } else {
+                error
+            }
+        })
 }

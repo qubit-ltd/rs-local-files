@@ -75,7 +75,10 @@ impl LocalIoExecutor {
     /// - `manager` — operation manager that owns the local worker group.
     /// - `config` — finite, nonzero worker and resource limits shared by all
     ///   executor clones.
-    pub fn new(manager: OperationManager, config: LocalExecutionConfig) -> Result<Self, LocalExecutorCreateError> {
+    pub fn new(
+        manager: OperationManager,
+        config: LocalExecutionConfig,
+    ) -> Result<Self, LocalExecutorCreateError> {
         validate(&config).map_err(LocalExecutorCreateError::InvalidConfig)?;
         let group_capacity = config
             .queue_capacity
@@ -235,6 +238,18 @@ impl LocalIoExecutor {
     pub(crate) fn reserve_cleanup(&self) -> Option<Permit> {
         self.inner.cleanup_slots.try_acquire(1)
     }
+    /// Holds one cleanup slot for deterministic admission tests.
+    ///
+    /// # Returns
+    ///
+    /// `Some` with a guard that holds one cleanup slot, or `None` when no slot
+    /// is currently available.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn reserve_cleanup_for_test(&self) -> Option<super::super::types::TestCleanupPermit> {
+        self.reserve_cleanup()
+            .map(|permit| super::super::types::TestCleanupPermit { _permit: permit })
+    }
     /// Enqueues a cleanup job using its reserved cleanup permit.
     /// # Parameters
     /// - `job` — cleanup task run by a worker.
@@ -263,9 +278,12 @@ impl LocalIoExecutor {
         permit: Permit,
         completion: Box<dyn FnOnce() + Send + 'static>,
     ) -> Result<(), CleanupCompletionEnqueueError> {
-        self.inner
-            .queue
-            .push_cleanup_with_completion(job, permit, completion, self.inner.config.max_open_handles)
+        self.inner.queue.push_cleanup_with_completion(
+            job,
+            permit,
+            completion,
+            self.inner.config.max_open_handles,
+        )
     }
 }
 /// Starts the configured worker threads, stopping and joining them on failure.
@@ -275,7 +293,11 @@ impl LocalIoExecutor {
 /// - `queue` — shared queue consumed by the worker threads.
 /// - `count` — number of worker threads to start.
 /// - `spawn` — function that starts a worker at the given index.
-pub(super) fn spawn_workers<F>(queue: &Arc<WorkerQueue>, count: usize, mut spawn: F) -> io::Result<Vec<JoinHandle<()>>>
+pub(super) fn spawn_workers<F>(
+    queue: &Arc<WorkerQueue>,
+    count: usize,
+    mut spawn: F,
+) -> io::Result<Vec<JoinHandle<()>>>
 where
     F: FnMut(usize, Arc<WorkerQueue>) -> io::Result<JoinHandle<()>>,
 {

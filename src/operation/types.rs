@@ -36,6 +36,10 @@ mod local_submit_rejection;
 pub use local_submit_rejection::LocalSubmitRejection;
 mod local_submit_error;
 pub use local_submit_error::LocalSubmitError;
+#[cfg(feature = "test-support")]
+mod test_cleanup_permit;
+#[cfg(feature = "test-support")]
+pub use test_cleanup_permit::TestCleanupPermit;
 
 #[cfg(test)]
 mod tests {
@@ -52,7 +56,9 @@ mod tests {
     /// value behavior while preserving the operation lifecycle invariants.
     #[test]
     fn test_rejected_request_round_trips_the_same_non_clone_non_debug_value() {
-        let request = OpaqueRequest { identity: Box::new(()) };
+        let request = OpaqueRequest {
+            identity: Box::new(()),
+        };
         let identity = &*request.identity as *const ();
         let rejected = LocalSubmitError::new(request, LocalSubmitRejection::CapacityExceeded);
         assert_eq!(rejected.rejection(), LocalSubmitRejection::CapacityExceeded);

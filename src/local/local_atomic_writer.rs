@@ -26,7 +26,7 @@ use super::internal::absolute_path;
 use super::internal::add_path_context;
 use super::internal::commit_recoverably;
 use super::internal::create_temp_file_in_dir;
-use super::internal::ensure_parent_path_with_sync_dirs;
+use super::internal::ensure_parent_path_with_sync_dirs_and_progress;
 use super::internal::install_atomic_file;
 #[cfg(unix)]
 use super::internal::open_atomic_destination;
@@ -127,6 +127,18 @@ pub(crate) struct LocalAtomicWriter {
 }
 
 impl LocalAtomicWriter {
+    /// Reports whether parent preparation created any directory for this writer.
+    ///
+    /// The result comes from the successful directory-creation calls retained
+    /// by this writer and does not inspect the destination path afterward.
+    ///
+    /// # Returns
+    ///
+    /// `true` when parent preparation created at least one directory.
+    pub(crate) fn created_parent(&self) -> bool {
+        !self.parent_dirs_to_sync.is_empty()
+    }
+
     /// Creates a streaming atomic writer for `path`.
     ///
     /// # Parameters
@@ -141,7 +153,10 @@ impl LocalAtomicWriter {
     /// Returns a structured error when parent preparation, destination
     /// inspection, or staging-file creation fails.
     #[cfg(test)]
-    pub(crate) fn new(path: &Path, options: LocalAtomicWriteOptions) -> Result<Self, LocalAtomicWriteError> {
+    pub(crate) fn new(
+        path: &Path,
+        options: LocalAtomicWriteOptions,
+    ) -> Result<Self, LocalAtomicWriteError> {
         Self::new_with_authority(path, options, 0)
     }
 
@@ -165,13 +180,20 @@ impl LocalAtomicWriter {
             LocalAtomicDestinationState::Unchanged,
         )?;
         let parent_dirs_to_sync = if options.creates_parent() {
-            with_atomic_context(
-                ensure_parent_path_with_sync_dirs(&operation_path),
-                LocalAtomicWriteStage::PrepareParent,
-                path,
-                None,
-                LocalAtomicDestinationState::Unchanged,
-            )?
+            match ensure_parent_path_with_sync_dirs_and_progress(&operation_path) {
+                Ok(paths) => paths,
+                Err((source, created)) => {
+                    let error = with_atomic_context(
+                        Err::<Vec<PathBuf>, _>(source),
+                        LocalAtomicWriteStage::PrepareParent,
+                        path,
+                        None,
+                        LocalAtomicDestinationState::Unchanged,
+                    )
+                    .expect_err("parent preparation returned an error");
+                    return Err(error.with_created_parent(!created.is_empty()));
+                }
+            }
         } else {
             let parent = parent_dir_for(&operation_path);
             let metadata = with_atomic_context(
@@ -187,7 +209,10 @@ impl LocalAtomicWriter {
                     path.to_path_buf(),
                     None,
                     LocalAtomicDestinationState::Unchanged,
-                    io::Error::new(ErrorKind::NotADirectory, "atomic write parent must be a directory"),
+                    io::Error::new(
+                        ErrorKind::NotADirectory,
+                        "atomic write parent must be a directory",
+                    ),
                 ));
             }
             Vec::new()
@@ -201,8 +226,12 @@ impl LocalAtomicWriter {
                             path.to_path_buf(),
                             None,
                             LocalAtomicDestinationState::Unchanged,
-                            io::Error::new(ErrorKind::AlreadyExists, "atomic create-new destination already exists"),
-                        ));
+                            io::Error::new(
+                                ErrorKind::AlreadyExists,
+                                "atomic create-new destination already exists",
+                            ),
+                        )
+                        .with_created_parent(!parent_dirs_to_sync.is_empty()));
                     }
                     Err(error) if error.kind() == ErrorKind::NotFound => (false, false),
                     Err(error) => {
@@ -212,7 +241,8 @@ impl LocalAtomicWriter {
                             None,
                             LocalAtomicDestinationState::Unchanged,
                             error,
-                        ));
+                        )
+                        .with_created_parent(!parent_dirs_to_sync.is_empty()));
                     }
                 }
             } else {
@@ -222,7 +252,8 @@ impl LocalAtomicWriter {
                     path,
                     None,
                     LocalAtomicDestinationState::Unchanged,
-                )?
+                )
+                .map_err(|error| error.with_created_parent(!parent_dirs_to_sync.is_empty()))?
             };
         let parent = parent_dir_for(&operation_path);
         let (temp_path, file) = with_atomic_context(
@@ -236,7 +267,8 @@ impl LocalAtomicWriter {
             path,
             None,
             LocalAtomicDestinationState::Unchanged,
-        )?;
+        )
+        .map_err(|error| error.with_created_parent(!parent_dirs_to_sync.is_empty()))?;
         Ok(Self {
             #[cfg(feature = "test-support")]
             authority_identity: _authority_identity,
@@ -266,8 +298,11 @@ impl LocalAtomicWriter {
     /// Returns a recoverable error when publication did not begin, or a
     /// terminal error after destination state may have changed.
     #[allow(dead_code)]
-    pub(crate) fn commit_recoverable_with_durability(self) -> Result<bool, LocalAtomicCommitError<Self>> {
-        self.commit_recoverable_with_sync(None).map(|outcome| outcome.durable)
+    pub(crate) fn commit_recoverable_with_durability(
+        self,
+    ) -> Result<bool, LocalAtomicCommitError<Self>> {
+        self.commit_recoverable_with_sync(None)
+            .map(|outcome| outcome.durable)
     }
 
     /// Commits the staged file and reports synchronization observations.
@@ -388,8 +423,13 @@ impl LocalAtomicWriter {
         #[cfg(windows)]
         drop(windows_destination);
         let parent_durable = self.install_and_sync_parent(observer)?;
-        let durable = self.durability != LocalDurabilityRequirement::NotRequired && file_synced && parent_durable;
-        Ok(LocalCommitSyncOutcome { durable, file_synced })
+        let durable = self.durability != LocalDurabilityRequirement::NotRequired
+            && file_synced
+            && parent_durable;
+        Ok(LocalCommitSyncOutcome {
+            durable,
+            file_synced,
+        })
     }
 
     /// Observes commit-time destination identity and optional metadata.
@@ -406,13 +446,19 @@ impl LocalAtomicWriter {
     /// be opened or disappeared before commit. The staging writer remains
     /// available for retry or explicit abort.
     #[cfg(unix)]
-    fn open_destination_for_commit(&mut self) -> Result<Option<OpenedAtomicDestination>, LocalAtomicWriteError> {
+    fn open_destination_for_commit(
+        &mut self,
+    ) -> Result<Option<OpenedAtomicDestination>, LocalAtomicWriteError> {
         if !self.destination_is_regular {
             return Ok(None);
         }
         let temporary_path = Some(self.staged_file.path().to_path_buf());
         let opened = with_atomic_context(
-            open_atomic_destination(&self.operation_path, self.open_retry_timeout, self.metadata_policy),
+            open_atomic_destination(
+                &self.operation_path,
+                self.open_retry_timeout,
+                self.metadata_policy,
+            ),
             LocalAtomicWriteStage::ReadDestinationMetadata,
             &self.path,
             temporary_path,
@@ -547,7 +593,12 @@ impl LocalAtomicWriter {
         let Some(destination) = destination else {
             return Ok(());
         };
-        verify_atomic_destination_identity(&self.operation_path, destination, &self.path, self.staged_file.path())
+        verify_atomic_destination_identity(
+            &self.operation_path,
+            destination,
+            &self.path,
+            self.staged_file.path(),
+        )
     }
 
     /// Verifies that an existing non-Unix destination remains present.
@@ -635,7 +686,11 @@ impl LocalAtomicWriter {
                     staged_file.disarm();
                 },
                 |_: &StagedFile| {
-                    sync_atomic_parent_chain_observed(&self.operation_path, &self.parent_dirs_to_sync, observer)
+                    sync_atomic_parent_chain_observed(
+                        &self.operation_path,
+                        &self.parent_dirs_to_sync,
+                        observer,
+                    )
                 },
             );
         }
@@ -651,7 +706,11 @@ impl LocalAtomicWriter {
         }
         let temporary_path = self.staged_file.path().to_path_buf();
         self.staged_file.disarm();
-        match sync_atomic_parent_chain_observed(&self.operation_path, &self.parent_dirs_to_sync, observer) {
+        match sync_atomic_parent_chain_observed(
+            &self.operation_path,
+            &self.parent_dirs_to_sync,
+            observer,
+        ) {
             Ok(()) => Ok(true),
             Err(_) if self.durability == LocalDurabilityRequirement::Preferred => Ok(false),
             Err(error) => with_atomic_context(
@@ -721,7 +780,12 @@ impl Output for LocalAtomicWriter {
     ///
     /// # Safety
     /// `index + count` must not overflow and must be within `input`.
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(
+        &mut self,
+        input: &[u8],
+        index: usize,
+        count: usize,
+    ) -> io::Result<usize> {
         #[cfg(test)]
         check_native_io_fault(NativeIoPoint::FileWrite)?;
         Output::write(self.staged_file.file_mut(), &input[index..index + count])
@@ -766,7 +830,13 @@ fn with_atomic_context<T>(
     destination_state: LocalAtomicDestinationState,
 ) -> Result<T, LocalAtomicWriteError> {
     result.map_err(|source| {
-        LocalAtomicWriteError::new(stage, path.to_path_buf(), temporary_path, destination_state, source)
+        LocalAtomicWriteError::new(
+            stage,
+            path.to_path_buf(),
+            temporary_path,
+            destination_state,
+            source,
+        )
     })
 }
 
@@ -843,7 +913,9 @@ fn sync_atomic_parent_chain_observed(
 fn existing_file_metadata(path: &Path, replace_target_symlink: bool) -> io::Result<(bool, bool)> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_file() => Ok((true, true)),
-        Ok(metadata) if replace_target_symlink && metadata.file_type().is_symlink() => Ok((true, false)),
+        Ok(metadata) if replace_target_symlink && metadata.file_type().is_symlink() => {
+            Ok((true, false))
+        }
         Ok(_) => Err(io::Error::new(
             ErrorKind::InvalidInput,
             "atomic write destination must be absent or a regular file",
