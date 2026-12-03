@@ -77,7 +77,8 @@ pub(super) struct WorkerWalkInner {
     pub(super) close_state: Arc<Mutex<WorkerWalkCloseState>>,
     /// Reserved capacity for worker-side cleanup.
     pub(super) cleanup_permit: Mutex<Option<super::super::internal::permits::Permit>>,
-    /// Reservation for one bounded path batch until walker closure.
+    /// 512 KiB reservation held until walker closure for one batch and one
+    /// deferred lookahead, each bounded by `LOCAL_WALK_BATCH_BYTES` (256 KiB).
     pub(super) _buffer_budget: Arc<Mutex<super::super::internal::permits::Permit>>,
     /// Budget retained while the native directory handle is open.
     pub(super) _handle_budget: Mutex<Option<Arc<super::super::internal::permits::Permit>>>,

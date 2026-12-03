@@ -152,7 +152,8 @@ impl WorkerWalkDriver {
     /// * `scope` - Operation scope that owns iterator cleanup.
     /// * `executor` - Serial I/O executor used by this walker.
     /// * `walker` - Exclusive native iterator to be advanced by the worker.
-    /// * `buffer_budget` - Reservation retained for path batches.
+    /// * `buffer_budget` - 512 KiB reservation for one batch and one deferred
+    ///   lookahead, each bounded by `LOCAL_WALK_BATCH_BYTES` (256 KiB).
     /// * `handle_budget` - Reservation retained while the iterator is open.
     pub(crate) fn managed(
         scope: &qubit_operation::OperationScope,
