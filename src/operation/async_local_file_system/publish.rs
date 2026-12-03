@@ -1305,8 +1305,6 @@ mod relative_host_publish_tests {
             std::os::unix::fs::symlink(&resolved_parent, &alias).unwrap();
             alias
         };
-        #[cfg(not(target_os = "linux"))]
-        let requested_parent = requested_parent;
         let target = requested_parent.join("published-before-sync-error");
         let resolved_target = resolved_parent.join("published-before-sync-error");
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
