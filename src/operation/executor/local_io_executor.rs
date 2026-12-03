@@ -279,7 +279,12 @@ pub(super) fn spawn_workers<F>(queue: &Arc<WorkerQueue>, count: usize, mut spawn
 where
     F: FnMut(usize, Arc<WorkerQueue>) -> io::Result<JoinHandle<()>>,
 {
-    let mut workers = Vec::with_capacity(count);
+    let mut workers = Vec::new();
+    workers.try_reserve_exact(count).map_err(|error| {
+        io::Error::other(format!(
+            "resource preparation failed for {count} local I/O workers: {error}"
+        ))
+    })?;
     for index in 0..count {
         match spawn(index, Arc::clone(queue)) {
             Ok(handle) => workers.push(handle),

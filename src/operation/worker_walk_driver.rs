@@ -851,6 +851,49 @@ mod tests {
         assert!(pending_error.is_some(), "error follows the successful prefix");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn test_walk_batch_and_lookahead_each_allow_their_full_byte_limit() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let batch_path = PathBuf::from(std::ffi::OsString::from_vec(vec![b'b'; LOCAL_WALK_BATCH_BYTES]));
+        let lookahead_path = PathBuf::from(std::ffi::OsString::from_vec(vec![b'l'; LOCAL_WALK_BATCH_BYTES]));
+        let mut sequence = [Some(Ok(batch_path.clone())), Some(Ok(lookahead_path.clone()))].into_iter();
+        let mut pending_entry = None;
+        let mut pending_error = None;
+        let (batch, exhausted) = collect_walk_batch(
+            &mut pending_entry,
+            &mut pending_error,
+            8,
+            LOCAL_WALK_BATCH_BYTES,
+            || sequence.next().flatten(),
+        );
+
+        assert!(!exhausted);
+        assert_eq!(batch.unwrap(), Some(vec![batch_path.clone()]));
+        assert_eq!(
+            pending_entry.as_ref().unwrap().as_os_str().as_encoded_bytes().len(),
+            LOCAL_WALK_BATCH_BYTES,
+            "lookahead may use its complete independent limit"
+        );
+        assert_eq!(
+            batch_path.as_os_str().as_encoded_bytes().len() +
+                pending_entry.as_ref().unwrap().as_os_str().as_encoded_bytes().len(),
+            LOCAL_WALK_BATCH_BYTES * 2,
+            "batch and lookahead together reach the walker's 512 KiB reservation"
+        );
+
+        let (next_batch, exhausted) = collect_walk_batch(
+            &mut pending_entry,
+            &mut pending_error,
+            8,
+            LOCAL_WALK_BATCH_BYTES,
+            || sequence.next().flatten(),
+        );
+        assert!(exhausted);
+        assert_eq!(next_batch.unwrap(), Some(vec![lookahead_path]));
+    }
+
     #[cfg(panic = "unwind")]
     #[test]
     fn test_worker_batch_delivers_panic_error_then_allows_next_batch_and_close() {

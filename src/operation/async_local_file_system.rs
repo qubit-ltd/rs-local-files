@@ -205,7 +205,10 @@ impl AsyncLocalFileSystem {
                 super::LocalSubmitRejection::CapacityExceeded,
             ));
         };
-        let Some(budget) = self.executor.reserve_bytes(super::stream::LOCAL_WALK_BATCH_BYTES) else {
+        let Some(budget) = self
+            .executor
+            .reserve_bytes(super::stream::LOCAL_WALK_BATCH_BYTES * 2)
+        else {
             return Err(super::LocalSubmitError::new(
                 path,
                 super::LocalSubmitRejection::CapacityExceeded,
