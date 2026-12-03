@@ -1186,6 +1186,43 @@ fn test_operation_handle_limits_reserve_the_required_native_handle_count() {
 }
 
 #[test]
+fn test_async_copy_preserves_same_entry_invalid_path_failure() {
+    let directory = tempfile::tempdir().unwrap();
+    let same = directory.path().join("same");
+    std::fs::write(&same, b"original").unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let filesystem = facade(&manager);
+
+    let (mut operation, _) = filesystem
+        .submit_copy(
+            &manager,
+            Default::default(),
+            LocalCopyRequest {
+                source: same.clone(),
+                destination: same.clone(),
+                options: LocalCopyOptions::new(),
+            },
+            Default::default(),
+        )
+        .unwrap();
+
+    match operation.wait_outcome().unwrap() {
+        qubit_operation::OperationOutcome::Failed(failure) => {
+            assert_eq!(
+                qubit_local_files::error::LocalFileErrorKind::InvalidPath,
+                failure.error().kind()
+            );
+            assert_eq!(
+                qubit_local_files::outcome::LocalCopyFailureState::Unchanged,
+                failure.state()
+            );
+            assert_eq!(b"original", std::fs::read(&same).unwrap().as_slice());
+        }
+        other => panic!("same-entry copy must preserve the structured failure: {other:?}"),
+    }
+}
+
+#[test]
 fn test_async_nested_copy_uses_one_directory_reader_budget_for_admission_and_walk() {
     use qubit_local_files::error::LocalFileErrorKind;
     use qubit_local_files::error::LocalResourceKind;

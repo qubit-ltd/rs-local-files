@@ -268,10 +268,55 @@ fn test_rooted_copy_rejects_same_source_and_destination_file() {
 
     assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
     assert_eq!(
+        qubit_local_files::outcome::LocalCopyFailureState::Unchanged,
+        failure.state()
+    );
+    assert_eq!(Some(Path::new("/same/")), failure.error().path());
+    assert_eq!(Some(Path::new("/same/")), failure.error().target());
+    assert_eq!(
         b"keep original",
         fs::read(directory.path().join("same"))
             .expect("source file should remain readable")
             .as_slice(),
+    );
+}
+
+/// Verifies rooted copy rejects a hard-link alias without changing its data.
+#[cfg(unix)]
+#[test]
+fn test_rooted_copy_rejects_hard_link_alias_as_invalid_path() {
+    let directory = tempdir().expect("temporary root should be created");
+    fs::write(directory.path().join("source"), b"original").expect("source should be written");
+    fs::hard_link(directory.path().join("source"), directory.path().join("alias"))
+        .expect("hard-link alias should be created");
+    let rooted = LocalFileSystem::rooted(directory.path()).expect("root authority should open");
+
+    let failure = rooted
+        .copy_with_options(
+            Path::new("source"),
+            Path::new("alias"),
+            &LocalCopyOptions::new().with_conflict(LocalCopyConflictPolicy::Overwrite),
+        )
+        .expect_err("copying onto a hard-link alias must fail");
+
+    assert_eq!(LocalFileErrorKind::InvalidPath, failure.error().kind());
+    assert_eq!(
+        qubit_local_files::outcome::LocalCopyFailureState::Unchanged,
+        failure.state()
+    );
+    assert_eq!(Some(Path::new("/source/")), failure.error().path());
+    assert_eq!(Some(Path::new("/alias/")), failure.error().target());
+    assert_eq!(
+        b"original",
+        fs::read(directory.path().join("source"))
+            .expect("source should remain readable")
+            .as_slice()
+    );
+    assert_eq!(
+        b"original",
+        fs::read(directory.path().join("alias"))
+            .expect("alias should remain readable")
+            .as_slice()
     );
 }
 
