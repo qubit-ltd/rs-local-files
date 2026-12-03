@@ -66,6 +66,14 @@ pub struct LocalStreamResource {
 }
 
 impl LocalStreamResource {
+    /// Installs a native handle into a registered empty worker owner.
+    pub(in crate::operation) fn install_native(&self, native: super::LocalNativeStream) -> io::Result<()> {
+        self.native_writer
+            .as_ref()
+            .ok_or_else(|| io::Error::other("local stream owner cannot accept a native handle"))?
+            .install_native(native)
+    }
+
     /// Wraps a serial-worker control port.
     ///
     /// # Parameters

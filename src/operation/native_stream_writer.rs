@@ -15,6 +15,12 @@ use super::LocalStreamRequest;
 
 /// Private route for writing from an existing shared stream payload.
 pub(super) trait NativeStreamWriter: Send + Sync {
+    /// Installs the native handle after an empty managed owner has been
+    /// admitted, while its ResourceRef still prevents cleanup from starting.
+    fn install_native(&self, _native: super::LocalNativeStream) -> io::Result<()> {
+        Err(io::Error::other("local stream owner cannot accept a native handle"))
+    }
+
     /// Polls one write attempt starting at `offset` in the original payload.
     ///
     /// # Parameters

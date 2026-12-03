@@ -2894,6 +2894,24 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
         ..OperationOptions::default()
     };
 
+    let missing_parent = directory.path().join("scope-refused").join("nested").join("writer");
+    let mut refused_parent = filesystem
+        .submit_open_writer(
+            &manager,
+            rejected.clone(),
+            missing_parent.clone(),
+            LocalWriteOptions::new(qubit_local_files::options::LocalWriteMode::CreateOrReplace)
+                .with_create_parent(),
+        )
+        .unwrap()
+        .0;
+    refused_parent.wait_settlement().unwrap();
+    assert!(!missing_parent.parent().unwrap().exists());
+    assert!(matches!(
+        refused_parent.try_take_outcome().unwrap(),
+        Some(OperationOutcome::Failed(_))
+    ));
+
     let mut failed_reader = filesystem
         .submit_open_reader(
             &manager,

@@ -524,36 +524,63 @@ impl AsyncLocalFileSystem {
             Arc::clone(&budget),
             Arc::clone(&handle),
             observer.clone(),
-            move |_, scope| match filesystem.open_writer_with_options(&execution_path, &options) {
-                Err(error) => {
+            move |_, scope| {
+                if let Some(stop) = super::publish::stop_report(scope) {
                     shrink_byte_budget(&worker_budget);
-                    OperationOutcome::Failed(error)
+                    return OperationOutcome::Stopped(stop);
                 }
-                Ok(writer) => {
-                    let resource = super::stream::WorkerStreamDriver::managed(
-                        scope,
-                        executor,
-                        super::stream::LocalNativeStream::Writer(Box::new(writer)),
-                        worker_budget,
-                        worker_handle,
-                        super::stream::WorkerStreamOptions {
-                            observer: Some(worker_observer),
-                            append_mode: options.mode() == crate::LocalWriteMode::Append,
-                            #[cfg(feature = "test-support")]
-                            authority_identity: Arc::as_ptr(&filesystem.core) as usize,
-                            #[cfg(test)]
-                            reject_registration: false,
-                        },
-                    );
-                    match resource.and_then(super::stream::AsyncLocalFileWriter::new) {
-                        Ok(writer) => OperationOutcome::Succeeded(writer),
-                        Err(error) => OperationOutcome::Failed(crate::LocalFileError::from_io(
+                let resource = match super::stream::WorkerStreamDriver::managed_empty(
+                    scope,
+                    executor,
+                    worker_budget,
+                    worker_handle,
+                    super::stream::WorkerStreamOptions {
+                        observer: Some(worker_observer),
+                        append_mode: options.mode() == crate::LocalWriteMode::Append,
+                        #[cfg(feature = "test-support")]
+                        authority_identity: Arc::as_ptr(&filesystem.core) as usize,
+                        #[cfg(test)]
+                        reject_registration: false,
+                    },
+                ) {
+                    Ok(resource) => resource,
+                    Err(error) => {
+                        return OperationOutcome::Failed(crate::LocalFileError::from_io(
                             crate::LocalFileOperation::OpenWriter,
                             Some(execution_path),
                             None,
                             error,
-                        )),
+                        ));
                     }
+                };
+                if let Some(stop) = super::publish::stop_report(scope) {
+                    drop(resource);
+                    return OperationOutcome::Stopped(stop);
+                }
+                let writer = match filesystem.open_writer_with_options(&execution_path, &options) {
+                    Ok(writer) => writer,
+                    Err(error) => {
+                        drop(resource);
+                        return OperationOutcome::Failed(error);
+                    }
+                };
+                if let Err(error) = resource.install_native(super::stream::LocalNativeStream::Writer(Box::new(writer))) {
+                    drop(resource);
+                    return OperationOutcome::Failed(crate::LocalFileError::from_io(
+                        crate::LocalFileOperation::OpenWriter,
+                        Some(execution_path),
+                        None,
+                        error,
+                    ));
+                }
+                match super::stream::AsyncLocalFileWriter::new(resource) {
+                    Ok(writer) => OperationOutcome::Succeeded(writer),
+                    Err(error) => OperationOutcome::Failed(crate::LocalFileError::from_io(
+                        crate::LocalFileOperation::OpenWriter,
+                        Some(execution_path),
+                        None,
+                        error,
+                    )),
                 }
             },
         );

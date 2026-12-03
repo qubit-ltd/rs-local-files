@@ -67,6 +67,28 @@ impl WorkerStreamDriver {
         handle_budget: Arc<super::super::internal::permits::Permit>,
         options: WorkerStreamOptions,
     ) -> io::Result<ResourceRef<LocalStreamResource>> {
+        Self::managed_inner(scope, executor, Some(native), buffer_budget, handle_budget, options)
+    }
+
+    /// Registers an empty worker owner before native writer creation.
+    pub(crate) fn managed_empty(
+        scope: &qubit_operation::OperationScope,
+        executor: super::super::LocalIoExecutor,
+        buffer_budget: Arc<Mutex<super::super::internal::permits::Permit>>,
+        handle_budget: Arc<super::super::internal::permits::Permit>,
+        options: WorkerStreamOptions,
+    ) -> io::Result<ResourceRef<LocalStreamResource>> {
+        Self::managed_inner(scope, executor, None, buffer_budget, handle_budget, options)
+    }
+
+    fn managed_inner(
+        scope: &qubit_operation::OperationScope,
+        executor: super::super::LocalIoExecutor,
+        native: Option<LocalNativeStream>,
+        buffer_budget: Arc<Mutex<super::super::internal::permits::Permit>>,
+        handle_budget: Arc<super::super::internal::permits::Permit>,
+        options: WorkerStreamOptions,
+    ) -> io::Result<ResourceRef<LocalStreamResource>> {
         #[cfg(test)]
         let reject_registration = options.reject_registration;
         let resources = scope
@@ -82,7 +104,7 @@ impl WorkerStreamDriver {
         let cleanup = WorkerCleanup::<LocalStreamResource>::policy();
         let resource = LocalStreamResource::new_native(Self(Arc::new(WorkerStreamInner {
             executor,
-            native: Mutex::new(Some(native)),
+            native: Mutex::new(native),
             state: Mutex::new(WorkerStreamState {
                 commands: HashMap::new(),
             }),
@@ -391,6 +413,15 @@ impl LocalStreamDriver for WorkerStreamDriver {
 }
 
 impl NativeStreamWriter for WorkerStreamDriver {
+    fn install_native(&self, native: LocalNativeStream) -> io::Result<()> {
+        let mut slot = self.0.native.lock().unwrap_or_else(|error| error.into_inner());
+        if slot.is_some() {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "local stream native handle is already installed"));
+        }
+        *slot = Some(native);
+        Ok(())
+    }
+
     /// Polls one native attempt while preserving the original parent payload.
     ///
     /// # Parameters
