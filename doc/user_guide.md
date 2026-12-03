@@ -263,11 +263,13 @@ operation outcome reports `InvalidOptions`. Submission first reserves the full
 allowance, so insufficient shared capacity returns `CapacityExceeded` before
 that outcome is created.
 
-The worker retains one batch of at most 256 KiB and at most one deferred path
-for lookahead, also bounded to 256 KiB. A single path larger than that lookahead
-bound is discarded and reported as a resource-limit error. The batch and
-lookahead bounds are separate; together they cap walker-retained path bytes at
-512 KiB, excluding allocation overhead.
+Each submitted walker reserves 512 KiB from the executor's shared owned-byte
+pool for path storage. The worker retains one batch of at most 256 KiB and at
+most one deferred path for lookahead, also bounded to 256 KiB. A single path
+larger than that lookahead bound is discarded and reported as a resource-limit
+error. Both bounds fit within the reservation, excluding allocation overhead.
+Concurrent walkers each reserve the full 512 KiB, so size the shared pool for
+the desired walker concurrency and other active operations.
 
 If cleanup reports a retained walker owner, settlement carries a recovery handle.
 Keep it until cleanup succeeds or ownership is handed to an operator. A walker

@@ -226,9 +226,10 @@ authority 与 cleanup reservation 使用各自的生命周期。并发 walker �
 完整预留时，提交先以 `CapacityExceeded` 拒绝请求；资源充足时才会接纳任务，并由 operation outcome
 报告 `InvalidOptions`。
 
-worker 保留一个不超过 256 KiB 的批次，以及至多一个用于前瞻的延迟路径，后者也不超过 256 KiB。
-单条路径超过前瞻上限时会被丢弃，并报告资源限制错误。批次和前瞻分别计限；walker 保留的路径字节
-合计最多 512 KiB，不包括分配器开销。
+每次提交 walker 时，都会从 executor 共享的已拥有字节池预留 512 KiB 用于路径存储。worker 保留一个
+不超过 256 KiB 的批次，以及至多一个用于前瞻的延迟路径，后者也不超过 256 KiB。单条路径超过前瞻
+上限时会被丢弃，并报告资源限制错误。两项限额都包含在这份预留内，不包括分配器开销。每个并发
+walker 都会预留完整的 512 KiB；请根据目标并发数及其他活跃操作配置共享池。
 
 如果清理报告保留了 walker owner，settlement 会携带 recovery handle。清理成功或完成运维交接前应
 一直保留它。原生 walker 接纳时已预留清理队列槽位，普通队列饱和不会占用该槽位；worker 已停止或

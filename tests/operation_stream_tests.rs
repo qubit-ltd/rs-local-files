@@ -2761,7 +2761,7 @@ fn test_failed_stream_opens_release_byte_reservations_before_outcome() {
     let executor = LocalIoExecutor::new(
         manager.clone(),
         LocalExecutionConfig {
-            max_owned_bytes: 256 * 1024,
+            max_owned_bytes: 512 * 1024,
             ..LocalExecutionConfig::default()
         },
     )
@@ -2915,7 +2915,7 @@ fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
     let executor = LocalIoExecutor::new(
         manager.clone(),
         LocalExecutionConfig {
-            max_owned_bytes: LOCAL_WALK_BATCH_BYTES,
+            max_owned_bytes: LOCAL_WALK_BATCH_BYTES * 2,
             ..LocalExecutionConfig::default()
         },
     )
@@ -2997,7 +2997,7 @@ fn test_settled_walker_reuses_full_byte_budget_after_all_close_paths() {
         manager.clone(),
         LocalExecutionConfig {
             max_open_handles: 1,
-            max_owned_bytes: LOCAL_WALK_BATCH_BYTES,
+            max_owned_bytes: LOCAL_WALK_BATCH_BYTES * 2,
             ..LocalExecutionConfig::default()
         },
     )
@@ -3015,7 +3015,7 @@ fn test_settled_walker_reuses_full_byte_budget_after_all_close_paths() {
             .unwrap();
         let mut walker = match opening.wait_outcome().unwrap() {
             OperationOutcome::Succeeded(walker) => walker,
-            _ => panic!("walker should open with exactly one batch of byte capacity"),
+            _ => panic!("walker should open with exactly two batches of byte capacity"),
         };
 
         match close_path {
@@ -3050,7 +3050,7 @@ fn test_settled_walker_reuses_full_byte_budget_after_all_close_paths() {
                 directory.path().to_path_buf(),
                 LocalListOptions::default(),
             )
-            .expect("the first submission after settlement should reserve the full byte quota");
+            .expect("the first submission after settlement should reserve both batches of byte quota");
         let mut reopened_walker = match reopened.wait_outcome().unwrap() {
             OperationOutcome::Succeeded(walker) => walker,
             _ => panic!("the walker should reopen after {close_path} cleanup"),
@@ -3059,4 +3059,70 @@ fn test_settled_walker_reuses_full_byte_budget_after_all_close_paths() {
         drop(reopened_walker);
         reopened.wait_settlement().unwrap();
     }
+}
+
+#[test]
+fn test_walker_reserves_batch_and_lookahead_from_shared_byte_pool() {
+    use qubit_local_files::LocalFileSystem;
+    use qubit_local_files::operation::LocalExecutionConfig;
+    use qubit_local_files::operation::LocalIoExecutor;
+    use qubit_local_files::operation::stream::LOCAL_WALK_BATCH_BYTES;
+    use qubit_local_files::options::LocalListOptions;
+    use qubit_operation::ManagerOptions;
+    use qubit_operation::OperationManager;
+    use qubit_operation::OperationOutcome;
+
+    let directory = tempfile::tempdir().unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let executor = LocalIoExecutor::new(
+        manager.clone(),
+        LocalExecutionConfig {
+            max_owned_bytes: LOCAL_WALK_BATCH_BYTES * 2,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
+    let mut first = filesystem
+        .submit_open_walker(
+            &manager,
+            Default::default(),
+            directory.path().to_path_buf(),
+            LocalListOptions::default(),
+        )
+        .unwrap();
+    let mut first_walker = match first.wait_outcome().unwrap() {
+        OperationOutcome::Succeeded(walker) => walker,
+        _ => panic!("first walker should open"),
+    };
+
+    let second = filesystem.submit_open_walker(
+        &manager,
+        Default::default(),
+        directory.path().to_path_buf(),
+        LocalListOptions::default(),
+    );
+    assert!(
+        second.is_err(),
+        "512 KiB shared pool must reserve the full batch-plus-lookahead budget once"
+    );
+
+    poll_worker(|cx| Box::pin(first_walker.close()).as_mut().poll(cx)).unwrap();
+    drop(first_walker);
+    first.wait_settlement().unwrap();
+    let mut second = filesystem
+        .submit_open_walker(
+            &manager,
+            Default::default(),
+            directory.path().to_path_buf(),
+            LocalListOptions::default(),
+        )
+        .expect("closing the first walker should return the complete 512 KiB reservation");
+    let mut second_walker = match second.wait_outcome().unwrap() {
+        OperationOutcome::Succeeded(walker) => walker,
+        _ => panic!("second walker should open after quota is returned"),
+    };
+    poll_worker(|cx| Box::pin(second_walker.close()).as_mut().poll(cx)).unwrap();
+    drop(second_walker);
+    second.wait_settlement().unwrap();
 }
