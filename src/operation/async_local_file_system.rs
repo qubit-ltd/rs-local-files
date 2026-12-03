@@ -639,25 +639,6 @@ impl AsyncLocalFileSystem {
                         super::LocalDurabilityState::Unknown,
                     );
                 }
-                #[cfg(feature = "test-support")]
-                if crate::local::test_support_enabled_for_path(
-                    "async-open-writer-post-open-failure",
-                    &execution_path,
-                ) {
-                    drop(writer);
-                    drop(resource);
-                    let error = crate::LocalFileError::from_io(
-                        crate::LocalFileOperation::OpenWriter,
-                        Some(execution_path),
-                        None,
-                        std::io::Error::other("injected failure after native writer open"),
-                    );
-                    return OperationOutcome::Failed(if created_parent {
-                        error.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
-                    } else {
-                        error
-                    });
-                }
                 if let Err(error) = resource.install_native(super::stream::LocalNativeStream::Writer(Box::new(writer))) {
                     drop(resource);
                     let error = crate::LocalFileError::from_io(
@@ -665,6 +646,26 @@ impl AsyncLocalFileSystem {
                         Some(execution_path),
                         None,
                         error,
+                    );
+                    return OperationOutcome::Failed(if created_parent {
+                        error.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
+                    } else {
+                        error
+                    });
+                }
+                #[cfg(feature = "test-support")]
+                if crate::local::test_support_enabled_for_path(
+                    "async-open-writer-post-open-failure",
+                    &execution_path,
+                ) {
+                    // The registered owner now holds the native writer, so dropping its reference
+                    // exercises the same terminal cleanup path as a late stop request.
+                    drop(resource);
+                    let error = crate::LocalFileError::from_io(
+                        crate::LocalFileOperation::OpenWriter,
+                        Some(execution_path),
+                        None,
+                        std::io::Error::other("injected failure after native writer installation"),
                     );
                     return OperationOutcome::Failed(if created_parent {
                         error.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)

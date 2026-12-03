@@ -66,8 +66,28 @@ pub struct LocalStreamResource {
 }
 
 impl LocalStreamResource {
-    /// Installs a native handle into a registered empty worker owner.
-    pub(in crate::operation) fn install_native(&self, native: super::LocalNativeStream) -> io::Result<()> {
+    /// Installs a native handle into this registered empty worker owner.
+    ///
+    /// The caller must retain this resource reference until installation
+    /// completes, preventing the operation scope from starting cleanup first.
+    /// Installation transfers ownership of the handle to the worker driver.
+    ///
+    /// # Parameters
+    ///
+    /// * `native` - Exclusive native reader or writer handle to transfer.
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` after the worker accepts the handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if this resource has no native installation route or
+    /// the worker already owns a native handle.
+    pub(in crate::operation) fn install_native(
+        &self,
+        native: super::LocalNativeStream,
+    ) -> io::Result<()> {
         self.native_writer
             .as_ref()
             .ok_or_else(|| io::Error::other("local stream owner cannot accept a native handle"))?

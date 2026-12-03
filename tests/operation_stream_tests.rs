@@ -3510,11 +3510,20 @@ fn test_staged_writer_post_open_failure_reports_partial_parent_effect() {
                 facts.snapshot().publication,
                 LocalPublicationState::NotPublished
             );
-            assert!(target.parent().unwrap().is_dir());
-            assert!(!target.exists());
             let settlement = opening.wait_settlement().unwrap();
-            assert_eq!(settlement.released_count, 1);
-            assert!(settlement.cleanup_failures.is_empty());
+            assert_eq!(
+                settlement.released_count, 1,
+                "registered writer owner must settle"
+            );
+            assert!(
+                settlement.cleanup_failures.is_empty(),
+                "owner cleanup must complete"
+            );
+            assert!(
+                target.parent().unwrap().is_dir(),
+                "parent creation remains applied"
+            );
+            assert!(!target.exists(), "failure must not publish the target");
             drop(fault);
         }
     }

@@ -78,6 +78,29 @@ impl WorkerStreamDriver {
     }
 
     /// Registers an empty worker owner before native writer creation.
+    ///
+    /// Keeping the returned reference alive prevents scope cleanup from
+    /// starting until the newly opened native writer has been installed.
+    ///
+    /// # Parameters
+    ///
+    /// * `scope` - Operation scope that owns cleanup for the stream.
+    /// * `executor` - Serial I/O executor used by this stream.
+    /// * `buffer_budget` - Reservation retained for stream buffers.
+    /// * `handle_budget` - Reservation retained while the native handle is
+    ///   open.
+    /// * `options` - Observer, append behavior, and filesystem identity
+    ///   captured when the stream is registered.
+    ///
+    /// # Returns
+    ///
+    /// Returns the resource reference that owns the empty worker and accepts
+    /// its later native handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the scope cannot create a resource scope, cleanup
+    /// capacity is exhausted, or the resource cannot be registered.
     pub(crate) fn managed_empty(
         scope: &qubit_operation::OperationScope,
         executor: super::super::LocalIoExecutor,
@@ -88,6 +111,32 @@ impl WorkerStreamDriver {
         Self::managed_inner(scope, executor, None, buffer_budget, handle_budget, options)
     }
 
+    /// Builds and registers the worker owner with either an initial native
+    /// stream or an empty slot for a writer opened after registration.
+    ///
+    /// Registration failures dispose the unregistered resource and release
+    /// its buffer reservation; successful registration ties cleanup to the
+    /// operation scope.
+    ///
+    /// # Parameters
+    ///
+    /// * `scope` - Operation scope that owns cleanup for the stream.
+    /// * `executor` - Serial I/O executor used by this stream.
+    /// * `native` - Optional exclusive native stream installed at registration.
+    /// * `buffer_budget` - Reservation retained for stream buffers.
+    /// * `handle_budget` - Reservation retained while the native handle is
+    ///   open.
+    /// * `options` - Observer, append behavior, and filesystem identity
+    ///   captured when the stream is registered.
+    ///
+    /// # Returns
+    ///
+    /// Returns the resource reference that ties worker cleanup to `scope`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the scope cannot create a resource scope, cleanup
+    /// capacity is exhausted, or the worker cannot be registered.
     fn managed_inner(
         scope: &qubit_operation::OperationScope,
         executor: super::super::LocalIoExecutor,
@@ -453,6 +502,19 @@ impl LocalStreamDriver for WorkerStreamDriver {
 }
 
 impl NativeStreamWriter for WorkerStreamDriver {
+    /// Installs the first native handle into the worker's empty native slot.
+    ///
+    /// # Parameters
+    ///
+    /// * `native` - Exclusive native reader or writer handle to transfer.
+    ///
+    /// # Returns
+    ///
+    /// Returns `Ok(())` when the worker takes ownership of the handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns `AlreadyExists` if a native handle is already installed.
     fn install_native(&self, native: LocalNativeStream) -> io::Result<()> {
         let mut slot = self
             .0
