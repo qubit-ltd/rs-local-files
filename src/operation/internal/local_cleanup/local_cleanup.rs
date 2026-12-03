@@ -21,7 +21,7 @@ use super::CleanupPanicObservation;
 use super::CleanupState;
 use super::CleanupWait;
 use super::cleanup_failure;
-use super::cleanup_resource;
+use super::cleanup_resource_with;
 use super::publish_cleanup_result;
 use crate::operation::executor::LocalCleanupExecutor;
 use crate::operation::temp::LocalTempResource;
@@ -37,7 +37,7 @@ pub struct LocalCleanup {
     pub(in crate::operation) executor: LocalCleanupExecutor,
     /// One-shot panic injection attached to this cleanup policy instance.
     #[cfg(test)]
-    pub(super) panic_after_owner_take: Mutex<Option<SyncSender<CleanupPanicObservation>>>,
+    pub(super) panic_during_cleanup: Mutex<Option<SyncSender<CleanupPanicObservation>>>,
     /// Poisons worker state locks once to exercise recovery paths.
     #[cfg(test)]
     pub(super) poison_state_locks: Mutex<bool>,
@@ -53,21 +53,21 @@ impl LocalCleanup {
         Self {
             executor,
             #[cfg(test)]
-            panic_after_owner_take: Mutex::new(None),
+            panic_during_cleanup: Mutex::new(None),
             #[cfg(test)]
             poison_state_locks: Mutex::new(false),
         }
     }
 
-    /// Arms one synthetic panic after this instance removes its owner.
+    /// Arms one synthetic panic while this instance borrows its owner.
     ///
     /// # Parameters
     ///
     /// * `sender` — receives observations from the injected panic path.
     #[cfg(test)]
-    pub(super) fn inject_panic_after_owner_take(&self, sender: SyncSender<CleanupPanicObservation>) {
+    pub(super) fn inject_panic_during_cleanup(&self, sender: SyncSender<CleanupPanicObservation>) {
         *self
-            .panic_after_owner_take
+            .panic_during_cleanup
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = Some(sender);
     }
@@ -114,31 +114,42 @@ impl AsyncCleanup<LocalTempResource> for LocalCleanup {
             crate::operation::poison_test_mutex(&state.owner);
         }
         #[cfg(test)]
-        let panic_after_owner_take = self
-            .panic_after_owner_take
+        let panic_during_cleanup = self
+            .panic_during_cleanup
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .take();
         let worker_state = Arc::clone(&state);
         let job = Box::new(move || {
-            let Some(resource) = worker_state.owner.lock().unwrap_or_else(|e| e.into_inner()).take() else {
-                return;
-            };
-            #[cfg(test)]
-            if let Some(sender) = panic_after_owner_take {
-                let observation = CleanupPanicObservation {
-                    owner_removed: worker_state.owner.lock().unwrap_or_else(|e| e.into_inner()).is_none(),
-                    pending_result_empty: worker_state
-                        .pending_result
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .is_none(),
-                    result_empty: worker_state.result.lock().unwrap_or_else(|e| e.into_inner()).is_none(),
+            let result = {
+                let mut owner = worker_state.owner.lock().unwrap_or_else(|e| e.into_inner());
+                let Some(resource) = owner.as_ref() else {
+                    return;
                 };
-                let _ = sender.send(observation);
-                panic!("injected LocalCleanup panic after owner removal");
-            }
-            let result = cleanup_resource(resource);
+                let cleanup = cleanup_resource_with(resource, || {
+                    #[cfg(test)]
+                    if let Some(sender) = panic_during_cleanup {
+                        let observation = CleanupPanicObservation {
+                            owner_removed: false,
+                            pending_result_empty: worker_state
+                                .pending_result
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .is_none(),
+                            result_empty: worker_state.result.lock().unwrap_or_else(|e| e.into_inner()).is_none(),
+                        };
+                        let _ = sender.send(observation);
+                        panic!("injected LocalCleanup panic while borrowing owner");
+                    }
+                });
+                match cleanup {
+                    Ok(()) => {
+                        owner.take();
+                        None
+                    }
+                    Err(error) => owner.take().map(|resource| (error, resource)),
+                }
+            };
             *worker_state.pending_result.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
         });
         let completion_state = Arc::clone(&state);
