@@ -127,6 +127,11 @@ impl LocalAtomicWriteError {
     }
 
     /// Returns whether this open created a parent directory before failure.
+    ///
+    /// # Returns
+    ///
+    /// `true` only when this write attempt actually created at least one
+    /// parent directory.
     #[must_use]
     pub(crate) const fn created_parent(&self) -> bool {
         self.created_parent
@@ -136,6 +141,10 @@ impl LocalAtomicWriteError {
     ///
     /// The fact is supplied by the creation operation itself and is retained
     /// alongside the destination and publication diagnostics.
+    ///
+    /// # Returns
+    ///
+    /// This error with the supplied parent-creation fact recorded.
     pub(crate) fn with_created_parent(mut self, created: bool) -> Self {
         self.created_parent = created;
         self

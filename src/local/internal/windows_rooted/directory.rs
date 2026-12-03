@@ -16,6 +16,7 @@ use std::io::Result;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
+use std::path::PathBuf;
 use std::ptr::null;
 use std::ptr::null_mut;
 
@@ -340,9 +341,13 @@ pub(crate) fn create_rooted_directory(
     exists_ok: bool,
 ) -> Result<()> {
     let mut created_any = false;
+    #[cfg(feature = "test-support")]
+    let diagnostic_path = Some(_diagnostic_root.join(path.as_path()));
+    #[cfg(not(feature = "test-support"))]
+    let diagnostic_path = None;
     create_rooted_directory_with_progress(
         root,
-        _diagnostic_root,
+        diagnostic_path,
         path,
         recursive,
         exists_ok,
@@ -360,11 +365,18 @@ pub(crate) fn create_rooted_directory(
 /// # Parameters
 ///
 /// * `root` is the opened directory authority for the relative path.
-/// * `diagnostic_root` is reserved for matching the directory helper contract.
+/// * `diagnostic_path` optionally identifies the target for test-support fault
+///   selection; production builds do not construct this path.
 /// * `path` is the validated relative directory path.
 /// * `recursive` controls whether missing intermediate components are created.
 /// * `exists_ok` permits the final directory to exist already.
 /// * `created_any` receives whether any component was created by this call.
+///
+/// # Returns
+///
+/// `Ok(())` after processing all components; `created_any` reports whether
+/// this call created any component. An error leaves partial creation progress
+/// in `created_any`.
 ///
 /// # Errors
 ///
@@ -372,7 +384,7 @@ pub(crate) fn create_rooted_directory(
 /// for components successfully created before the failure.
 pub(crate) fn create_rooted_directory_with_progress(
     root: &File,
-    _diagnostic_root: &Path,
+    diagnostic_path: Option<PathBuf>,
     path: &LocalRelativePath,
     recursive: bool,
     exists_ok: bool,
@@ -402,6 +414,16 @@ pub(crate) fn create_rooted_directory_with_progress(
         ) {
             Ok((directory, created)) => {
                 *created_any |= created;
+                #[cfg(feature = "test-support")]
+                if *created_any
+                    && diagnostic_path.as_deref().is_some_and(|path| {
+                        crate::local::take_test_support_for_path("rooted-parent-after-create", path)
+                    })
+                {
+                    return Err(Error::other(
+                        "injected failure after rooted parent creation",
+                    ));
+                }
                 verify_real_directory(&directory)?;
                 parent = directory;
             }

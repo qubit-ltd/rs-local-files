@@ -160,6 +160,10 @@ impl LocalFileWriter {
     ///
     /// The result is forwarded from the active backend's recorded creation
     /// facts; it does not infer ownership from the path's current existence.
+    ///
+    /// # Returns
+    ///
+    /// `true` when opening the staged writer actually created a parent.
     pub(crate) fn created_parent(&self) -> bool {
         self.backend
             .as_ref()

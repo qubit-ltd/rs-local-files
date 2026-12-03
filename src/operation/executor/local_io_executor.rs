@@ -239,6 +239,11 @@ impl LocalIoExecutor {
         self.inner.cleanup_slots.try_acquire(1)
     }
     /// Holds one cleanup slot for deterministic admission tests.
+    ///
+    /// # Returns
+    ///
+    /// `Some` with a guard that holds one cleanup slot, or `None` when no slot
+    /// is currently available.
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn reserve_cleanup_for_test(&self) -> Option<super::super::types::TestCleanupPermit> {

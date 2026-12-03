@@ -131,6 +131,10 @@ impl LocalAtomicWriter {
     ///
     /// The result comes from the successful directory-creation calls retained
     /// by this writer and does not inspect the destination path afterward.
+    ///
+    /// # Returns
+    ///
+    /// `true` when parent preparation created at least one directory.
     pub(crate) fn created_parent(&self) -> bool {
         !self.parent_dirs_to_sync.is_empty()
     }

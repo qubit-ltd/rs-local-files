@@ -59,6 +59,10 @@ impl RootedParent {
     ///
     /// This bit is set by successful `mkdirat` calls made during this
     /// operation, including when a later component fails.
+    ///
+    /// # Returns
+    ///
+    /// `true` when at least one parent component was created by this traversal.
     pub(in crate::local) const fn created_parent(&self) -> bool {
         self.created_parent
     }

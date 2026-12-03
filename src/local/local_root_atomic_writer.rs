@@ -193,6 +193,11 @@ impl LocalRootAtomicWriter {
     /// Unix derives this from retained synchronization descriptors for actual
     /// successful `mkdirat` calls. Windows retains the native `FILE_CREATED`
     /// disposition result for each component opened during parent preparation.
+    ///
+    /// # Returns
+    ///
+    /// `true` when this writer's parent preparation created at least one
+    /// directory.
     pub(crate) fn created_parent(&self) -> bool {
         #[cfg(unix)]
         {
@@ -448,6 +453,10 @@ impl LocalRootAtomicWriter {
     ) -> Result<Self, LocalAtomicWriteError> {
         let requested_path = path.as_path().to_path_buf();
         let mut created_parent = false;
+        #[cfg(feature = "test-support")]
+        let diagnostic_path = Some(diagnostic_root.join(path.as_path()));
+        #[cfg(not(feature = "test-support"))]
+        let diagnostic_path = None;
         if options.creates_parent()
             && let Some(parent) = path
                 .as_path()
@@ -466,7 +475,7 @@ impl LocalRootAtomicWriter {
             map_atomic_error(
                 crate::local::internal::create_rooted_directory_with_progress(
                     root,
-                    diagnostic_root,
+                    diagnostic_path,
                     &parent,
                     true,
                     true,

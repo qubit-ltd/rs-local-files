@@ -20,6 +20,10 @@ impl RootedParentCreationError {
     ///
     /// The wrapper remains in the standard error source chain so atomic writer
     /// mapping can distinguish partial directory creation from no effect.
+    ///
+    /// # Returns
+    ///
+    /// An I/O error carrying this typed creation-progress marker.
     #[cfg(unix)]
     pub(crate) fn wrap(source: io::Error) -> io::Error {
         io::Error::new(source.kind(), Self { source })
@@ -29,6 +33,10 @@ impl RootedParentCreationError {
     ///
     /// Traverses the source chain so additional I/O context does not hide the
     /// typed partial-effect marker.
+    ///
+    /// # Returns
+    ///
+    /// `true` if the error chain contains this creation marker.
     pub(crate) fn contains(error: &io::Error) -> bool {
         let mut source: Option<&(dyn std::error::Error + 'static)> = error
             .get_ref()

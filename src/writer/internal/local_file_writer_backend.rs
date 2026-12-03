@@ -41,6 +41,10 @@ impl LocalFileWriterBackend {
     ///
     /// Append backends do not prepare parent directories and therefore return
     /// false.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the active staged backend created at least one parent.
     pub(crate) fn created_parent(&self) -> bool {
         match self {
             Self::Staged(writer) => writer.created_parent(),
