@@ -269,10 +269,13 @@ allowance, so insufficient shared capacity returns `CapacityExceeded` before
 that outcome is created.
 
 Each submitted walker reserves 512 KiB from the executor's shared owned-byte
-pool for path storage. The worker retains one batch of at most 256 KiB and at
-most one deferred path for lookahead, also bounded to 256 KiB. A single path
-larger than that lookahead bound is discarded and reported as a resource-limit
-error. Both bounds fit within the reservation, excluding allocation overhead.
+pool for path storage. The worker retains one batch of at most
+`LOCAL_WALK_BATCH_BYTES` (256 KiB) and at most one deferred path for lookahead,
+also bounded to `LOCAL_WALK_BATCH_BYTES`. The public constant is the maximum
+for each individual batch; the complete reservation covers both allocations.
+A single path larger than that lookahead bound is discarded and reported as a
+resource-limit error. Both bounds fit within the reservation, excluding
+allocation overhead.
 Concurrent walkers each reserve the full 512 KiB, so size the shared pool for
 the desired walker concurrency and other active operations.
 

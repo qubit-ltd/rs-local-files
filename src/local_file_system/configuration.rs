@@ -196,13 +196,10 @@ impl LocalFileSystem {
     ///
     /// # Errors
     ///
-    /// Rooted filesystems reject a `FollowAcrossScope` override because it
-    /// would allow a read to escape the retained root.
-    ///
-    /// # Errors
-    ///
     /// Returns `InvalidOptions` when the configured policy is incompatible
-    /// with this filesystem's scope. The previous options remain installed.
+    /// with this filesystem's scope. Rooted filesystems reject a
+    /// `FollowAcrossScope` override because it would allow a read to escape
+    /// the retained root. The previous options remain installed on error.
     #[inline]
     pub fn set_default_read_options(&mut self, options: LocalReadOptions) -> LocalResult<()> {
         if let Some(policy) = options.symlink_policy() {

@@ -153,7 +153,11 @@ pub use local_stream_request::LocalStreamRequest;
 pub const LOCAL_STREAM_BUFFER_SIZE: usize = 64 * 1024;
 /// Maximum directory entries returned by one walker batch.
 pub const LOCAL_WALK_BATCH_ENTRIES: usize = 128;
-/// Maximum encoded path bytes returned by one walker batch.
+/// Maximum encoded path bytes in one walker batch and in its single lookahead.
+///
+/// Each submitted walker reserves twice this amount from the shared owned-byte
+/// pool: one batch plus one deferred path. The constant remains the maximum for
+/// a single batch, not the complete per-walker reservation.
 pub const LOCAL_WALK_BATCH_BYTES: usize = 256 * 1024;
 
 /// Starts draining queued stream commands on the serial worker.

@@ -53,6 +53,8 @@ pub type LocalStageOperation = AsyncOperationHandle<LocalReadLease, LocalStageFa
 /// Stages owned bytes, seals the managed temporary file, and returns a lease.
 /// The owned byte capacity is reserved before admission and returned on any
 /// pre-admission rejection.
+/// The disk reservation moves with the native temporary-file owner and remains
+/// held for as long as that resource owns the staged contents.
 ///
 /// # Parameters
 ///
@@ -141,7 +143,8 @@ pub fn stage_bytes(
 /// * `bytes` — payload written to the new file.
 /// * `stage` — limits and privacy/export requirements for the stage.
 /// * `owned` — reservation for the caller's owned payload allocation.
-/// * `disk` — additional disk capacity reserved for the staged contents.
+/// * `disk` — disk-capacity reservation transferred to the native temporary
+///   file owner and retained while it owns the staged contents.
 /// * `temp_options` — native temporary-file creation policy.
 async fn stage_bytes_in_scope(
     filesystem: crate::LocalFileSystem,
