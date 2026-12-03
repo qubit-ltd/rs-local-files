@@ -25,6 +25,8 @@ use qubit_local_files::options::LocalCreateDirectoryOptions;
 use qubit_local_files::options::LocalDeleteOptions;
 use qubit_local_files::options::LocalListOptions;
 use qubit_local_files::options::LocalReadOptions;
+use qubit_local_files::options::LocalReadAllOptions;
+use qubit_local_files::options::LocalObservedReadOptions;
 use qubit_local_files::options::LocalRenameOptions;
 use qubit_local_files::options::LocalTempDirectoryOptions;
 use qubit_local_files::options::LocalTempFileOptions;
@@ -256,6 +258,55 @@ fn test_public_facade_uses_complete_instance_defaults() {
     temporary_directory
         .cleanup()
         .expect("default temporary directory should clean up");
+}
+
+/// Rooted reader defaults are validated before replacement and inherited by
+/// convenience reads; explicit options retain their read-time validation.
+#[test]
+fn test_default_read_scope_validation_preserves_previous_options() {
+    let directory = tempdir().expect("temporary directory should be created");
+    fs::write(directory.path().join("payload"), b"payload").expect("payload should be written");
+    let mut rooted = LocalFileSystem::rooted(directory.path()).expect("Rooted filesystem should open");
+    let valid = LocalReadOptions::new().with_symlink_policy(LocalSymlinkPolicy::Reject);
+    rooted.set_default_read_options(valid).expect("Rooted Reject default should be accepted");
+    assert_eq!(Some(LocalSymlinkPolicy::Reject), rooted.default_read_options().symlink_policy());
+
+    let error = rooted
+        .set_default_read_options(LocalReadOptions::new().with_symlink_policy(LocalSymlinkPolicy::FollowAcrossScope))
+        .expect_err("Rooted must reject FollowAcrossScope defaults");
+    assert_eq!(LocalFileErrorKind::InvalidOptions, error.kind());
+    assert_eq!(qubit_local_files::error::LocalFileOperation::Configure, error.operation());
+    assert_eq!(Some(LocalSymlinkPolicy::Reject), rooted.default_read_options().symlink_policy());
+
+    assert_eq!(b"payload", rooted.read_all(Path::new("/payload")).unwrap().as_slice());
+    assert_eq!(b"pay", rooted.read_prefix(Path::new("/payload"), 3).unwrap().as_slice());
+    let mut reader = rooted.open_reader(Path::new("/payload")).unwrap();
+    let mut bytes = Vec::new();
+    Streams::copy_input_to_output(&mut reader, &mut bytes).unwrap();
+    assert_eq!(b"payload", bytes.as_slice());
+    let mut observed = rooted
+        .open_observed_reader(Path::new("/payload"), &LocalObservedReadOptions::new())
+        .expect("observed reader should inherit valid defaults");
+    let mut observed_bytes = Vec::new();
+    Streams::copy_input_to_output(&mut observed, &mut observed_bytes).unwrap();
+    assert_eq!(b"payload", observed_bytes.as_slice());
+
+    assert_eq!(LocalFileErrorKind::InvalidOptions,
+        rooted.open_reader_with_options(
+            Path::new("/payload"),
+            &LocalReadOptions::new().with_symlink_policy(LocalSymlinkPolicy::FollowAcrossScope),
+        ).unwrap_err().kind());
+
+    let explicit = LocalReadAllOptions::new().with_read_options(
+        LocalReadOptions::new().with_symlink_policy(LocalSymlinkPolicy::FollowAcrossScope),
+    );
+    assert_eq!(LocalFileErrorKind::InvalidOptions,
+        rooted.read_all_with_options(Path::new("/payload"), &explicit).unwrap_err().kind());
+
+    let mut host = LocalFileSystem::host().expect("Host filesystem should open");
+    host.set_default_read_options(LocalReadOptions::new().with_symlink_policy(LocalSymlinkPolicy::FollowAcrossScope))
+        .expect("Host should accept FollowAcrossScope defaults");
+    assert_eq!(Some(LocalSymlinkPolicy::FollowAcrossScope), host.default_read_options().symlink_policy());
 }
 
 /// Verifies public failures from capability probes and protected Rooted
