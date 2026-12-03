@@ -70,6 +70,10 @@ pub struct LocalWalkResource {
     /// Native close wait registry; custom drivers keep their own notification
     /// policy.
     close_state: Option<Arc<Mutex<WorkerWalkCloseState>>>,
+    /// Retry hook for a worker-owned cleanup attempt after policy failure.
+    cleanup_retry: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Marks a worker failure already returned to the cleanup policy.
+    cleanup_failure_observed: AtomicBool,
 }
 
 #[cfg(all(test, panic = "unwind"))]
@@ -150,6 +154,8 @@ impl LocalWalkResource {
             claimed: AtomicBool::new(false),
             resource_id: Arc::new(Mutex::new(None)),
             close_state: None,
+            cleanup_retry: None,
+            cleanup_failure_observed: AtomicBool::new(false),
         }
     }
 
@@ -158,10 +164,26 @@ impl LocalWalkResource {
     /// # Parameters
     /// - `driver` — worker adapter that owns the native directory iterator.
     /// - `close_state` — terminal state shared by native close waiters.
-    pub(super) fn new_native(driver: impl LocalWalkDriver, close_state: Arc<Mutex<WorkerWalkCloseState>>) -> Self {
+    pub(super) fn new_native(
+        driver: impl LocalWalkDriver,
+        close_state: Arc<Mutex<WorkerWalkCloseState>>,
+        cleanup_retry: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
         let mut resource = Self::new(driver);
         resource.close_state = Some(close_state);
+        resource.cleanup_retry = Some(cleanup_retry);
         resource
+    }
+
+    /// Requests the initial close, or a fresh attempt after policy observed failure.
+    pub(super) fn request_managed_cleanup(&self) {
+        if self.cleanup_failure_observed.swap(false, Ordering::AcqRel) {
+            if let Some(retry) = &self.cleanup_retry {
+                retry();
+            }
+        } else {
+            self.request_stop();
+        }
     }
 
     /// Creates an independent close waiter for native workers.
@@ -227,5 +249,28 @@ impl LocalWalkResource {
                 Poll::Ready(Err(io::Error::other("Unconfirmed: local walker close driver panicked")))
             }
         }
+    }
+
+    /// Polls the latest managed cleanup attempt independently of first close.
+    pub(super) fn poll_cleanup_attempt(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let Some(state) = &self.close_state else {
+            return self.poll_closed(cx, None);
+        };
+        let waker = match super::clone_poll_waker(cx.waker()) {
+            Ok(waker) => waker,
+            Err(payload) => {
+                dispose_panic_payload(payload);
+                return Poll::Ready(Err(io::Error::other("Unconfirmed: local walker cleanup waiter panicked")));
+            }
+        };
+        let (result, unused_waker) = state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .poll_attempt(waker);
+        super::worker_walk_inner::drop_close_waiter(unused_waker);
+        if matches!(result, Poll::Ready(Err(_))) {
+            self.cleanup_failure_observed.store(true, Ordering::Release);
+        }
+        result
     }
 }

@@ -2854,6 +2854,189 @@ fn test_failed_stream_opens_release_byte_reservations_before_outcome() {
 }
 
 #[test]
+fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
+    use qubit_local_files::LocalFileSystem;
+    use qubit_local_files::operation::LocalExecutionConfig;
+    use qubit_local_files::operation::LocalIoExecutor;
+    use qubit_local_files::operation::stream::LOCAL_WALK_BATCH_BYTES;
+    use qubit_local_files::options::LocalListOptions;
+    use qubit_local_files::options::LocalReadOptions;
+    use qubit_local_files::options::LocalWriteOptions;
+    use qubit_operation::ManagerOptions;
+    use qubit_operation::OperationManager;
+    use qubit_operation::OperationOptions;
+    use qubit_operation::OperationOutcome;
+
+    let directory = tempfile::tempdir().unwrap();
+    let reader_path = directory.path().join("reader");
+    let writer_path = directory.path().join("writer");
+    std::fs::write(&reader_path, b"reader").unwrap();
+    std::fs::write(directory.path().join("walk-entry"), b"x").unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let executor = LocalIoExecutor::new(
+        manager.clone(),
+        LocalExecutionConfig {
+            max_owned_bytes: LOCAL_WALK_BATCH_BYTES * 2,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
+    let rejected = OperationOptions {
+        limits: qubit_operation::ScopeLimits {
+            resource_scopes: 0,
+            ..qubit_operation::ScopeLimits::default()
+        },
+        ..OperationOptions::default()
+    };
+
+    let mut failed_reader = filesystem
+        .submit_open_reader(&manager, rejected.clone(), reader_path.clone(), LocalReadOptions::default())
+        .unwrap();
+    failed_reader.wait_settlement().unwrap();
+    let mut reader_probe = filesystem
+        .submit_open_reader(&manager, Default::default(), reader_path.clone(), LocalReadOptions::default())
+        .expect("reader bytes return after post-open resource-scope rejection");
+    let mut reader = match reader_probe.wait_outcome().unwrap() {
+        OperationOutcome::Succeeded(reader) => reader,
+        _ => panic!("reader probe should open"),
+    };
+    poll_worker(|cx| Box::pin(reader.close()).as_mut().poll(cx)).unwrap();
+    drop(reader);
+    reader_probe.wait_settlement().unwrap();
+    assert!(matches!(failed_reader.try_take_outcome().unwrap(), Some(OperationOutcome::Failed(_))));
+
+    let mut failed_writer = filesystem
+        .submit_open_writer(&manager, rejected.clone(), writer_path.clone(), LocalWriteOptions::default())
+        .unwrap()
+        .0;
+    failed_writer.wait_settlement().unwrap();
+    let mut writer_probe = filesystem
+        .submit_open_writer(&manager, Default::default(), writer_path, LocalWriteOptions::default())
+        .unwrap()
+        .0;
+    let mut writer = match writer_probe.wait_outcome().unwrap() {
+        OperationOutcome::Succeeded(writer) => writer,
+        _ => panic!("writer probe should open"),
+    };
+    poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
+    drop(writer);
+    writer_probe.wait_settlement().unwrap();
+    assert!(matches!(failed_writer.try_take_outcome().unwrap(), Some(OperationOutcome::Failed(_))));
+
+    let mut failed_walker = filesystem
+        .submit_open_walker(&manager, rejected, directory.path().to_path_buf(), LocalListOptions::default())
+        .unwrap();
+    failed_walker.wait_settlement().unwrap();
+    let mut walker_probe = filesystem
+        .submit_open_walker(
+            &manager,
+            Default::default(),
+            directory.path().to_path_buf(),
+            LocalListOptions::default(),
+        )
+        .expect("walker bytes return after post-open resource-scope rejection");
+    let mut walker = match walker_probe.wait_outcome().unwrap() {
+        OperationOutcome::Succeeded(walker) => walker,
+        _ => panic!("walker probe should open"),
+    };
+    poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap();
+    drop(walker);
+    walker_probe.wait_settlement().unwrap();
+    assert!(matches!(failed_walker.try_take_outcome().unwrap(), Some(OperationOutcome::Failed(_))));
+}
+
+#[cfg(feature = "test-support")]
+#[test]
+fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
+    use qubit_local_files::LocalFileSystem;
+    use qubit_local_files::operation::LocalExecutionConfig;
+    use qubit_local_files::operation::LocalIoExecutor;
+    use qubit_local_files::options::LocalListOptions;
+    use qubit_local_files::test_support::install_test_fault_shared;
+    use qubit_operation::ManagerOptions;
+    use qubit_operation::OperationManager;
+    use qubit_operation::OperationOutcome;
+    use qubit_operation::RecoveryPhase;
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(directory.path().join("entry"), b"x").unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let executor = LocalIoExecutor::new(
+        manager.clone(),
+        LocalExecutionConfig {
+            max_owned_bytes: qubit_local_files::operation::stream::LOCAL_WALK_BATCH_BYTES * 2,
+            max_open_handles: 1,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
+    let mut opening = filesystem
+        .submit_open_walker(
+            &manager,
+            Default::default(),
+            directory.path().to_path_buf(),
+            LocalListOptions::default(),
+        )
+        .unwrap();
+    let mut walker = match opening.wait_outcome().unwrap() {
+        OperationOutcome::Succeeded(walker) => walker,
+        _ => panic!("walker open failed"),
+    };
+    let observer = walker.close_observer();
+    let fault = install_test_fault_shared("walker-cleanup-panic").unwrap();
+    let close_error = poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap_err();
+    assert!(close_error.to_string().contains("Unconfirmed: local walker cleanup task panicked"));
+    let observer_error = poll_worker(|cx| Box::pin(observer.wait_closed()).as_mut().poll(cx)).unwrap_err();
+    assert_eq!(close_error.to_string(), observer_error.to_string());
+    drop(walker);
+    drop(fault);
+    drop(observer);
+
+    let settlement = opening.wait_settlement().unwrap();
+    assert_eq!(settlement.recovery_count, 1);
+    assert_eq!(settlement.cleanup_failures.len(), 1);
+    assert!(settlement.cleanup_failures[0]
+        .summary
+        .as_str()
+        .contains("Unconfirmed: local walker cleanup task panicked"));
+    let recovery = settlement.recoveries[0].clone();
+    let snapshot = recovery.snapshot();
+    assert_eq!(snapshot.resources.len(), 1);
+    assert_eq!(snapshot.resources[0], settlement.cleanup_failures[0].resource_id);
+
+    assert!(filesystem
+        .submit_open_walker(
+            &manager,
+            Default::default(),
+            directory.path().to_path_buf(),
+            LocalListOptions::default(),
+        )
+        .is_err(), "native walker budgets remain held until recovery confirms cleanup");
+    let attempt = recovery.try_retry().unwrap();
+    assert!(recovery.try_retry().is_err(), "overlapping recovery waits must not enqueue duplicate cleanup");
+    let report = attempt.wait().unwrap();
+    assert_eq!(report.recovery.phase, RecoveryPhase::Resolved);
+
+    let mut probe = filesystem
+        .submit_open_walker(
+            &manager,
+            Default::default(),
+            directory.path().to_path_buf(),
+            LocalListOptions::default(),
+        )
+        .expect("retry returns byte, handle, and cleanup permits");
+    let mut probe_walker = match probe.wait_outcome().unwrap() {
+        OperationOutcome::Succeeded(walker) => walker,
+        _ => panic!("walker probe should open after recovery"),
+    };
+    poll_worker(|cx| Box::pin(probe_walker.close()).as_mut().poll(cx)).unwrap();
+    drop(probe_walker);
+    probe.wait_settlement().unwrap();
+}
+
+#[test]
 fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
     use std::sync::atomic::AtomicBool;
     use std::sync::mpsc;

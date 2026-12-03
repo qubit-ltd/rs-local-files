@@ -161,9 +161,18 @@ impl WorkerWalkDriver {
         buffer_budget: Arc<Mutex<super::super::internal::permits::Permit>>,
         handle_budget: Arc<super::super::internal::permits::Permit>,
     ) -> io::Result<ResourceRef<LocalWalkResource>> {
+        let resources = scope
+            .resource_scope(qubit_operation::ResourceScopeOptions { capacity: 1 })
+            .map_err(|error| {
+                release_buffer_budget(&buffer_budget);
+                io::Error::other(error)
+            })?;
         let cleanup_permit = executor
             .reserve_cleanup()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::WouldBlock, "local cleanup capacity is full"))?;
+            .ok_or_else(|| {
+                release_buffer_budget(&buffer_budget);
+                io::Error::new(io::ErrorKind::WouldBlock, "local cleanup capacity is full")
+            })?;
         let cleanup = WorkerCleanup::<LocalWalkResource>::policy();
         let close_state = Arc::new(Mutex::new(WorkerWalkCloseState::default()));
         let driver = Self(Arc::new(WorkerWalkInner {
@@ -186,10 +195,12 @@ impl WorkerWalkDriver {
             #[cfg(test)]
             cleanup_cursor_test_probe: Mutex::new(None),
         }));
-        let resource = LocalWalkResource::new_native(driver, close_state);
-        let resources = scope
-            .resource_scope(qubit_operation::ResourceScopeOptions { capacity: 1 })
-            .map_err(io::Error::other)?;
+        let retry_inner = Arc::clone(&driver.0);
+        let resource = LocalWalkResource::new_native(
+            driver,
+            close_state,
+            Arc::new(move || schedule_cleanup_attempt(Arc::clone(&retry_inner))),
+        );
         match resources.manage_with(resource, Arc::clone(&cleanup)) {
             Ok(reference) => {
                 *reference.resource_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
@@ -202,6 +213,14 @@ impl WorkerWalkDriver {
             }
         }
     }
+}
+
+/// Returns byte capacity when native walker ownership was rejected before a
+/// worker cleanup task could take responsibility for it.
+fn release_buffer_budget(budget: &Arc<Mutex<super::super::internal::permits::Permit>>) {
+    let mut budget = budget.lock().unwrap_or_else(|error| error.into_inner());
+    let reserved = budget.amount();
+    budget.shrink(reserved);
 }
 
 impl LocalWalkDriver for WorkerWalkDriver {
@@ -390,87 +409,15 @@ impl LocalWalkDriver for WorkerWalkDriver {
 
     /// Requests that the worker stop traversal and close the native iterator.
     fn request_stop(&self) {
-        let abandoned_commands = {
-            let mut commands = self.0.commands.lock().unwrap_or_else(|e| e.into_inner());
-            if self.0.stop_requested.swap(true, Ordering::AcqRel) {
-                return;
-            }
-            std::mem::take(&mut *commands)
-        };
-        drop_abandoned_walk_commands(abandoned_commands);
-        let inner = Arc::clone(&self.0);
-        let close_inner = Arc::clone(&inner);
-        let job: Box<dyn FnOnce() + Send> = Box::new(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                #[cfg(feature = "test-support")]
-                if crate::local::take_test_support("walker-cleanup-panic") {
-                    panic!("injected walker cleanup task panic");
-                }
-                {
-                    #[cfg(test)]
-                    if let Some(probe) = close_inner
-                        .cleanup_cursor_test_probe
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .take()
-                    {
-                        let cursor_was_locked = close_inner.walker.try_lock().is_err();
-                        let _ = probe.send(cursor_was_locked);
-                    }
-                    let mut cursor = close_inner.walker.lock().unwrap_or_else(|e| e.into_inner());
-                    cursor.walker.take();
-                    cursor.pending_entry.take();
-                    cursor.pending_error.take();
-                }
-                close_inner.release_handle_budget();
-                let mut buffer_budget = close_inner._buffer_budget.lock().unwrap_or_else(|e| e.into_inner());
-                let reserved_bytes = buffer_budget.amount();
-                buffer_budget.shrink(reserved_bytes);
-            }));
-            if result.is_err() {
-                close_inner.publish_close(Err(io::Error::other("Unconfirmed: local walker cleanup task panicked")));
-            }
-        });
-        let complete_inner = Arc::clone(&inner);
-        let completion: Box<dyn FnOnce() + Send> = Box::new(move || {
-            complete_inner.publish_close(Ok(()));
-        });
-        let cleanup_permit = self.0.cleanup_permit.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if let Some(permit) = cleanup_permit {
-            let mut permit = Some(permit);
-            let mut job = Some(job);
-            let mut completion = Some(completion);
-            let mut queued = false;
-            for _ in 0..8 {
-                match self.0.executor.enqueue_cleanup_with_completion(
-                    job.take().expect("cleanup job retained"),
-                    permit.take().expect("cleanup permit retained"),
-                    completion.take().expect("cleanup completion retained"),
-                ) {
-                    Ok(()) => {
-                        queued = true;
-                        break;
-                    }
-                    Err((retry_job, retry_permit, retry_completion)) => {
-                        job = Some(retry_job);
-                        permit = Some(retry_permit);
-                        completion = Some(retry_completion);
-                    }
-                }
-            }
-            if !queued {
-                *self.0.cleanup_permit.lock().unwrap_or_else(|e| e.into_inner()) = permit;
-                self.0.publish_close(Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "reserved local walker cleanup queue is unavailable",
-                )));
-            }
-        } else {
-            self.0.publish_close(Err(io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "reserved local walker cleanup capacity is unavailable",
-            )));
+        let first_request = !self.0.stop_requested.swap(true, Ordering::AcqRel);
+        if !first_request {
+            return;
         }
+        let mut commands = self.0.commands.lock().unwrap_or_else(|e| e.into_inner());
+        let abandoned_commands = std::mem::take(&mut *commands);
+        drop(commands);
+        drop_abandoned_walk_commands(abandoned_commands);
+        schedule_cleanup_attempt(Arc::clone(&self.0));
     }
 
     /// Waits for confirmation that the native iterator has been closed.
@@ -481,6 +428,99 @@ impl LocalWalkDriver for WorkerWalkDriver {
     fn poll_closed(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         self.0.poll_closed(cx.waker())
     }
+}
+
+/// Schedules a fresh cleanup attempt while preserving the first close result.
+fn schedule_cleanup_attempt(inner: Arc<WorkerWalkInner>) {
+    let attempt_id = inner
+        .close_state
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .begin_attempt();
+    let Some(attempt_id) = attempt_id else {
+        return;
+    };
+    let cleanup_permit = inner
+        .cleanup_permit
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .take()
+        .or_else(|| inner.executor.reserve_cleanup());
+    let Some(cleanup_permit) = cleanup_permit else {
+        let error = io::Error::new(io::ErrorKind::WouldBlock, "local walker cleanup capacity is unavailable");
+        inner.publish_close(Err(io::Error::new(error.kind(), error.to_string())));
+        inner.finish_cleanup_attempt(attempt_id, Err(error));
+        return;
+    };
+
+    let completion_result = Arc::new(Mutex::new(None));
+    let job_result = Arc::clone(&completion_result);
+    let job_inner = Arc::clone(&inner);
+    let job: Box<dyn FnOnce() + Send> = Box::new(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> io::Result<()> {
+            #[cfg(feature = "test-support")]
+            if crate::local::take_test_support("walker-cleanup-panic") {
+                panic!("injected walker cleanup task panic");
+            }
+            {
+                #[cfg(test)]
+                if let Some(probe) = job_inner
+                    .cleanup_cursor_test_probe
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .take()
+                {
+                    let cursor_was_locked = job_inner.walker.try_lock().is_err();
+                    let _ = probe.send(cursor_was_locked);
+                }
+                let mut cursor = job_inner.walker.lock().unwrap_or_else(|error| error.into_inner());
+                cursor.walker.take();
+                cursor.pending_entry.take();
+                cursor.pending_error.take();
+            }
+            job_inner.release_handle_budget();
+            let mut buffer_budget = job_inner._buffer_budget.lock().unwrap_or_else(|error| error.into_inner());
+            let reserved_bytes = buffer_budget.amount();
+            buffer_budget.shrink(reserved_bytes);
+            Ok(())
+        }))
+        .unwrap_or_else(|_| Err(io::Error::other("Unconfirmed: local walker cleanup task panicked")));
+        *job_result.lock().unwrap_or_else(|error| error.into_inner()) = Some(result);
+    });
+    let completion_inner = Arc::clone(&inner);
+    let completion: Box<dyn FnOnce() + Send> = Box::new(move || {
+        let result = completion_result
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+            .unwrap_or_else(|| Err(io::Error::other("Unconfirmed: local walker cleanup result was not recorded")));
+        completion_inner.publish_close(result.as_ref().map(|_| ()).map_err(|error| {
+            io::Error::new(error.kind(), error.to_string())
+        }));
+        completion_inner.finish_cleanup_attempt(attempt_id, result);
+    });
+
+    let mut permit = Some(cleanup_permit);
+    let mut job = Some(job);
+    let mut completion = Some(completion);
+    for _ in 0..8 {
+        match inner.executor.enqueue_cleanup_with_completion(
+            job.take().expect("cleanup job retained after enqueue rejection"),
+            permit.take().expect("cleanup permit retained after enqueue rejection"),
+            completion.take().expect("cleanup completion retained after enqueue rejection"),
+        ) {
+            Ok(()) => return,
+            Err((retry_job, retry_permit, retry_completion)) => {
+                job = Some(retry_job);
+                permit = Some(retry_permit);
+                completion = Some(retry_completion);
+            }
+        }
+    }
+    *inner.cleanup_permit.lock().unwrap_or_else(|error| error.into_inner()) = permit;
+    let error = io::Error::new(io::ErrorKind::WouldBlock, "reserved local walker cleanup queue is unavailable");
+    inner.publish_close(Err(io::Error::new(error.kind(), error.to_string())));
+    inner.finish_cleanup_attempt(attempt_id, Err(error));
 }
 
 /// Drops a user-provided walker waiter without allowing its destructor panic
@@ -2009,13 +2049,17 @@ mod tests {
 
         let outcome = manager
             .run(Default::default(), move |scope| {
-                let buffer_budget = Arc::new(Mutex::new(executor.reserve_bytes(0).expect("buffer permit")));
+                let buffer_budget = Arc::new(Mutex::new(executor.reserve_bytes(128).expect("buffer permit")));
+                let worker_budget = Arc::clone(&buffer_budget);
+                let probe_executor = executor.clone();
                 let handle_budget = Arc::new(executor.reserve_handle().expect("handle permit"));
-                let result = WorkerWalkDriver::managed(&scope, executor, walker, buffer_budget, handle_budget);
+                let result = WorkerWalkDriver::managed(&scope, executor, walker, worker_budget, handle_budget);
                 assert_eq!(
                     result.err().expect("cleanup permit already in use").kind(),
                     io::ErrorKind::WouldBlock
                 );
+                assert_eq!(buffer_budget.lock().unwrap().amount(), 0);
+                assert!(probe_executor.reserve_bytes(128).is_some());
                 Ok::<(), ()>(())
             })
             .expect("run operation");

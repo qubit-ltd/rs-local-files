@@ -72,7 +72,7 @@ impl WorkerClosable for LocalStreamResource {
 impl WorkerClosable for LocalWalkResource {
     /// Requests iterator stop and native handle closure.
     fn request_cleanup(&self) {
-        self.request_stop();
+        self.request_managed_cleanup();
     }
     /// Polls for confirmed native iterator closure.
     ///
@@ -80,7 +80,7 @@ impl WorkerClosable for LocalWalkResource {
     ///
     /// * `cx` - Task context used by the worker driver for wakeups.
     fn poll_cleanup(&self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        self.poll_closed(cx, None)
+        self.poll_cleanup_attempt(cx)
     }
     /// Returns the resource identity recorded when the scope adopted the port.
     fn resource_id(&self) -> Arc<Mutex<Option<qubit_operation::ResourceId>>> {
