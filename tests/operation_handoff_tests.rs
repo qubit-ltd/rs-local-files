@@ -97,22 +97,12 @@ fn test_async_temp_directory_creation_completes_and_reports_native_failure() {
         OperationOutcome::Succeeded(access) => access,
         _ => panic!("directory creation should succeed"),
     };
-    assert_eq!(
-        1,
-        std::fs::read_dir(parent.path())
-            .expect("read parent")
-            .count()
-    );
+    assert_eq!(1, std::fs::read_dir(parent.path()).expect("read parent").count());
     drop(access);
     let settlement = block_on(created.wait_settlement());
     assert_eq!(0, settlement.recovery_count);
     assert!(settlement.cleanup_failures.is_empty());
-    assert_eq!(
-        0,
-        std::fs::read_dir(parent.path())
-            .expect("read parent")
-            .count()
-    );
+    assert_eq!(0, std::fs::read_dir(parent.path()).expect("read parent").count());
 
     let missing_parent = parent.path().join("missing");
     let mut failed = qubit_local_files::operation::temp::submit_temp_directory(
@@ -182,8 +172,7 @@ impl AsyncInput for SliceInput {
         let this = self.get_mut();
         this.polls.fetch_add(1, Ordering::SeqCst);
         let count = count.min(this.bytes.len().saturating_sub(this.position));
-        output[index..index + count]
-            .copy_from_slice(&this.bytes[this.position..this.position + count]);
+        output[index..index + count].copy_from_slice(&this.bytes[this.position..this.position + count]);
         this.position += count;
         Poll::Ready(Ok(count))
     }
@@ -337,9 +326,7 @@ fn test_stage_stream_returns_unpolled_input_when_disk_budget_is_too_small() {
         Err(error) => error,
         Ok(_) => panic!("disk reservation below the content limit must be rejected"),
     };
-    let qubit_local_files::operation::handoff::LocalStageStreamSubmitError::Budget { input } =
-        error
-    else {
+    let qubit_local_files::operation::handoff::LocalStageStreamSubmitError::Budget { input } = error else {
         panic!("the original input must be returned as a budget rejection");
     };
     assert_eq!(input.bytes, b"payload");
@@ -463,9 +450,7 @@ fn test_stage_reserves_full_disk_budget_before_admission_and_retries_after_relea
         Err(error) => error,
         Ok(_) => panic!("occupied disk capacity rejects stream before admission"),
     };
-    let qubit_local_files::operation::handoff::LocalStageStreamSubmitError::Budget { input } =
-        error
-    else {
+    let qubit_local_files::operation::handoff::LocalStageStreamSubmitError::Budget { input } = error else {
         panic!("shared disk exhaustion is a budget rejection");
     };
     assert_eq!(input.position, 0);
@@ -534,12 +519,7 @@ fn test_stage_submit_error_debug_hides_payload_and_preserves_vec_allocation() {
     use qubit_local_files::operation::handoff::LocalStageSubmitError;
 
     for (error, expected_reason) in [
-        (
-            LocalStageSubmitError::Budget {
-                bytes: vec![123; 16],
-            },
-            None,
-        ),
+        (LocalStageSubmitError::Budget { bytes: vec![123; 16] }, None),
         (
             LocalStageSubmitError::Admission {
                 reason: qubit_operation::AdmissionError::CapacityExceeded,
@@ -549,12 +529,12 @@ fn test_stage_submit_error_debug_hides_payload_and_preserves_vec_allocation() {
         ),
     ] {
         let pointer = match &error {
-            LocalStageSubmitError::Budget { bytes }
-            | LocalStageSubmitError::Admission { bytes, .. } => bytes.as_ptr(),
+            LocalStageSubmitError::Budget { bytes } | LocalStageSubmitError::Admission { bytes, .. } => bytes.as_ptr(),
         };
         let capacity = match &error {
-            LocalStageSubmitError::Budget { bytes }
-            | LocalStageSubmitError::Admission { bytes, .. } => bytes.capacity(),
+            LocalStageSubmitError::Budget { bytes } | LocalStageSubmitError::Admission { bytes, .. } => {
+                bytes.capacity()
+            }
         };
         for formatted in [format!("{error:?}"), format!("{error:#?}")] {
             assert!(!formatted.contains("123"), "payload leaked: {formatted}");
@@ -574,10 +554,7 @@ fn test_stage_admission_rejection_returns_owned_payloads() {
     use qubit_operation::ShutdownMode;
 
     let (manager, executor, filesystem) = setup();
-    let shutdown = manager
-        .request_shutdown(ShutdownMode::Drain)
-        .wait()
-        .unwrap();
+    let shutdown = manager.request_shutdown(ShutdownMode::Drain).wait().unwrap();
     assert_eq!(shutdown.snapshot.active_operations, 0);
 
     let mut bytes = Vec::with_capacity(32);
@@ -595,9 +572,7 @@ fn test_stage_admission_rejection_returns_owned_payloads() {
         Err(error) => error,
         Ok(_) => panic!("a closed manager must reject stage admission"),
     };
-    let qubit_local_files::operation::handoff::LocalStageSubmitError::Admission { bytes, .. } =
-        error
-    else {
+    let qubit_local_files::operation::handoff::LocalStageSubmitError::Admission { bytes, .. } = error else {
         panic!("closed manager rejection must preserve the admission reason and payload");
     };
     assert_eq!(bytes, b"owned bytes");
@@ -616,10 +591,7 @@ fn test_stage_admission_rejection_returns_owned_payloads() {
         Err(error) => error,
         Ok(_) => panic!("a closed manager must reject stream admission"),
     };
-    let qubit_local_files::operation::handoff::LocalStageStreamSubmitError::Admission {
-        input, ..
-    } = error
-    else {
+    let qubit_local_files::operation::handoff::LocalStageStreamSubmitError::Admission { input, .. } = error else {
         panic!("closed manager rejection must return the original input");
     };
     assert_eq!(input.bytes, b"owned input");
@@ -699,19 +671,10 @@ fn test_stream_uses_one_sentinel_read_for_exact_eof_and_rejects_over_limit() {
     let OperationOutcome::Succeeded(lease) = block_on(exact.wait_outcome()).unwrap() else {
         panic!("exact EOF at the limit should stage successfully");
     };
-    assert_eq!(
-        polls.load(Ordering::SeqCst),
-        2,
-        "one full read plus the EOF sentinel"
-    );
+    assert_eq!(polls.load(Ordering::SeqCst), 2, "one full read plus the EOF sentinel");
     let export = block_on(lease.export_read_handle(&executor)).unwrap();
     let mut contents = Vec::new();
-    export
-        .file
-        .try_clone()
-        .unwrap()
-        .read_to_end(&mut contents)
-        .unwrap();
+    export.file.try_clone().unwrap().read_to_end(&mut contents).unwrap();
     assert_eq!(contents, b"abc");
     drop(export);
     drop(lease);
@@ -735,11 +698,7 @@ fn test_stream_uses_one_sentinel_read_for_exact_eof_and_rejects_over_limit() {
         block_on(over.wait_outcome()).unwrap(),
         OperationOutcome::Failed(LocalStageFailure::ContentTooLarge)
     ));
-    assert_eq!(
-        polls.load(Ordering::SeqCst),
-        2,
-        "the second read is the sentinel"
-    );
+    assert_eq!(polls.load(Ordering::SeqCst), 2, "the second read is the sentinel");
     assert_eq!(block_on(over.wait_settlement()).recovery_count, 0);
 }
 

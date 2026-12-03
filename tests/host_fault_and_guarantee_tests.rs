@@ -37,7 +37,6 @@ use qubit_local_files::options::LocalTempDirectoryOptions;
 use qubit_local_files::options::LocalTempFileOptions;
 use qubit_local_files::options::LocalWriteMode;
 use qubit_local_files::options::LocalWriteOptions;
-#[cfg(feature = "test-support")]
 use qubit_local_files::outcome::LocalCopyFailureState;
 #[cfg(feature = "test-support")]
 use qubit_local_files::outcome::LocalRenameFailureState;

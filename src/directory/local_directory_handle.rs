@@ -258,53 +258,54 @@ impl LocalDirectoryHandle {
         let binding_observations = if let (Some(limits), Some(mut child_observations)) =
             (options.path_binding(), child_observations)
         {
-            let (mut observations, mut anchors) =
-                if let (Some(observations), Some(anchors)) = (&self.binding_observations, &self.binding_anchors) {
-                    if let Some(budget) = path_budget.as_mut() {
-                        for anchor in anchors {
-                            budget.debit(anchor.path.as_os_str().len(), LocalFileOperation::OpenRoot, &diagnostic)?;
-                            budget.debit(
-                                anchor.opening_recipe.as_os_str().len(),
-                                LocalFileOperation::OpenRoot,
-                                &diagnostic,
-                            )?;
-                        }
+            let (mut observations, mut anchors) = if let (Some(observations), Some(anchors)) =
+                (&self.binding_observations, &self.binding_anchors)
+            {
+                if let Some(budget) = path_budget.as_mut() {
+                    for anchor in anchors {
+                        budget.debit(anchor.path.as_os_str().len(), LocalFileOperation::OpenRoot, &diagnostic)?;
+                        budget.debit(
+                            anchor.opening_recipe.as_os_str().len(),
+                            LocalFileOperation::OpenRoot,
+                            &diagnostic,
+                        )?;
                     }
-                    (observations.clone(), anchors.clone())
-                } else {
-                    #[cfg(test)]
+                }
+                (observations.clone(), anchors.clone())
+            } else {
+                #[cfg(test)]
                     crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
                         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::DirectoryBindingBeforeParentObservation,
                     );
-                    check_binding_deadline(deadline, &diagnostic)?;
-                    let observation = self.observe()?;
-                    check_binding_deadline(deadline, &diagnostic)?;
-                    let identity = observation.identity().cloned().ok_or_else(|| {
-                        LocalFileError::new(LocalFileErrorKind::Unsupported, LocalFileOperation::Metadata)
-                    })?;
-                    let mut observations = Vec::new();
-                    observations.try_reserve_exact(1).map_err(|_| {
-                        LocalFileError::new(LocalFileErrorKind::ResourceLimit, LocalFileOperation::OpenRoot)
-                    })?;
-                    observations.push(observation);
-                    let mut anchors = Vec::new();
-                    anchors.try_reserve_exact(1).map_err(|_| {
-                        LocalFileError::new(LocalFileErrorKind::ResourceLimit, LocalFileOperation::OpenRoot)
-                    })?;
-                    let root = self.root_authority()?;
-                    if let Some(budget) = path_budget.as_mut() {
-                        let path_bytes = root.path().as_os_str().len();
-                        budget.debit(path_bytes, LocalFileOperation::OpenRoot, &diagnostic)?;
-                        budget.debit(path_bytes, LocalFileOperation::OpenRoot, &diagnostic)?;
-                    }
-                    anchors.push(binding_anchor(
-                        root,
-                        root.path().to_path_buf(),
-                        identity,
-                        self.filesystem.symlink_policy(),
-                    )?);
-                    (observations, anchors)
-                };
+                check_binding_deadline(deadline, &diagnostic)?;
+                let observation = self.observe()?;
+                check_binding_deadline(deadline, &diagnostic)?;
+                let identity = observation.identity().cloned().ok_or_else(|| {
+                    LocalFileError::new(LocalFileErrorKind::Unsupported, LocalFileOperation::Metadata)
+                })?;
+                let mut observations = Vec::new();
+                observations.try_reserve_exact(1).map_err(|_| {
+                    LocalFileError::new(LocalFileErrorKind::ResourceLimit, LocalFileOperation::OpenRoot)
+                })?;
+                observations.push(observation);
+                let mut anchors = Vec::new();
+                anchors.try_reserve_exact(1).map_err(|_| {
+                    LocalFileError::new(LocalFileErrorKind::ResourceLimit, LocalFileOperation::OpenRoot)
+                })?;
+                let root = self.root_authority()?;
+                if let Some(budget) = path_budget.as_mut() {
+                    let path_bytes = root.path().as_os_str().len();
+                    budget.debit(path_bytes, LocalFileOperation::OpenRoot, &diagnostic)?;
+                    budget.debit(path_bytes, LocalFileOperation::OpenRoot, &diagnostic)?;
+                }
+                anchors.push(binding_anchor(
+                    root,
+                    root.path().to_path_buf(),
+                    identity,
+                    self.filesystem.symlink_policy(),
+                )?);
+                (observations, anchors)
+            };
             #[cfg(test)]
             crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
                 crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::DirectoryBindingBeforeInheritanceMerge,
@@ -1739,8 +1740,7 @@ fn check_binding_deadline(deadline: Option<Instant>, path: &Path) -> LocalResult
         return Ok(());
     };
     #[cfg(test)]
-    let now =
-        crate::tests::rooted::support::resolution_observation_tests::resolution_now(Some(deadline));
+    let now = crate::tests::rooted::support::resolution_observation_tests::resolution_now(Some(deadline));
     #[cfg(not(test))]
     let now = Instant::now();
     if now >= deadline {

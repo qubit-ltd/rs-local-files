@@ -279,9 +279,7 @@ pub(crate) fn submit_temp_file_with_disk(
         // transfers its full reservation here before native creation starts.
         let disk = match disk {
             Some(disk) => disk,
-            None => task_executor
-                .reserve_disk(1)
-                .ok_or(LocalCreateFailure::Capacity)?,
+            None => task_executor.reserve_disk(1).ok_or(LocalCreateFailure::Capacity)?,
         };
         let Some(cleanup_permit) = task_executor.reserve_cleanup() else {
             return Err(LocalCreateFailure::Capacity);
@@ -754,7 +752,7 @@ mod tests {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
         let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
-        .expect("local executor");
+            .expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let parent_path = parent.path().to_path_buf();
         let completion = manager

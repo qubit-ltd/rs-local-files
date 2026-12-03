@@ -55,7 +55,8 @@ impl LocalFileSystem {
     /// directory; `Auto` selects from the observed kind. Final links are
     /// copied as entries. A directory-qualified path requires tree mode.
     /// Host and rooted copies reject source and destination paths that identify
-    /// the same filesystem entry, including hard-link aliases, as `InvalidPath`.
+    /// the same filesystem entry, including hard-link aliases, as
+    /// `InvalidPath`.
     ///
     /// # Parameters
     ///

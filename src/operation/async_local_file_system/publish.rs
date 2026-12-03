@@ -1323,22 +1323,16 @@ mod relative_host_publish_tests {
         if supports_required {
             let unrelated_target = requested_parent.join("unrelated-target");
             let unrelated_fault_target = resolved_parent.join("selector-coordinate");
-            let unrelated_fault = install_test_fault_shared_for_path(
-                "temp-file-parent-sync",
-                &unrelated_fault_target,
-            )
-            .expect("unrelated persistence coordinate accepts fault");
+            let unrelated_fault = install_test_fault_shared_for_path("temp-file-parent-sync", &unrelated_fault_target)
+                .expect("unrelated persistence coordinate accepts fault");
             let unrelated_persist = crate::LocalFileSystem::host()
                 .unwrap()
-                .create_temp_file_with_options(
-                    &LocalTempFileOptions::new().with_parent(&requested_parent),
-                )
+                .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&requested_parent))
                 .unwrap();
             let unrelated_outcome = unrelated_persist
                 .persist_with(
                     &unrelated_target,
-                    LocalPersistOptions::new()
-                        .with_durability(crate::policy::LocalDurabilityRequirement::Required),
+                    LocalPersistOptions::new().with_durability(crate::policy::LocalDurabilityRequirement::Required),
                 )
                 .expect("a selector for another target must not intercept this persist");
             assert!(unrelated_outcome.path().exists());
@@ -1518,19 +1512,15 @@ mod relative_host_publish_tests {
             };
             #[cfg(not(target_os = "linux"))]
             let unrelated_requested_parent = unrelated_resolved_parent.clone();
-            let (unrelated_access, unrelated_executor) =
-                create_temp_file_access(&manager, &unrelated_requested_parent);
-            let unrelated_temp_path =
-                find_file(&unrelated_resolved_parent).expect("created unrelated temp file path");
+            let (unrelated_access, unrelated_executor) = create_temp_file_access(&manager, &unrelated_requested_parent);
+            let unrelated_temp_path = find_file(&unrelated_resolved_parent).expect("created unrelated temp file path");
             let unrelated_filesystem = AsyncLocalFileSystem::new(
                 crate::LocalFileSystem::host().unwrap(),
                 unrelated_executor,
                 Some(unrelated_requested_parent),
             );
-            let unrelated_fault_path =
-                unrelated_temp_path.with_file_name("unrelated-seal-coordinate");
-            let unrelated_fault =
-                install_test_fault_shared_for_path(fault_name, &unrelated_fault_path).unwrap();
+            let unrelated_fault_path = unrelated_temp_path.with_file_name("unrelated-seal-coordinate");
+            let unrelated_fault = install_test_fault_shared_for_path(fault_name, &unrelated_fault_path).unwrap();
             let (mut unrelated_seal, unrelated_returned_access, _) = unrelated_filesystem
                 .submit_temp_lifecycle(
                     &manager,

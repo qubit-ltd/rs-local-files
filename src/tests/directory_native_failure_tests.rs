@@ -543,15 +543,10 @@ fn test_binding_deadline_expires_before_initial_clone_and_keeps_parent_usable() 
         .open_directory(
             Path::new("nested"),
             &LocalDirectoryOpenOptions::new()
-                .with_path_binding(
-                    LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600)),
-                ),
+                .with_path_binding(LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600))),
         )
         .expect_err("an expired binding deadline must stop before cloning the parent authority");
-    assert!(
-        !guard.fired(),
-        "the parent authority must not be cloned after expiry"
-    );
+    assert!(!guard.fired(), "the parent authority must not be cloned after expiry");
     assert_eq!(LocalFileErrorKind::Io, error.kind());
     assert_eq!(std::io::ErrorKind::TimedOut, error.io_error_kind());
     assert_eq!(LocalFileOperation::OpenRoot, error.operation());
@@ -577,14 +572,12 @@ fn test_binding_deadline_expires_before_parent_observation_and_returns_resources
     let parent = filesystem
         .open_directory_with_options(Path::new("/"), &LocalDirectoryOpenOptions::new())
         .expect("unbound parent should open");
-    let _clock =
-        DeadlineClockGuard::expire_at(DeadlineBoundary::DirectoryBindingBeforeParentObservation);
+    let _clock = DeadlineClockGuard::expire_at(DeadlineBoundary::DirectoryBindingBeforeParentObservation);
     let error = parent
         .open_directory(
             Path::new("nested"),
-            &LocalDirectoryOpenOptions::new().with_path_binding(
-                LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600)),
-            ),
+            &LocalDirectoryOpenOptions::new()
+                .with_path_binding(LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600))),
         )
         .expect_err("expired deadline must stop before observing an unbound parent");
     assert_eq!(LocalFileErrorKind::Io, error.kind());
@@ -618,8 +611,7 @@ fn test_binding_deadline_expires_during_inheritance_merge_and_keeps_parent_usabl
     let parent = filesystem
         .open_directory_with_options(Path::new("/"), &options)
         .expect("bound parent should open");
-    let _clock =
-        DeadlineClockGuard::expire_at(DeadlineBoundary::DirectoryBindingBeforeInheritanceMerge);
+    let _clock = DeadlineClockGuard::expire_at(DeadlineBoundary::DirectoryBindingBeforeInheritanceMerge);
     let error = parent
         .open_directory(Path::new("nested"), &options)
         .expect_err("expired deadline must stop before inherited observations are merged");
@@ -650,10 +642,7 @@ fn test_binding_deadline_is_checked_before_host_and_rooted_handles_return() {
 
     let (_scratch, native, parent) = fixture();
     let cases = [
-        (
-            LocalFileSystem::host().expect("host filesystem"),
-            native.join("nested"),
-        ),
+        (LocalFileSystem::host().expect("host filesystem"), native.join("nested")),
         (
             LocalFileSystem::rooted(&native).expect("rooted filesystem"),
             PathBuf::from("nested"),
@@ -664,13 +653,10 @@ fn test_binding_deadline_is_checked_before_host_and_rooted_handles_return() {
         let error = filesystem
             .open_directory_with_options(
                 &path,
-                &LocalDirectoryOpenOptions::new().with_path_binding(
-                    LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600)),
-                ),
+                &LocalDirectoryOpenOptions::new()
+                    .with_path_binding(LocalPathBindingOptions::new().with_deadline(Duration::from_secs(3600))),
             )
-            .expect_err(
-                "an expired deadline after fixed-capability setup must prevent returning a handle",
-            );
+            .expect_err("an expired deadline after fixed-capability setup must prevent returning a handle");
         assert_eq!(LocalFileErrorKind::Io, error.kind());
         assert_eq!(std::io::ErrorKind::TimedOut, error.io_error_kind());
         assert_eq!(LocalFileOperation::OpenRoot, error.operation());

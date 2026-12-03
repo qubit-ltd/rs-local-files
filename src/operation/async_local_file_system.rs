@@ -205,10 +205,7 @@ impl AsyncLocalFileSystem {
                 super::LocalSubmitRejection::CapacityExceeded,
             ));
         };
-        let Some(budget) = self
-            .executor
-            .reserve_bytes(super::stream::LOCAL_WALK_BATCH_BYTES * 2)
-        else {
+        let Some(budget) = self.executor.reserve_bytes(super::stream::LOCAL_WALK_BATCH_BYTES * 2) else {
             return Err(super::LocalSubmitError::new(
                 path,
                 super::LocalSubmitRejection::CapacityExceeded,
@@ -1226,7 +1223,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::create_dir(directory.path().join("queued-walker")).unwrap();
         std::fs::create_dir(directory.path().join("replacement-walker")).unwrap();
-        let (manager, filesystem, gate) = filesystem_with_blocked_worker(super::super::stream::LOCAL_WALK_BATCH_BYTES);
+        let (manager, filesystem, gate) =
+            filesystem_with_blocked_worker(super::super::stream::LOCAL_WALK_BATCH_BYTES * 2);
         let mut cancelled = filesystem
             .submit_open_walker(
                 &manager,

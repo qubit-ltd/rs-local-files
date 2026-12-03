@@ -877,8 +877,8 @@ mod tests {
             "lookahead may use its complete independent limit"
         );
         assert_eq!(
-            batch_path.as_os_str().as_encoded_bytes().len() +
-                pending_entry.as_ref().unwrap().as_os_str().as_encoded_bytes().len(),
+            batch_path.as_os_str().as_encoded_bytes().len()
+                + pending_entry.as_ref().unwrap().as_os_str().as_encoded_bytes().len(),
             LOCAL_WALK_BATCH_BYTES * 2,
             "batch and lookahead together reach the walker's 512 KiB reservation"
         );

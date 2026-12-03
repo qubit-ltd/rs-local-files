@@ -1969,10 +1969,16 @@ fn test_async_copy_counts_confirmed_directory_permissions_with_mixed_and_partial
                 assert_eq!(qubit_local_files::LocalPublicationState::Unknown, snapshot.publication);
                 assert_eq!(
                     0o500,
-                    std::fs::metadata(target.join(empty_name)).unwrap().permissions().mode() & 0o777
+                    std::fs::metadata(target.join(&empty_name))
+                        .unwrap()
+                        .permissions()
+                        .mode()
+                        & 0o777
                 );
                 assert!(target.join(&deep_name).join("deep").is_dir());
-                mode(&target.join(deep_name), 0o700);
+                mode(&source.join(&empty_name), 0o700);
+                mode(&source.join(&deep_name), 0o700);
+                mode(&target.join(&deep_name), 0o700);
             } else {
                 std::fs::write(source.join("leaf"), b"payload").unwrap();
                 mode(&source, 0o500);

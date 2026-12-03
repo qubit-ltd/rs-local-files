@@ -31,9 +31,7 @@ impl std::fmt::Debug for LocalStageSubmitError {
     /// * `formatter` — destination for the formatted rejection.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Budget { .. } => {
-                formatter.write_str("LocalStageSubmitError::Budget { bytes: <owned> }")
-            }
+            Self::Budget { .. } => formatter.write_str("LocalStageSubmitError::Budget { bytes: <owned> }"),
             Self::Admission { reason, .. } => formatter
                 .debug_struct("LocalStageSubmitError::Admission")
                 .field("reason", reason)

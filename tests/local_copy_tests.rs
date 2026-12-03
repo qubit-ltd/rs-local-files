@@ -877,9 +877,7 @@ fn test_local_file_system_copy_rejects_same_path_as_invalid_path() {
     assert_eq!(Some(source.as_path()), failure.error().target());
     assert_eq!(
         b"original",
-        fs::read(&source)
-            .expect("source should remain readable")
-            .as_slice()
+        fs::read(&source).expect("source should remain readable").as_slice()
     );
 }
 

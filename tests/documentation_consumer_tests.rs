@@ -86,7 +86,10 @@ fn test_documented_writer_and_walker_open_failures_keep_typed_errors_and_settlem
                 .find("wait_settlement().await")
                 .unwrap_or_else(|| panic!("{language} {name} failure waits for settlement"));
             let branch = &example[failed..failed + next_settlement];
-            assert!(branch.contains("{error}"), "{language} {name} reports the typed open error");
+            assert!(
+                branch.contains("{error}"),
+                "{language} {name} reports the typed open error"
+            );
             let settled_branch = &example[failed + next_settlement..];
             assert!(
                 settled_branch.contains("settlement.recoveries"),
