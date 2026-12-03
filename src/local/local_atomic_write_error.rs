@@ -43,6 +43,8 @@ pub struct LocalAtomicWriteError {
     /// Secondary error reported while synchronizing a published destination's
     /// parent chain after an installation failure.
     parent_sync_error: Option<io::Error>,
+    /// Whether this open created at least one parent before failing.
+    created_parent: bool,
     /// Native I/O error that caused the failure.
     source: io::Error,
 }
@@ -75,6 +77,7 @@ impl LocalAtomicWriteError {
             destination_state,
             cleanup_error: None,
             parent_sync_error: None,
+            created_parent: false,
             source,
         }
     }
@@ -121,6 +124,17 @@ impl LocalAtomicWriteError {
     #[inline]
     pub const fn destination_state(&self) -> LocalAtomicDestinationState {
         self.destination_state
+    }
+
+    /// Returns whether this open created a parent directory before failure.
+    #[must_use]
+    pub(crate) const fn created_parent(&self) -> bool {
+        self.created_parent
+    }
+
+    pub(crate) fn with_created_parent(mut self, created: bool) -> Self {
+        self.created_parent = created;
+        self
     }
 
     /// Returns the secondary staging cleanup error, when cleanup failed.
@@ -244,7 +258,10 @@ impl Display for LocalAtomicWriteError {
                 write!(formatter, "; staging cleanup also failed: {cleanup_error}",)
             }
             (None, Some(parent_sync_error)) => {
-                write!(formatter, "; parent synchronization also failed: {parent_sync_error}",)
+                write!(
+                    formatter,
+                    "; parent synchronization also failed: {parent_sync_error}",
+                )
             }
             (None, None) => Ok(()),
         }

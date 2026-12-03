@@ -155,6 +155,7 @@ pub(crate) use path_operations::clean_dir_path;
 pub(crate) use path_operations::ensure_parent_path;
 pub(crate) use path_operations::ensure_parent_path_with_budget;
 pub(crate) use path_operations::ensure_parent_path_with_sync_dirs;
+pub(crate) use path_operations::ensure_parent_path_with_sync_dirs_and_progress;
 #[cfg(test)]
 pub(crate) use path_operations::remove_any_path;
 pub(crate) use publication_state::copy_failure_indeterminate;
