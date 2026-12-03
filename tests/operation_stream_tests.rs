@@ -3026,6 +3026,7 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
     use qubit_local_files::options::LocalWriteMode;
     use qubit_local_files::options::LocalWriteOptions;
     use qubit_local_files::test_support::install_test_gate_for_filesystem;
+    use qubit_operation::EffectRecordError;
     use qubit_operation::OperationOptions;
     use qubit_operation::OperationOutcome;
     use qubit_operation::StopReason;
@@ -3035,7 +3036,14 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
         for mode in [LocalWriteMode::CreateNew, LocalWriteMode::CreateOrReplace] {
             let directory = tempfile::tempdir().unwrap();
             let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-            let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+            let executor = LocalIoExecutor::new(
+                manager.clone(),
+                LocalExecutionConfig {
+                    max_open_handles: 1,
+                    ..LocalExecutionConfig::default()
+                },
+            )
+            .unwrap();
             let filesystem = if rooted {
                 LocalFileSystem::rooted(directory.path()).unwrap()
             } else {
@@ -3053,7 +3061,11 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
             ));
             let target = directory.path().join(&relative);
             let submission_path = if rooted { relative } else { target.clone() };
-            let gate = install_test_gate_for_filesystem("async-open-writer-after-native-open", &filesystem).unwrap();
+            let gate = install_test_gate_for_filesystem(
+                "async-open-writer-after-native-open",
+                &filesystem,
+            )
+            .unwrap();
             let (mut opening, facts) = filesystem
                 .submit_open_writer(
                     &manager,
@@ -3067,20 +3079,61 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
                 opening.request_stop(StopReason::UserCancelled),
                 qubit_operation::StopRequestStatus::Accepted
             );
+            assert_eq!(
+                opening.snapshot().stop.as_ref().map(|stop| stop.reason),
+                Some(StopReason::UserCancelled),
+                "the accepted stop must be visible while native open is gated"
+            );
+            assert!(
+                matches!(
+                    opening.try_take_outcome().unwrap(),
+                    Some(OperationOutcome::Stopped(stop)) if stop.reason == StopReason::UserCancelled
+                ),
+                "the stopped outcome must be available before releasing the native-open gate"
+            );
             gate.release();
             drop(gate);
-            assert!(matches!(opening.wait_outcome().unwrap(), OperationOutcome::Stopped(_)));
+            let settlement = opening.wait_settlement().unwrap();
             let snapshot = facts.snapshot();
             assert_eq!(
                 snapshot.modified_count, 1,
                 "created parent must be reported for rooted={rooted}, mode={mode:?}"
             );
             assert_eq!(snapshot.publication, LocalPublicationState::NotPublished);
+            assert_eq!(
+                snapshot.effect_record_error,
+                Some(EffectRecordError::Stopped)
+            );
+            assert!(
+                settlement.effects.is_empty(),
+                "late parent effect must not be registered"
+            );
             assert!(target.parent().unwrap().is_dir());
             assert!(!target.exists());
-            let settlement = opening.wait_settlement().unwrap();
             assert!(settlement.cleanup_failures.is_empty());
             assert_eq!(settlement.released_count, 1);
+
+            let probe = directory.path().join("handle-capacity-probe");
+            let probe_submission = if rooted {
+                PathBuf::from("handle-capacity-probe")
+            } else {
+                probe
+            };
+            let (mut probe_open, _) = filesystem
+                .submit_open_writer(
+                    &manager,
+                    OperationOptions::default(),
+                    probe_submission,
+                    LocalWriteOptions::new(LocalWriteMode::CreateNew),
+                )
+                .expect("settlement must return the native-handle capacity");
+            let mut writer = match probe_open.wait_outcome().unwrap() {
+                OperationOutcome::Succeeded(writer) => writer,
+                _ => panic!("capacity probe writer should open after settlement"),
+            };
+            poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
+            drop(writer);
+            probe_open.wait_settlement().unwrap();
         }
     }
 }

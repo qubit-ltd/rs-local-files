@@ -490,7 +490,13 @@ pub(super) fn record_local_effect(
 /// Records an operation effect whose certainty is independent of publication.
 ///
 /// Temporary-file access can be uncertain even though no destination has been
-/// published.
+/// published. The observer snapshot is updated before asking the manager to
+/// retain the effect record, so a stop that wins this race can reject the
+/// record without erasing the local facts. The rejection is stored in
+/// `effect_record_error`; callers should read the observer after operation
+/// settlement to observe its final snapshot. Resource cleanup remains owned by
+/// the manager's prior resource admission and proceeds even when this effect
+/// record is rejected.
 ///
 /// # Parameters
 ///
