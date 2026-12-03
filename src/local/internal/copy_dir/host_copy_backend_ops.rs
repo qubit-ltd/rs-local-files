@@ -118,14 +118,19 @@ pub(super) fn enter_copy_directory(
     budget: &mut CopyBudget,
     depth: usize,
 ) -> CopyDirResult<Option<CopyDirFrame>> {
-    budget
-        .check_deadline()
-        .map_err(|source| copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source))?;
-    budget
-        .check_depth(depth)
-        .map_err(|source| copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source))?;
+    budget.check_deadline().map_err(|source| {
+        copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source)
+    })?;
+    budget.check_depth(depth).map_err(|source| {
+        copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source)
+    })?;
+    let source_result =
+        inspect_copy_source_directory(src, options.symlink_policy(), destination_root);
+    budget.check_deadline().map_err(|source| {
+        copy_dir_error(LocalCopyDirStage::InspectSource, src, dst, stats, source)
+    })?;
     let (source_metadata, source_identity) = with_copy_context(
-        inspect_copy_source_directory(src, options.symlink_policy(), destination_root),
+        source_result,
         LocalCopyDirStage::InspectSource,
         src,
         dst,
@@ -158,7 +163,13 @@ pub(super) fn enter_copy_directory(
         budget,
     )
     .map_err(|source| {
-        let error = copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source);
+        let error = copy_dir_error(
+            LocalCopyDirStage::PrepareDestination,
+            src,
+            dst,
+            stats,
+            source,
+        );
         if destination_removed {
             error.with_failure_state(LocalCopyFailureState::PartiallyPublished)
         } else {
@@ -185,7 +196,8 @@ pub(super) fn enter_copy_directory(
         )?;
     }
     if action == CopyDestinationAction::Replace
-        || (action == CopyDestinationAction::Merge && options.conflict_policy() == LocalCopyConflictPolicy::Overwrite)
+        || (action == CopyDestinationAction::Merge
+            && options.conflict_policy() == LocalCopyConflictPolicy::Overwrite)
     {
         with_copy_context(
             record_overwritten_entry(stats),
@@ -195,9 +207,15 @@ pub(super) fn enter_copy_directory(
             stats,
         )?;
     }
-    let directory_permit = budget
-        .acquire_directory()
-        .map_err(|source| copy_dir_error(LocalCopyDirStage::ReadSourceDirectory, src, dst, stats, source))?;
+    let directory_permit = budget.acquire_directory().map_err(|source| {
+        copy_dir_error(
+            LocalCopyDirStage::ReadSourceDirectory,
+            src,
+            dst,
+            stats,
+            source,
+        )
+    })?;
     let entries = with_copy_context(
         fs::read_dir(src),
         LocalCopyDirStage::ReadSourceDirectory,
@@ -258,7 +276,10 @@ pub(super) fn symlink_target_is_directory(
                 stats,
                 Error::new(
                     ErrorKind::InvalidInput,
-                    format!("followed symbolic-link directory escaped copy scope: {}", src.display()),
+                    format!(
+                        "followed symbolic-link directory escaped copy scope: {}",
+                        src.display()
+                    ),
                 ),
             ));
         }
@@ -352,7 +373,10 @@ mod error_contract_tests {
             assert_eq!(stats, LocalCopyDirStats::default());
             assert!(active_sources.is_empty());
             assert!(!destination.exists());
-            assert_eq!(fs::read(source.join("payload")).expect("source should remain"), b"keep");
+            assert_eq!(
+                fs::read(source.join("payload")).expect("source should remain"),
+                b"keep"
+            );
         }
     }
 
@@ -415,15 +439,20 @@ mod error_contract_tests {
         assert_eq!(error.stage(), LocalCopyDirStage::InspectSourceEntry);
         assert_eq!(error.error().kind(), ErrorKind::Unsupported);
         let canonical_boundary = fs::canonicalize(&boundary).expect("canonical boundary");
-        let error = symlink_target_is_directory(&source, &destination, &stats, Some(&canonical_boundary))
-            .expect_err("link escapes boundary");
+        let error =
+            symlink_target_is_directory(&source, &destination, &stats, Some(&canonical_boundary))
+                .expect_err("link escapes boundary");
         assert_eq!(error.error().kind(), ErrorKind::InvalidInput);
         assert_eq!(error.stats(), &stats);
         fs::remove_file(&source).expect("replace link fixture");
         std::os::unix::fs::symlink("missing", &source).expect("dangling source");
-        assert!(!symlink_target_is_directory(&source, &destination, &stats, None).expect("dangling leaf"));
-        let error = symlink_target_is_directory(&source, &destination, &stats, Some(&canonical_boundary))
-            .expect_err("scoped dangling target cannot canonicalize");
+        assert!(
+            !symlink_target_is_directory(&source, &destination, &stats, None)
+                .expect("dangling leaf")
+        );
+        let error =
+            symlink_target_is_directory(&source, &destination, &stats, Some(&canonical_boundary))
+                .expect_err("scoped dangling target cannot canonicalize");
         assert_eq!(error.error().kind(), ErrorKind::NotFound);
     }
 }
