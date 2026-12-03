@@ -245,6 +245,29 @@ pub fn submit_temp_file(
     options: OperationOptions,
     temp_options: crate::options::LocalTempFileOptions,
 ) -> Result<LocalTempCreateOperation, LocalTempSubmitError<crate::options::LocalTempFileOptions>> {
+    submit_temp_file_with_disk(filesystem, executor, manager, options, temp_options, None)
+}
+
+/// Creates a managed temporary file using a disk permit reserved by a staging
+/// operation, or reserves the ordinary one-byte minimum when no permit is
+/// supplied.
+///
+/// # Parameters
+///
+/// * `filesystem` — local filesystem that creates and later cleans the file.
+/// * `executor` — bounded worker that performs blocking filesystem operations.
+/// * `manager` — asynchronous operation manager handling admission and cleanup.
+/// * `options` — cancellation and resource options for the operation.
+/// * `temp_options` — filesystem-specific privacy and creation options.
+/// * `disk` — pre-reserved stage capacity, or `None` for the ordinary minimum.
+pub(crate) fn submit_temp_file_with_disk(
+    filesystem: crate::LocalFileSystem,
+    executor: LocalIoExecutor,
+    manager: &qubit_operation::AsyncOperationManager,
+    options: OperationOptions,
+    temp_options: crate::options::LocalTempFileOptions,
+    disk: Option<super::internal::permits::DiskPermit>,
+) -> Result<LocalTempCreateOperation, LocalTempSubmitError<crate::options::LocalTempFileOptions>> {
     let rejected_request = temp_options.clone();
     let task_executor = executor.clone();
     let result = manager.try_submit(options, move |scope| async move {
@@ -252,11 +275,13 @@ pub fn submit_temp_file(
         let Some(handle) = task_executor.reserve_handle() else {
             return Err(LocalCreateFailure::Capacity);
         };
-        // Keep one byte of domain disk capacity attached to the resource even
-        // when the newly-created file is empty. Future staged writes may grow
-        // this reservation before accepting any data.
-        let Some(disk) = task_executor.reserve_disk(1) else {
-            return Err(LocalCreateFailure::Capacity);
+        // Ordinary temporary files retain their one-byte minimum. Staging
+        // transfers its full reservation here before native creation starts.
+        let disk = match disk {
+            Some(disk) => disk,
+            None => task_executor
+                .reserve_disk(1)
+                .ok_or(LocalCreateFailure::Capacity)?,
         };
         let Some(cleanup_permit) = task_executor.reserve_cleanup() else {
             return Err(LocalCreateFailure::Capacity);
@@ -729,7 +754,7 @@ mod tests {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
         let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
-            .expect("local executor");
+        .expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let parent_path = parent.path().to_path_buf();
         let completion = manager
@@ -1620,8 +1645,14 @@ mod tests {
     fn test_partial_creation_recovery_is_retained_when_stopped_commit_is_rejected() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
-            .expect("local executor");
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            super::super::LocalExecutionConfig {
+                max_disk_bytes: 8,
+                ..super::super::LocalExecutionConfig::default()
+            },
+        )
+        .expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let parent_path = parent.path().to_path_buf();
         let id = Arc::new(Mutex::new(None));
@@ -1635,7 +1666,7 @@ mod tests {
                         .expect("construct partial native owner");
                     let recovery = crate::LocalTempRecovery::from_file(file);
                     let handle = executor.reserve_handle().expect("handle permit");
-                    let disk = executor.reserve_disk(1).expect("disk permit");
+                    let disk = executor.reserve_disk(8).expect("disk permit");
                     let cleanup_permit = executor.reserve_cleanup().expect("cleanup slot");
                     let _stop_status = scope.request_stop(StopReason::UserCancelled);
                     let error = crate::LocalFileError::from_io(
@@ -1656,6 +1687,7 @@ mod tests {
                     match failure {
                         LocalCreateFailure::PartialRetained { resource_id, .. } => {
                             *id.lock().expect("id lock") = Some(resource_id);
+                            assert!(executor.reserve_disk(1).is_none());
                             Ok::<(), ()>(())
                         }
                         other => panic!("partial owner was not retained: {other:?}"),
@@ -1672,9 +1704,14 @@ mod tests {
     fn test_partial_creation_recovery_is_committed_and_cleaned_after_admission() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor =
-            super::super::LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
-                .expect("local executor");
+        let executor = super::super::LocalIoExecutor::new(
+            manager.clone(),
+            super::super::LocalExecutionConfig {
+                max_disk_bytes: 8,
+                ..super::super::LocalExecutionConfig::default()
+            },
+        )
+        .expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let parent_path = parent.path().to_path_buf();
         let id = Arc::new(Mutex::new(None));
@@ -1688,7 +1725,7 @@ mod tests {
                         .expect("construct partial native owner");
                     let recovery = crate::LocalTempRecovery::from_file(file);
                     let handle = executor.reserve_handle().expect("handle permit");
-                    let disk = executor.reserve_disk(1).expect("disk permit");
+                    let disk = executor.reserve_disk(8).expect("disk permit");
                     let cleanup_permit = executor.reserve_cleanup().expect("cleanup slot");
                     let error = crate::LocalFileError::from_io(
                         LocalFileOperation::CreateTempFile,
@@ -1708,6 +1745,7 @@ mod tests {
                     match failure {
                         LocalCreateFailure::PartialRetained { resource_id, .. } => {
                             *id.lock().expect("id lock") = Some(resource_id);
+                            assert!(executor.reserve_disk(1).is_none());
                             Ok::<(), ()>(())
                         }
                         other => panic!("partial owner was not retained: {other:?}"),
@@ -1766,6 +1804,38 @@ mod tests {
         assert_eq!(0, block_on(directory.wait_settlement()).recovery_count);
         assert_eq!(0, std::fs::read_dir(parent.path()).expect("read parent").count());
         drop(occupied);
+    }
+
+    #[test]
+    fn test_pre_reserved_disk_is_released_after_native_creation_failure() {
+        let parent = tempfile::tempdir().expect("temporary parent");
+        let missing_parent = parent.path().join("missing");
+        let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
+        let executor = super::super::LocalIoExecutor::new(
+            manager.clone(),
+            super::super::LocalExecutionConfig {
+                max_disk_bytes: 8,
+                ..super::super::LocalExecutionConfig::default()
+            },
+        )
+        .expect("executor");
+        let permit = executor.reserve_disk(8).expect("full stage reservation");
+        let mut operation = super::submit_temp_file_with_disk(
+            LocalFileSystem::host().expect("filesystem"),
+            executor.clone(),
+            &manager.as_async(),
+            OperationOptions::default(),
+            LocalTempFileOptions::new().with_parent(&missing_parent),
+            Some(permit),
+        )
+        .expect("temp operation accepted");
+
+        assert!(matches!(
+            block_on(operation.wait_outcome()).expect("creation outcome"),
+            OperationOutcome::Failed(LocalCreateFailure::Local(_))
+        ));
+        assert_eq!(block_on(operation.wait_settlement()).recovery_count, 0);
+        assert!(executor.reserve_disk(8).is_some());
     }
 
     struct WakePanics;

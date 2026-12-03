@@ -62,6 +62,7 @@ impl LocalTempFileAccess {
     ///
     /// * `self` — token identifying the owner that retains the reservation.
     /// * `permit` — capacity to retain until the native resource is released.
+    #[cfg(test)]
     pub(crate) fn retain_disk_permit(&self, permit: crate::operation::internal::permits::DiskPermit) {
         self.resource
             ._disk
