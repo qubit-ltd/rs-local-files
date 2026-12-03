@@ -127,6 +127,10 @@ pub(crate) struct LocalAtomicWriter {
 }
 
 impl LocalAtomicWriter {
+    pub(crate) fn created_parent(&self) -> bool {
+        !self.parent_dirs_to_sync.is_empty()
+    }
+
     /// Creates a streaming atomic writer for `path`.
     ///
     /// # Parameters

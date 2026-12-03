@@ -233,7 +233,17 @@ pub(crate) fn ensure_parent_path_with_sync_dirs_and_progress(
     let mut created = Vec::new();
     for directory in missing {
         match fs::create_dir(&directory) {
-            Ok(()) => created.push(directory),
+            Ok(()) => {
+                created.push(directory);
+                #[cfg(feature = "test-support")]
+                if crate::local::take_test_support_for_path("host-atomic-parent-after-create", path)
+                {
+                    return Err((
+                        Error::other("injected failure after host parent creation"),
+                        created,
+                    ));
+                }
+            }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 if !fs::metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
                     return Err((error, created));

@@ -216,6 +216,7 @@ pub(crate) use rooted_namespace_io::rename_rooted_entry;
 pub(crate) use rooted_namespace_io::set_rooted_permissions;
 #[cfg(unix)]
 pub(crate) use rooted_namespace_io::unlink_rooted_entry;
+pub(crate) use rooted_parent::RootedParentCreationError;
 #[cfg(unix)]
 pub(super) use rooted_parent_mode::RootedParentMode;
 #[cfg(unix)]

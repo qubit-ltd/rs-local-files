@@ -56,7 +56,7 @@ pub(crate) fn open_staged_writer(
             if created_parent {
                 error.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
             } else {
-                error.with_effect_state(crate::error::LocalFileEffectState::Unchanged)
+                error
             }
         })
 }

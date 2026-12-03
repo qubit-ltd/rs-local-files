@@ -67,7 +67,14 @@ impl WorkerStreamDriver {
         handle_budget: Arc<super::super::internal::permits::Permit>,
         options: WorkerStreamOptions,
     ) -> io::Result<ResourceRef<LocalStreamResource>> {
-        Self::managed_inner(scope, executor, Some(native), buffer_budget, handle_budget, options)
+        Self::managed_inner(
+            scope,
+            executor,
+            Some(native),
+            buffer_budget,
+            handle_budget,
+            options,
+        )
     }
 
     /// Registers an empty worker owner before native writer creation.
@@ -99,7 +106,10 @@ impl WorkerStreamDriver {
             })?;
         let cleanup_permit = executor.reserve_cleanup().ok_or_else(|| {
             release_buffer_budget(&buffer_budget);
-            io::Error::new(io::ErrorKind::WouldBlock, "local stream cleanup capacity is full")
+            io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "local stream cleanup capacity is full",
+            )
         })?;
         let cleanup = WorkerCleanup::<LocalStreamResource>::policy();
         let resource = LocalStreamResource::new_native(Self(Arc::new(WorkerStreamInner {
@@ -135,7 +145,9 @@ impl WorkerStreamDriver {
             Err(error) => {
                 let (reason, resource, _) = error.into_parts();
                 WorkerCleanup::<LocalStreamResource>::dispose(resource);
-                Err(io::Error::other(format!("failed to register local stream: {reason:?}")))
+                Err(io::Error::other(format!(
+                    "failed to register local stream: {reason:?}"
+                )))
             }
         }
     }
@@ -155,7 +167,11 @@ impl WorkerStreamDriver {
     ///
     /// * `request` - Owned request to append to the serial worker queue.
     /// * `write_offset` - Number of bytes already written from its payload.
-    fn schedule_with_offset(&self, request: &LocalStreamRequest, write_offset: usize) -> io::Result<()> {
+    fn schedule_with_offset(
+        &self,
+        request: &LocalStreamRequest,
+        write_offset: usize,
+    ) -> io::Result<()> {
         let should_start = {
             let mut queue = self.0.queue.lock().unwrap_or_else(|e| e.into_inner());
             queue.push_back(WorkerStreamQueuedRequest {
@@ -165,7 +181,10 @@ impl WorkerStreamDriver {
             !self.0.active.swap(true, Ordering::AcqRel)
         };
         if should_start {
-            let terminal = matches!(request.command, LocalStreamCommand::Close | LocalStreamCommand::Abort);
+            let terminal = matches!(
+                request.command,
+                LocalStreamCommand::Close | LocalStreamCommand::Abort
+            );
             if let Err(error) = start_stream_drain(Arc::clone(&self.0), terminal) {
                 fail_stream_queue(&self.0, io::Error::new(error.kind(), error.to_string()));
                 return Err(error);
@@ -199,7 +218,9 @@ fn release_buffer_budget(budget: &Arc<Mutex<super::super::internal::permits::Per
 /// * `resource_id` - Mutex containing the worker resource id.
 /// * `id` - Operation resource id to record.
 fn set_stream_resource_id<T: Copy>(resource_id: &Mutex<Option<T>>, id: T) {
-    *resource_id.lock().unwrap_or_else(|error| error.into_inner()) = Some(id);
+    *resource_id
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(id);
 }
 
 /// Drops a waker while containing panics from user supplied wake data.
@@ -245,8 +266,13 @@ impl LocalStreamDriver for WorkerStreamDriver {
         // waker clone code.
         let completed = {
             let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
-            let result = state.commands.get_mut(&request.id).and_then(|slot| slot.result.take());
-            let removed = result.as_ref().and_then(|_| state.commands.remove(&request.id));
+            let result = state
+                .commands
+                .get_mut(&request.id)
+                .and_then(|slot| slot.result.take());
+            let removed = result
+                .as_ref()
+                .and_then(|_| state.commands.remove(&request.id));
             (result, removed)
         };
         if let Some(result) = completed.0 {
@@ -319,9 +345,15 @@ impl LocalStreamDriver for WorkerStreamDriver {
     fn write_facts(&self) -> Option<(crate::LocalWriteFailureState, u64)> {
         let snapshot = self.0.observer.as_ref()?.snapshot();
         let state = match snapshot.publication {
-            super::super::LocalPublicationState::NotPublished => crate::LocalWriteFailureState::NotPublished,
-            super::super::LocalPublicationState::Published => crate::LocalWriteFailureState::Published,
-            super::super::LocalPublicationState::Unknown => crate::LocalWriteFailureState::Indeterminate,
+            super::super::LocalPublicationState::NotPublished => {
+                crate::LocalWriteFailureState::NotPublished
+            }
+            super::super::LocalPublicationState::Published => {
+                crate::LocalWriteFailureState::Published
+            }
+            super::super::LocalPublicationState::Unknown => {
+                crate::LocalWriteFailureState::Indeterminate
+            }
         };
         Some((
             state,
@@ -344,7 +376,11 @@ impl LocalStreamDriver for WorkerStreamDriver {
         let (abandoned_commands, needs_schedule) = {
             let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
             let existing = state.commands.remove(&request_id);
-            let abandoned = state.commands.drain().map(|(_, command)| command).collect::<Vec<_>>();
+            let abandoned = state
+                .commands
+                .drain()
+                .map(|(_, command)| command)
+                .collect::<Vec<_>>();
             let needs_schedule = existing.is_none();
             state.commands.insert(
                 request_id,
@@ -399,12 +435,16 @@ impl LocalStreamDriver for WorkerStreamDriver {
                     return;
                 };
                 slot.result = Some(Err(last_error.unwrap_or_else(|| {
-                    io::Error::new(io::ErrorKind::WouldBlock, "local stream cleanup scheduling failed")
+                    io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "local stream cleanup scheduling failed",
+                    )
                 })));
                 slot.waker.take()
             };
             if let Some(waker) = wake
-                && let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker.wake()))
+                && let Err(payload) =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker.wake()))
             {
                 dispose_panic_payload(payload);
             }
@@ -414,9 +454,16 @@ impl LocalStreamDriver for WorkerStreamDriver {
 
 impl NativeStreamWriter for WorkerStreamDriver {
     fn install_native(&self, native: LocalNativeStream) -> io::Result<()> {
-        let mut slot = self.0.native.lock().unwrap_or_else(|error| error.into_inner());
+        let mut slot = self
+            .0
+            .native
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if slot.is_some() {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "local stream native handle is already installed"));
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "local stream native handle is already installed",
+            ));
         }
         *slot = Some(native);
         Ok(())
@@ -436,9 +483,17 @@ impl NativeStreamWriter for WorkerStreamDriver {
         offset: usize,
     ) -> Poll<io::Result<LocalStreamCompletion>> {
         let child_id = {
-            let mut ids = self.0.native_write_ids.lock().unwrap_or_else(|e| e.into_inner());
-            *ids.entry((request.id, offset))
-                .or_insert_with(|| self.0.next_internal_request_id.fetch_add(1, Ordering::Relaxed).max(1))
+            let mut ids = self
+                .0
+                .native_write_ids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *ids.entry((request.id, offset)).or_insert_with(|| {
+                self.0
+                    .next_internal_request_id
+                    .fetch_add(1, Ordering::Relaxed)
+                    .max(1)
+            })
         };
         let LocalStreamCommand::Write { bytes } = &request.command else {
             return Poll::Ready(Err(io::Error::new(
@@ -460,8 +515,13 @@ impl NativeStreamWriter for WorkerStreamDriver {
         // hidden by a hostile waker clone.
         let completed = {
             let mut state = self.0.state.lock().unwrap_or_else(|e| e.into_inner());
-            let result = state.commands.get_mut(&child_id).and_then(|slot| slot.result.take());
-            let removed = result.as_ref().and_then(|_| state.commands.remove(&child_id));
+            let result = state
+                .commands
+                .get_mut(&child_id)
+                .and_then(|slot| slot.result.take());
+            let removed = result
+                .as_ref()
+                .and_then(|_| state.commands.remove(&child_id));
             (result, removed)
         };
         if let Some(result) = completed.0 {
@@ -621,17 +681,22 @@ mod tests {
 
     fn record_command_waker_callback(probe: &CommandWakerProbe) {
         probe.callbacks.fetch_add(1, Ordering::Relaxed);
-        if probe.inner.state.try_lock().is_err() || probe.inner.native_write_ids.try_lock().is_err() {
+        if probe.inner.state.try_lock().is_err() || probe.inner.native_write_ids.try_lock().is_err()
+        {
             probe.locked_callbacks.fetch_add(1, Ordering::Relaxed);
         }
     }
 
     unsafe fn command_waker_clone(data: *const ()) -> RawWaker {
         // SAFETY: each raw waker owns one Arc reference; this callback preserves it.
-        let probe = std::mem::ManuallyDrop::new(unsafe { Arc::<CommandWakerProbe>::from_raw(data.cast()) });
+        let probe =
+            std::mem::ManuallyDrop::new(unsafe { Arc::<CommandWakerProbe>::from_raw(data.cast()) });
         probe.clones.fetch_add(1, Ordering::Relaxed);
         record_command_waker_callback(&probe);
-        RawWaker::new(Arc::into_raw(Arc::clone(&probe)).cast(), &COMMAND_WAKER_VTABLE)
+        RawWaker::new(
+            Arc::into_raw(Arc::clone(&probe)).cast(),
+            &COMMAND_WAKER_VTABLE,
+        )
     }
 
     unsafe fn command_waker_wake(data: *const ()) {
@@ -642,7 +707,8 @@ mod tests {
 
     unsafe fn command_waker_wake_by_ref(data: *const ()) {
         // SAFETY: ManuallyDrop preserves the Arc reference owned by this waker.
-        let probe = std::mem::ManuallyDrop::new(unsafe { Arc::<CommandWakerProbe>::from_raw(data.cast()) });
+        let probe =
+            std::mem::ManuallyDrop::new(unsafe { Arc::<CommandWakerProbe>::from_raw(data.cast()) });
         record_command_waker_callback(&probe);
     }
 
@@ -662,7 +728,12 @@ mod tests {
 
     fn command_waker(probe: Arc<CommandWakerProbe>) -> Waker {
         // SAFETY: the callback vtable maintains one Arc reference per raw waker.
-        unsafe { Waker::from_raw(RawWaker::new(Arc::into_raw(probe).cast(), &COMMAND_WAKER_VTABLE)) }
+        unsafe {
+            Waker::from_raw(RawWaker::new(
+                Arc::into_raw(probe).cast(),
+                &COMMAND_WAKER_VTABLE,
+            ))
+        }
     }
 
     fn command_waker_probe(inner: Arc<WorkerStreamInner>) -> Arc<CommandWakerProbe> {
@@ -687,7 +758,9 @@ mod tests {
                 let (released, changed) = &*self.released;
                 let guard = released.lock().unwrap();
                 let _ = changed
-                    .wait_timeout_while(guard, std::time::Duration::from_secs(5), |released| !*released)
+                    .wait_timeout_while(guard, std::time::Duration::from_secs(5), |released| {
+                        !*released
+                    })
                     .unwrap();
             }
         }
@@ -795,7 +868,12 @@ mod tests {
         assert!(lock.is_err());
 
         super::set_stream_resource_id(&resource_id, 23);
-        assert_eq!(*resource_id.lock().unwrap_or_else(|error| error.into_inner()), Some(23));
+        assert_eq!(
+            *resource_id
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()),
+            Some(23)
+        );
     }
 
     #[test]
@@ -962,9 +1040,13 @@ mod tests {
                 bytes: Arc::from(&b"payload"[..]),
             },
         };
-        assert!(NativeStreamWriter::poll_native_write(&driver, &mut context, &write, 2).is_pending());
+        assert!(
+            NativeStreamWriter::poll_native_write(&driver, &mut context, &write, 2).is_pending()
+        );
         let child_id = driver.0.native_write_ids.lock().unwrap()[&(write.id, 2)];
-        assert!(NativeStreamWriter::poll_native_write(&driver, &mut context, &write, 2).is_pending());
+        assert!(
+            NativeStreamWriter::poll_native_write(&driver, &mut context, &write, 2).is_pending()
+        );
         driver
             .0
             .state
@@ -978,7 +1060,14 @@ mod tests {
             NativeStreamWriter::poll_native_write(&driver, &mut hostile_context, &write, 2),
             Poll::Ready(Ok(super::super::LocalStreamCompletion::Written(5)))
         ));
-        assert!(!driver.0.native_write_ids.lock().unwrap().contains_key(&(write.id, 2)));
+        assert!(
+            !driver
+                .0
+                .native_write_ids
+                .lock()
+                .unwrap()
+                .contains_key(&(write.id, 2))
+        );
         assert_eq!(0, probe.locked_callbacks.load(Ordering::Relaxed));
 
         let abandoned_commands = {
@@ -1004,7 +1093,8 @@ mod tests {
         struct PanicOnDrop;
         unsafe fn clone(data: *const ()) -> RawWaker {
             // SAFETY: the source waker owns one leaked Arc reference.
-            let arc = std::mem::ManuallyDrop::new(unsafe { Arc::<PanicOnDrop>::from_raw(data.cast()) });
+            let arc =
+                std::mem::ManuallyDrop::new(unsafe { Arc::<PanicOnDrop>::from_raw(data.cast()) });
             RawWaker::new(Arc::into_raw(Arc::clone(&arc)).cast(), &VTABLE)
         }
         unsafe fn wake(data: *const ()) {
@@ -1033,7 +1123,10 @@ mod tests {
                     WorkerCommand {
                         result: Some(Ok(super::super::LocalStreamCompletion::Flushed)),
                         waker: Some(unsafe {
-                            Waker::from_raw(RawWaker::new(Arc::into_raw(Arc::new(PanicOnDrop)).cast(), &VTABLE))
+                            Waker::from_raw(RawWaker::new(
+                                Arc::into_raw(Arc::new(PanicOnDrop)).cast(),
+                                &VTABLE,
+                            ))
                         }),
                     },
                 )]),
@@ -1067,7 +1160,8 @@ mod tests {
         struct PanicOnDrop;
         unsafe fn clone(data: *const ()) -> RawWaker {
             // SAFETY: the source waker owns one leaked Arc reference.
-            let arc = std::mem::ManuallyDrop::new(unsafe { Arc::<PanicOnDrop>::from_raw(data.cast()) });
+            let arc =
+                std::mem::ManuallyDrop::new(unsafe { Arc::<PanicOnDrop>::from_raw(data.cast()) });
             RawWaker::new(Arc::into_raw(Arc::clone(&arc)).cast(), &VTABLE)
         }
         unsafe fn wake(data: *const ()) {
@@ -1119,7 +1213,9 @@ mod tests {
             },
         };
         let mut ordinary = Context::from_waker(Waker::noop());
-        assert!(NativeStreamWriter::poll_native_write(&driver, &mut ordinary, &request, 0).is_pending());
+        assert!(
+            NativeStreamWriter::poll_native_write(&driver, &mut ordinary, &request, 0).is_pending()
+        );
         let child_id = driver.0.native_write_ids.lock().unwrap()[&(request.id, 0)];
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
@@ -1141,13 +1237,25 @@ mod tests {
             );
             std::thread::yield_now();
         }
-        let hostile = unsafe { Waker::from_raw(RawWaker::new(Arc::into_raw(Arc::new(PanicOnDrop)).cast(), &VTABLE)) };
+        let hostile = unsafe {
+            Waker::from_raw(RawWaker::new(
+                Arc::into_raw(Arc::new(PanicOnDrop)).cast(),
+                &VTABLE,
+            ))
+        };
         let mut hostile_context = Context::from_waker(&hostile);
         assert!(matches!(
             NativeStreamWriter::poll_native_write(&driver, &mut hostile_context, &request, 0),
             Poll::Ready(Ok(super::super::LocalStreamCompletion::Written(4)))
         ));
-        assert!(!driver.0.native_write_ids.lock().unwrap().contains_key(&(request.id, 0)));
+        assert!(
+            !driver
+                .0
+                .native_write_ids
+                .lock()
+                .unwrap()
+                .contains_key(&(request.id, 0))
+        );
         let close = LocalStreamRequest {
             id: 883,
             command: LocalStreamCommand::Close,
@@ -1159,14 +1267,21 @@ mod tests {
                 Poll::Ready(Err(error)) => panic!("append writer close failed: {error}"),
                 Poll::Ready(Ok(other)) => panic!("unexpected close completion: {other:?}"),
                 Poll::Pending => {
-                    assert!(std::time::Instant::now() < deadline, "append writer close timed out");
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "append writer close timed out"
+                    );
                     std::thread::yield_now();
                 }
             }
         }
         assert_eq!(std::fs::read(&path).unwrap(), b"once");
-        let original_waker_drop = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(hostile)));
-        assert!(original_waker_drop.is_err(), "test waker drop remains panic-prone");
+        let original_waker_drop =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(hostile)));
+        assert!(
+            original_waker_drop.is_err(),
+            "test waker drop remains panic-prone"
+        );
     }
 
     #[cfg(panic = "unwind")]
@@ -1331,7 +1446,9 @@ mod tests {
         assert_eq!(0, probe.locked_callbacks.load(Ordering::Relaxed));
         drop(waker);
         assert_eq!(0, probe.locked_callbacks.load(Ordering::Relaxed));
-        assert!(matches!(result, std::task::Poll::Ready(Err(ref error)) if error.kind() == io::ErrorKind::WouldBlock));
+        assert!(
+            matches!(result, std::task::Poll::Ready(Err(ref error)) if error.kind() == io::ErrorKind::WouldBlock)
+        );
     }
 
     #[test]
@@ -1406,7 +1523,10 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .is_none();
         release_tx.send(()).unwrap();
-        assert!(used_cleanup_lane, "terminal close uses its reserved cleanup slot");
+        assert!(
+            used_cleanup_lane,
+            "terminal close uses its reserved cleanup slot"
+        );
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
         loop {
@@ -1415,7 +1535,10 @@ mod tests {
                 std::task::Poll::Ready(Err(error)) => panic!("terminal close failed: {error}"),
                 std::task::Poll::Ready(Ok(other)) => panic!("unexpected completion: {other:?}"),
                 std::task::Poll::Pending => {
-                    assert!(std::time::Instant::now() < deadline, "terminal close did not finish");
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "terminal close did not finish"
+                    );
                     std::thread::sleep(std::time::Duration::from_millis(1));
                 }
             }
@@ -1485,7 +1608,10 @@ mod tests {
 
         LocalStreamDriver::request_close(&driver, 17);
         let state = driver.0.state.lock().unwrap();
-        let result = state.commands.get(&17).and_then(|command| command.result.as_ref());
+        let result = state
+            .commands
+            .get(&17)
+            .and_then(|command| command.result.as_ref());
         release_tx.send(()).unwrap();
         assert!(matches!(result, Some(Err(error)) if error.kind() == io::ErrorKind::WouldBlock));
         drop(held_cleanup);
@@ -1530,7 +1656,12 @@ mod tests {
                     },
                 );
                 result_tx
-                    .send(result.err().expect("cleanup capacity must reject stream").kind())
+                    .send(
+                        result
+                            .err()
+                            .expect("cleanup capacity must reject stream")
+                            .kind(),
+                    )
                     .unwrap();
                 assert_eq!(buffer_budget.lock().unwrap().amount(), 0);
                 assert!(probe_executor.reserve_bytes(128).is_some());
@@ -1558,9 +1689,13 @@ mod tests {
         )
         .unwrap();
         let executor_for_operation = executor.clone();
+        let (budget_tx, budget_rx) = mpsc::channel();
         let mut operation = manager
             .try_submit(Default::default(), move |scope| {
-                let buffer_budget = Arc::new(Mutex::new(executor_for_operation.reserve_bytes(128).unwrap()));
+                let buffer_budget = Arc::new(Mutex::new(
+                    executor_for_operation.reserve_bytes(128).unwrap(),
+                ));
+                budget_tx.send(Arc::clone(&buffer_budget)).unwrap();
                 let handle_budget = Arc::new(executor_for_operation.reserve_handle().unwrap());
                 let fixture = tempfile::NamedTempFile::new().unwrap();
                 std::fs::write(fixture.path(), b"stream").unwrap();
@@ -1580,7 +1715,10 @@ mod tests {
                         reject_registration: true,
                     },
                 );
-                assert!(result.is_err(), "the ended resource scope rejects registration");
+                assert!(
+                    result.is_err(),
+                    "the ended resource scope rejects registration"
+                );
                 Ok::<_, ()>(())
             })
             .unwrap();
@@ -1588,22 +1726,33 @@ mod tests {
             operation.wait_outcome().unwrap(),
             qubit_operation::OperationOutcome::Succeeded(())
         ));
+        let retained_budget = budget_rx.recv().unwrap();
 
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            let bytes = executor.reserve_bytes(128);
+            let released_amount = retained_budget.lock().unwrap().amount();
             let handle = executor.reserve_handle();
             let cleanup = executor.reserve_cleanup();
-            if bytes.is_some() && handle.is_some() && cleanup.is_some() {
+            if released_amount == 0 && handle.is_some() && cleanup.is_some() {
+                let bytes = executor.reserve_bytes(128);
+                assert!(
+                    bytes.is_some(),
+                    "explicit shrink must release bytes while the budget Arc is alive"
+                );
+                drop(bytes);
+                drop(handle);
+                drop(cleanup);
                 break;
             }
-            drop((bytes, handle, cleanup));
+            drop((handle, cleanup));
             assert!(
                 std::time::Instant::now() < deadline,
                 "async dispose should return all permits"
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
+        assert_eq!(retained_budget.lock().unwrap().amount(), 0);
+        drop(retained_budget);
     }
 
     #[test]
@@ -1655,10 +1804,11 @@ mod tests {
     #[test]
     fn test_stopped_worker_returns_close_error_and_retains_native_stream() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager, LocalExecutionConfig::default()).expect("executor");
+        let executor =
+            LocalIoExecutor::new(manager, LocalExecutionConfig::default()).expect("executor");
         let fixture = tempfile::NamedTempFile::new().expect("temporary file");
-        let native =
-            crate::LocalFileReader::from_file(fixture.reopen().expect("reopen fixture")).expect("native reader");
+        let native = crate::LocalFileReader::from_file(fixture.reopen().expect("reopen fixture"))
+            .expect("native reader");
         let driver = WorkerStreamDriver(Arc::new(WorkerStreamInner {
             native: Mutex::new(Some(LocalNativeStream::Reader(native))),
             state: Mutex::new(WorkerStreamState {
@@ -1669,8 +1819,12 @@ mod tests {
             next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().expect("cleanup permit"))),
-            _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).expect("buffer permit"))),
-            _handle_budget: Mutex::new(Some(Arc::new(executor.reserve_handle().expect("handle permit")))),
+            _buffer_budget: Arc::new(Mutex::new(
+                executor.reserve_bytes(0).expect("buffer permit"),
+            )),
+            _handle_budget: Mutex::new(Some(Arc::new(
+                executor.reserve_handle().expect("handle permit"),
+            ))),
             observer: None,
             written_bytes: std::sync::atomic::AtomicU64::new(0),
             #[cfg(feature = "test-support")]
@@ -1765,7 +1919,11 @@ mod tests {
         release_tx.send(()).unwrap();
 
         let result_kind = {
-            let state = driver.0.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let state = driver
+                .0
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match state
                 .commands
                 .get(&11)

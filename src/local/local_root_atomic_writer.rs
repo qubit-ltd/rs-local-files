@@ -187,6 +187,17 @@ pub struct LocalRootAtomicWriter {
 }
 
 impl LocalRootAtomicWriter {
+    pub(crate) fn created_parent(&self) -> bool {
+        #[cfg(unix)]
+        {
+            !self.parent_dirs_to_sync.is_empty()
+        }
+        #[cfg(windows)]
+        {
+            false
+        }
+    }
+
     /// Creates a rooted atomic writer from an open root capability.
     ///
     /// # Parameters
@@ -286,6 +297,7 @@ impl LocalRootAtomicWriter {
             None,
             LocalAtomicDestinationState::Unchanged,
         )?;
+        let created_parent = rooted_parent.created_parent();
         let (parent, final_name, parent_dirs_to_sync) = rooted_parent.into_parts();
         let (destination_existed, destination_is_regular) = if defer_destination_check {
             (false, false)
@@ -301,9 +313,12 @@ impl LocalRootAtomicWriter {
                 &requested_path,
                 None,
                 LocalAtomicDestinationState::Unchanged,
-            )?
+            )
+            .map_err(|error| error.with_created_parent(created_parent))?
         };
-        if options.publication_mode() == LocalAtomicPublicationMode::CreateNew && destination_existed {
+        if options.publication_mode() == LocalAtomicPublicationMode::CreateNew
+            && destination_existed
+        {
             return Err(LocalAtomicWriteError::new(
                 LocalAtomicWriteStage::InspectDestination,
                 requested_path,
@@ -313,7 +328,8 @@ impl LocalRootAtomicWriter {
                     io::ErrorKind::AlreadyExists,
                     "rooted atomic create-new destination already exists",
                 ),
-            ));
+            )
+            .with_created_parent(created_parent));
         }
         let relative_parent = path.as_path().parent().unwrap_or(Path::new(""));
         let staged_file = map_atomic_error(
@@ -322,7 +338,8 @@ impl LocalRootAtomicWriter {
             &requested_path,
             None,
             LocalAtomicDestinationState::Unchanged,
-        )?;
+        )
+        .map_err(|error| error.with_created_parent(created_parent))?;
         Ok(Self {
             path: requested_path,
             copy_permissions: None,
@@ -425,7 +442,10 @@ impl LocalRootAtomicWriter {
     ) -> Result<Self, LocalAtomicWriteError> {
         let requested_path = path.as_path().to_path_buf();
         if options.creates_parent()
-            && let Some(parent) = path.as_path().parent().filter(|parent| !parent.as_os_str().is_empty())
+            && let Some(parent) = path
+                .as_path()
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
         {
             let parent = LocalRelativePath::new(parent).map_err(|source| {
                 LocalAtomicWriteError::new(
@@ -472,7 +492,8 @@ impl LocalRootAtomicWriter {
                     })?;
                     if metadata.is_file() {
                         (true, true)
-                    } else if options.replaces_target_symlink() && metadata.file_type().is_symlink() {
+                    } else if options.replaces_target_symlink() && metadata.file_type().is_symlink()
+                    {
                         (true, false)
                     } else {
                         return Err(LocalAtomicWriteError::new(
@@ -510,15 +531,16 @@ impl LocalRootAtomicWriter {
             )
         })?;
         loop {
-            let name = try_random_file_name(".qubit-atomic-", None, Some(".tmp")).map_err(|source| {
-                LocalAtomicWriteError::new(
-                    LocalAtomicWriteStage::CreateTemporaryFile,
-                    requested_path.clone(),
-                    None,
-                    LocalAtomicDestinationState::Unchanged,
-                    source,
-                )
-            })?;
+            let name =
+                try_random_file_name(".qubit-atomic-", None, Some(".tmp")).map_err(|source| {
+                    LocalAtomicWriteError::new(
+                        LocalAtomicWriteStage::CreateTemporaryFile,
+                        requested_path.clone(),
+                        None,
+                        LocalAtomicDestinationState::Unchanged,
+                        source,
+                    )
+                })?;
             let staging_path = if relative_parent.as_os_str().is_empty() {
                 LocalRelativePath::new(&name)
             } else {
@@ -613,8 +635,11 @@ impl LocalRootAtomicWriter {
     /// Returns a recoverable error before installation or a terminal error
     /// after destination state may have changed.
     #[cfg(test)]
-    pub(crate) fn commit_recoverable_with_durability(self) -> Result<bool, LocalAtomicCommitError<Self>> {
-        self.commit_recoverable_with_sync(None).map(|outcome| outcome.durable)
+    pub(crate) fn commit_recoverable_with_durability(
+        self,
+    ) -> Result<bool, LocalAtomicCommitError<Self>> {
+        self.commit_recoverable_with_sync(None)
+            .map(|outcome| outcome.durable)
     }
 
     /// Commits while retaining a retryable writer for failures before
@@ -797,31 +822,35 @@ impl LocalRootAtomicWriter {
     ) -> Result<LocalCommitSyncOutcome, LocalAtomicWriteError> {
         let destination = if self.destination_is_regular {
             Some(
-                read_rooted_symlink_metadata(&self.staged_file.root, Path::new(""), &self.destination).map_err(
-                    |source| {
-                        LocalAtomicWriteError::new(
-                            LocalAtomicWriteStage::ReadDestinationMetadata,
-                            self.path.clone(),
-                            Some(self.staged_file.diagnostic_path.clone()),
-                            LocalAtomicDestinationState::Unchanged,
-                            source,
-                        )
-                    },
-                )?,
+                read_rooted_symlink_metadata(
+                    &self.staged_file.root,
+                    Path::new(""),
+                    &self.destination,
+                )
+                .map_err(|source| {
+                    LocalAtomicWriteError::new(
+                        LocalAtomicWriteStage::ReadDestinationMetadata,
+                        self.path.clone(),
+                        Some(self.staged_file.diagnostic_path.clone()),
+                        LocalAtomicDestinationState::Unchanged,
+                        source,
+                    )
+                })?,
             )
         } else {
             None
         };
         if let Some(destination) = destination.as_ref() {
-            let observed = crate::rooted::Metadata::from_open_file(destination).map_err(|source| {
-                LocalAtomicWriteError::new(
-                    LocalAtomicWriteStage::ReadDestinationMetadata,
-                    self.path.clone(),
-                    Some(self.staged_file.diagnostic_path.clone()),
-                    LocalAtomicDestinationState::Unchanged,
-                    source,
-                )
-            })?;
+            let observed =
+                crate::rooted::Metadata::from_open_file(destination).map_err(|source| {
+                    LocalAtomicWriteError::new(
+                        LocalAtomicWriteStage::ReadDestinationMetadata,
+                        self.path.clone(),
+                        Some(self.staged_file.diagnostic_path.clone()),
+                        LocalAtomicDestinationState::Unchanged,
+                        source,
+                    )
+                })?;
             if observed.kind() != crate::rooted::EntryKind::File {
                 return Err(LocalAtomicWriteError::new(
                     LocalAtomicWriteStage::ReadDestinationMetadata,
@@ -850,15 +879,18 @@ impl LocalRootAtomicWriter {
                     )
                 })?
                 .permissions();
-            self.staged_file.file().set_permissions(permissions).map_err(|source| {
-                LocalAtomicWriteError::new(
-                    LocalAtomicWriteStage::ApplyDestinationMetadata,
-                    self.path.clone(),
-                    Some(self.staged_file.diagnostic_path.clone()),
-                    LocalAtomicDestinationState::Unchanged,
-                    source,
-                )
-            })?;
+            self.staged_file
+                .file()
+                .set_permissions(permissions)
+                .map_err(|source| {
+                    LocalAtomicWriteError::new(
+                        LocalAtomicWriteStage::ApplyDestinationMetadata,
+                        self.path.clone(),
+                        Some(self.staged_file.diagnostic_path.clone()),
+                        LocalAtomicDestinationState::Unchanged,
+                        source,
+                    )
+                })?;
         }
         self.apply_copy_permissions()?;
         let file_synced = self.sync_temporary_file(observer)?;
@@ -919,7 +951,10 @@ impl LocalRootAtomicWriter {
     /// or cannot be observed. The test-support identity race is applied before
     /// this comparison when enabled.
     #[cfg(windows)]
-    fn verify_windows_destination_for_commit(&self, opened_destination: &File) -> Result<(), LocalAtomicWriteError> {
+    fn verify_windows_destination_for_commit(
+        &self,
+        opened_destination: &File,
+    ) -> Result<(), LocalAtomicWriteError> {
         #[cfg(feature = "test-support")]
         if crate::local::test_support_enabled("rooted-writer-identity-replace") {
             use std::io::Write;
@@ -954,8 +989,8 @@ impl LocalRootAtomicWriter {
             })?;
         }
         let current_destination =
-            read_rooted_symlink_metadata(&self.staged_file.root, Path::new(""), &self.destination).map_err(
-                |source| {
+            read_rooted_symlink_metadata(&self.staged_file.root, Path::new(""), &self.destination)
+                .map_err(|source| {
                     LocalAtomicWriteError::new(
                         LocalAtomicWriteStage::ReadDestinationMetadata,
                         self.path.clone(),
@@ -963,26 +998,27 @@ impl LocalRootAtomicWriter {
                         LocalAtomicDestinationState::Unchanged,
                         source,
                     )
-                },
-            )?;
-        let opened = crate::rooted::Metadata::from_open_file(opened_destination).map_err(|source| {
-            LocalAtomicWriteError::new(
-                LocalAtomicWriteStage::ReadDestinationMetadata,
-                self.path.clone(),
-                Some(self.staged_file.diagnostic_path.clone()),
-                LocalAtomicDestinationState::Unchanged,
-                source,
-            )
-        })?;
-        let current = crate::rooted::Metadata::from_open_file(&current_destination).map_err(|source| {
-            LocalAtomicWriteError::new(
-                LocalAtomicWriteStage::ReadDestinationMetadata,
-                self.path.clone(),
-                Some(self.staged_file.diagnostic_path.clone()),
-                LocalAtomicDestinationState::Unchanged,
-                source,
-            )
-        })?;
+                })?;
+        let opened =
+            crate::rooted::Metadata::from_open_file(opened_destination).map_err(|source| {
+                LocalAtomicWriteError::new(
+                    LocalAtomicWriteStage::ReadDestinationMetadata,
+                    self.path.clone(),
+                    Some(self.staged_file.diagnostic_path.clone()),
+                    LocalAtomicDestinationState::Unchanged,
+                    source,
+                )
+            })?;
+        let current =
+            crate::rooted::Metadata::from_open_file(&current_destination).map_err(|source| {
+                LocalAtomicWriteError::new(
+                    LocalAtomicWriteStage::ReadDestinationMetadata,
+                    self.path.clone(),
+                    Some(self.staged_file.diagnostic_path.clone()),
+                    LocalAtomicDestinationState::Unchanged,
+                    source,
+                )
+            })?;
         if !opened.is_same_file(&current) {
             return Err(LocalAtomicWriteError::new(
                 LocalAtomicWriteStage::ReplaceDestination,
@@ -1030,8 +1066,13 @@ impl LocalRootAtomicWriter {
         );
         self.check_copy_deadline(budget)?;
         let parent_durable = self.install_and_sync_parent(observer)?;
-        let durable = self.durability != LocalDurabilityRequirement::NotRequired && file_synced && parent_durable;
-        Ok(LocalCommitSyncOutcome { durable, file_synced })
+        let durable = self.durability != LocalDurabilityRequirement::NotRequired
+            && file_synced
+            && parent_durable;
+        Ok(LocalCommitSyncOutcome {
+            durable,
+            file_synced,
+        })
     }
 
     /// Applies the copy-only permission override after destination metadata.
@@ -1102,7 +1143,10 @@ impl LocalRootAtomicWriter {
     /// # Parameters
     ///
     /// * `budget` contains the deadline to check, if one was configured.
-    fn check_copy_deadline(&self, budget: Option<&crate::local::CopyBudget>) -> Result<(), LocalAtomicWriteError> {
+    fn check_copy_deadline(
+        &self,
+        budget: Option<&crate::local::CopyBudget>,
+    ) -> Result<(), LocalAtomicWriteError> {
         let Some(budget) = budget else {
             return Ok(());
         };
@@ -1131,7 +1175,9 @@ impl LocalRootAtomicWriter {
     /// be opened or disappeared before commit. The staging writer remains
     /// available for retry or explicit abort.
     #[cfg(unix)]
-    fn open_destination_for_commit(&mut self) -> Result<Option<OpenedAtomicDestination>, LocalAtomicWriteError> {
+    fn open_destination_for_commit(
+        &mut self,
+    ) -> Result<Option<OpenedAtomicDestination>, LocalAtomicWriteError> {
         if !self.destination_is_regular {
             return Ok(None);
         }
@@ -1155,7 +1201,10 @@ impl LocalRootAtomicWriter {
                 self.path.clone(),
                 Some(self.staged_file.diagnostic_path().to_path_buf()),
                 LocalAtomicDestinationState::Missing,
-                io::Error::new(io::ErrorKind::NotFound, "rooted atomic destination disappeared"),
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "rooted atomic destination disappeared",
+                ),
             )),
         }
     }
@@ -1304,7 +1353,12 @@ impl LocalRootAtomicWriter {
         let Some(destination) = destination else {
             return Ok(());
         };
-        verify_rooted_atomic_destination_identity(&self.final_name, destination, &self.path, &self.staged_file)
+        verify_rooted_atomic_destination_identity(
+            &self.final_name,
+            destination,
+            &self.path,
+            &self.staged_file,
+        )
     }
 
     /// Applies the historical cleanup policy for consuming commit failures.
@@ -1381,8 +1435,11 @@ impl LocalRootAtomicWriter {
         &mut self,
         observer: Option<&LocalCommitSyncObserver>,
     ) -> Result<bool, LocalAtomicWriteError> {
-        let install_result =
-            install_rooted_atomic_file(&mut self.staged_file, &self.final_name, self.destination_existed);
+        let install_result = install_rooted_atomic_file(
+            &mut self.staged_file,
+            &self.final_name,
+            self.destination_existed,
+        );
         if let Err((source, destination_state, staging_state)) = install_result {
             return recover_atomic_install_error(
                 AtomicInstallRecovery {
@@ -1400,7 +1457,11 @@ impl LocalRootAtomicWriter {
                     staged_file.disarm();
                 },
                 |staged_file: &RootedStagedFile| {
-                    sync_rooted_parent_chain_observed(staged_file.parent(), &self.parent_dirs_to_sync, observer)
+                    sync_rooted_parent_chain_observed(
+                        staged_file.parent(),
+                        &self.parent_dirs_to_sync,
+                        observer,
+                    )
                 },
             );
         }
@@ -1411,14 +1472,22 @@ impl LocalRootAtomicWriter {
         let temporary_path = self.staged_file.diagnostic_path().to_path_buf();
         self.staged_file.disarm();
         #[cfg(feature = "test-support")]
-        let parent_sync_result = if crate::local::test_support_enabled("rooted-copy-writer-parent-sync-after-install") {
-            Err(crate::local::test_fault_error())
-        } else {
-            sync_rooted_parent_chain_observed(self.staged_file.parent(), &self.parent_dirs_to_sync, observer)
-        };
-        #[cfg(not(feature = "test-support"))]
         let parent_sync_result =
-            sync_rooted_parent_chain_observed(self.staged_file.parent(), &self.parent_dirs_to_sync, observer);
+            if crate::local::test_support_enabled("rooted-copy-writer-parent-sync-after-install") {
+                Err(crate::local::test_fault_error())
+            } else {
+                sync_rooted_parent_chain_observed(
+                    self.staged_file.parent(),
+                    &self.parent_dirs_to_sync,
+                    observer,
+                )
+            };
+        #[cfg(not(feature = "test-support"))]
+        let parent_sync_result = sync_rooted_parent_chain_observed(
+            self.staged_file.parent(),
+            &self.parent_dirs_to_sync,
+            observer,
+        );
         match parent_sync_result {
             Ok(()) => Ok(true),
             Err(_) if self.durability == LocalDurabilityRequirement::Preferred => Ok(false),
@@ -1538,7 +1607,9 @@ impl LocalRootAtomicWriter {
     #[inline]
     fn write_once(&mut self, buffer: &[u8]) -> io::Result<usize> {
         #[cfg(test)]
-        crate::tests::native_io_fault_tests::check(crate::tests::native_io_fault_tests::NativeIoPoint::FileWrite)?;
+        crate::tests::native_io_fault_tests::check(
+            crate::tests::native_io_fault_tests::NativeIoPoint::FileWrite,
+        )?;
         #[cfg(unix)]
         {
             Output::write(self.staged_file.file_mut(), buffer)
@@ -1615,7 +1686,12 @@ impl Output for LocalRootAtomicWriter {
     /// # Safety
     ///
     /// `index + count` must not overflow and must be within `input`.
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(
+        &mut self,
+        input: &[u8],
+        index: usize,
+        count: usize,
+    ) -> io::Result<usize> {
         self.write_once(&input[index..index + count])
     }
 
