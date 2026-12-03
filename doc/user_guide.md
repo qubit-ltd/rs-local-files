@@ -100,6 +100,13 @@ let mut reader = match opening.wait_outcome().await? {
         eprintln!("reader open stopped: {report:?}");
         return Ok(settlement.recoveries.to_vec());
     }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("operation execution failure: {failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement diagnostic: {cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("operation execution failed: {failure:?}")).into());
+    }
     other => {
         let settlement = opening.wait_settlement().await;
         for failure in settlement.cleanup_failures.iter() { eprintln!("reader settlement diagnostic: {failure:?}"); }
@@ -181,6 +188,13 @@ let recoveries = match opening.wait_outcome().await? {
             eprintln!("reader recovery owner retained: {recovery:?}");
         }
         return Err(std::io::Error::other(format!("reader open stopped: {report:?}")).into());
+    }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("operation execution failure: {failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement diagnostic: {cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("operation execution failed: {failure:?}")).into());
     }
     _ => return Err(std::io::Error::other("reader open did not fail").into()),
 };
@@ -282,9 +296,11 @@ the desired walker concurrency and other active operations.
 If cleanup reports a retained walker owner, settlement carries a recovery handle.
 Keep it until cleanup succeeds or ownership is handed to an operator. A walker
 cleanup slot is reserved when the native walker is admitted, so ordinary queue
-saturation cannot consume that slot; a stopped worker or cleanup panic is a
-terminal failure for that executor, and `try_retry()` cannot restore a worker
-that has stopped.
+saturation cannot consume that slot. If cleanup fails, settlement keeps a
+`RecoveryHandle`; after the cause is addressed, `try_retry()` can start a fresh
+cleanup attempt. The original `close()` and observer result stays failed:
+retry reports cleanup recovery separately. If the executor permanently rejects
+cleanup, keep the handle or transfer it to an operator.
 
 ```rust,no_run
 # #[cfg(feature = "async")]
@@ -319,6 +335,13 @@ let mut walker = match opening.wait_outcome().await? {
         for recovery in settlement.recoveries.iter() { eprintln!("walker recovery owner retained: {recovery:?}"); }
         return Err(std::io::Error::other(format!("walker open stopped: {report:?}")).into());
     }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("operation execution failure: {failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement diagnostic: {cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("operation execution failed: {failure:?}")).into());
+    }
     other => {
         let settlement = opening.wait_settlement().await;
         for failure in settlement.cleanup_failures.iter() { eprintln!("walker settlement diagnostic: {failure:?}"); }
@@ -347,6 +370,12 @@ let diagnostics = [walk_result, close_result, observer_result]
     .collect::<Vec<_>>();
 for diagnostic in &diagnostics {
     eprintln!("walker operation diagnostic: {diagnostic}");
+}
+for recovery in settlement.recoveries.iter() {
+    match recovery.try_retry() {
+        Ok(attempt) => eprintln!("walker cleanup retry: {:?}", attempt.wait()?.recovery.phase),
+        Err(error) => eprintln!("walker cleanup remains owned for later retry: {error}"),
+    }
 }
 Ok((diagnostics, settlement.recoveries.to_vec()))
 // END executable async walker recovery example
@@ -504,6 +533,13 @@ let mut writer = match outcome {
         for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }
         for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
         return Err(std::io::Error::other(format!("writer open stopped: {report:?}")).into());
+    }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("operation execution failure: {failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("settlement diagnostic: {cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("recovery owner retained: {recovery:?}"); }
+        return Err(std::io::Error::other(format!("operation execution failed: {failure:?}")).into());
     }
     other => {
         let settlement = opening.wait_settlement().await;

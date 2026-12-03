@@ -1980,6 +1980,13 @@ let mut writer = match outcome {
         for recovery in settlement.recoveries.iter() { eprintln!("writer recovery owner retained: {recovery:?}"); }
         return Err(std::io::Error::other(format!("writer open stopped: {report:?}")).into());
     }
+    OperationOutcome::ExecutionFailed(failure) => {
+        let settlement = opening.wait_settlement().await;
+        eprintln!("writer executor 执行失败：{failure:?}");
+        for cleanup in settlement.cleanup_failures.iter() { eprintln!("writer settlement 诊断：{cleanup:?}"); }
+        for recovery in settlement.recoveries.iter() { eprintln!("writer 恢复 owner 仍被保留：{recovery:?}"); }
+        return Err(std::io::Error::other(format!("writer 执行失败：{failure:?}")).into());
+    }
     other => {
         let settlement = opening.wait_settlement().await;
         for failure in settlement.cleanup_failures.iter() { eprintln!("writer settlement diagnostic: {failure:?}"); }

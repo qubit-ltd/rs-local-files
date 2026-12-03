@@ -100,6 +100,10 @@ fn test_documented_writer_and_walker_open_failures_keep_typed_errors_and_settlem
                     || settled_branch.contains(&format!("{resource} 恢复 owner 仍被保留")),
                 "{language} {name} labels recovery ownership"
             );
+            assert!(
+                example.contains("OperationOutcome::ExecutionFailed(failure)"),
+                "{language} {name} settles executor failures"
+            );
         }
     }
 }
@@ -920,6 +924,107 @@ fn test_documented_async_reader_failure_executes_as_consumer() {
 }
 
 #[test]
+fn test_documented_async_writer_and_walker_open_failures_execute_as_consumers() {
+    let _guard = lock_documentation_consumer();
+    let crate_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .expect("the tested crate path is canonicalized");
+    let workspace = tempdir().expect("consumer workspace is created");
+    let target = consumer_target::select_cargo_target_dir(
+        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        &workspace.path().join("target"),
+    );
+    let parent_lock =
+        fs::read_to_string(crate_path.join("Cargo.lock")).expect("the tested crate has a lockfile");
+    let consumer_lock =
+        consumer_lock::lock_with_parent_sources(ASYNC_WALKER_CONSUMER_LOCK, &parent_lock);
+
+    for (language_index, (language, guide)) in GUIDES.into_iter().enumerate() {
+        let dependencies = extract_marked(
+            guide,
+            ASYNC_WALKER_DEPS_START,
+            ASYNC_WALKER_DEPS_END,
+            language,
+        );
+        let dependency_line = dependencies
+            .lines()
+            .find(|line| line.trim_start().starts_with("qubit-local-files ="))
+            .expect("async guide dependencies contain qubit-local-files");
+        let dependency_path = cargo_manifest_path(&crate_path.to_string_lossy());
+        let dependencies = dependencies.replace(
+            dependency_line,
+            &local_files_path_dependency(dependency_line, &dependency_path),
+        );
+        let dependencies = candidate_operation_path_dependency(&dependencies, &crate_path);
+
+        for (example_index, (name, code, signature, setup, main)) in [
+            (
+                "writer",
+                extract_marked(guide, ASYNC_WRITER_START, ASYNC_WRITER_END, language),
+                "async fn example(output: std::path::PathBuf) -> Result<(std::io::Result<()>, std::sync::Arc<qubit_operation::SettlementReport>), Box<dyn std::error::Error>>",
+                "use qubit_local_files::options::{LocalWriteMode, LocalWriteOptions};\nuse qubit_local_files::{AsyncLocalFileSystem, LocalExecutionConfig, LocalIoExecutor};\nuse qubit_operation::{ManagerOptions, OperationManager, OperationOptions, OperationOutcome};\nlet manager = OperationManager::new(ManagerOptions::default())?;\nlet executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())?;\nlet filesystem = AsyncLocalFileSystem::host(executor).await?;\nlet opening = filesystem.submit_open_writer(&manager, OperationOptions::default(), output, LocalWriteOptions::new(LocalWriteMode::CreateOrReplace))?.0;\nlet mut opening = opening.into_async();",
+                "let directory = tempfile::tempdir().unwrap();\nlet result = block_on(example(directory.path().join(\"missing-parent/output.txt\")));\nassert!(result.is_err(), \"missing writer parent is handled after settlement\");",
+            ),
+            (
+                "walker",
+                extract_marked(guide, ASYNC_WALKER_FAILURE_START, ASYNC_WALKER_FAILURE_END, language),
+                "async fn example(root: std::path::PathBuf) -> Result<(Vec<String>, Vec<qubit_operation::RecoveryHandle>), Box<dyn std::error::Error>>",
+                "",
+                "let directory = tempfile::tempdir().unwrap();\nlet result = block_on(example(directory.path().join(\"missing\")));\nassert!(result.is_err(), \"missing walker root is handled after settlement\");",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let code = code.replace("PathBuf::from(\".\")", "root.clone()");
+            assert!(code.contains("OperationOutcome::Failed(error)"), "{language} {name} example handles typed open failure");
+            assert!(code.contains("wait_settlement().await"), "{language} {name} failure waits for settlement");
+            let body = if name == "writer" {
+                format!("{setup}\n{code}")
+            } else {
+                code
+            };
+            let source = format!(
+                "use std::future::Future;\nuse std::sync::Arc;\nuse std::task::{{Context, Poll, Wake, Waker}};\n\n{signature} {{\n{body}\n}}\nstruct ThreadWake(std::thread::Thread);\nimpl Wake for ThreadWake {{ fn wake(self: Arc<Self>) {{ self.0.unpark(); }} fn wake_by_ref(self: &Arc<Self>) {{ self.0.unpark(); }} }}\nfn block_on<T>(future: impl Future<Output = T>) -> T {{ let mut future = Box::pin(future); let waker = Waker::from(Arc::new(ThreadWake(std::thread::current()))); let mut context = Context::from_waker(&waker); loop {{ match future.as_mut().poll(&mut context) {{ Poll::Ready(value) => return value, Poll::Pending => std::thread::park(), }} }} }}\nfn main() {{ {main} }}\n"
+            );
+            let project = workspace.path().join(format!("async-{name}-open-failure-{language_index}-{example_index}"));
+            fs::create_dir_all(project.join("src")).expect("consumer source directory is created");
+            fs::write(
+                project.join("Cargo.toml"),
+                format!("[package]\nname = \"documentation-consumer\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n{dependencies}"),
+            )
+            .expect("consumer manifest is written");
+            fs::write(project.join("Cargo.lock"), &consumer_lock).expect("reviewed consumer lock is written");
+            fs::write(project.join("src/main.rs"), source).expect("consumer source is written");
+            let status = Command::new("cargo")
+                .arg("run")
+                .arg("--frozen")
+                .arg("--manifest-path")
+                .arg(project.join("Cargo.toml"))
+                .current_dir(&project)
+                .env("CARGO_TARGET_DIR", &target)
+                .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                .env_remove("RUSTFLAGS")
+                .env_remove("CARGO_BUILD_TARGET")
+                .output()
+                .expect("consumer cargo process starts");
+            assert!(
+                status.status.success(),
+                "{language} async {name} open-failure consumer failed with {}\nstdout:\n{}\nstderr:\n{}",
+                status.status,
+                String::from_utf8_lossy(&status.stdout),
+                String::from_utf8_lossy(&status.stderr)
+            );
+            assert_eq!(
+                fs::read_to_string(project.join("Cargo.lock")).expect("consumer lock remains readable"),
+                consumer_lock,
+                "{language} async {name} consumer must not change the reviewed dependency graph"
+            );
+        }
+    }
+}
+
+#[test]
 fn test_documented_async_walker_preserves_dual_failures_and_recovery() {
     let _guard = lock_documentation_consumer();
     let crate_path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -966,6 +1071,18 @@ fn test_documented_async_walker_preserves_dual_failures_and_recovery() {
         assert!(
             code.contains("settlement.recoveries.to_vec()"),
             "{language} walker example returns retained recovery handles"
+        );
+        assert!(
+            code.contains("OperationOutcome::ExecutionFailed(failure)"),
+            "{language} walker example settles executor failures"
+        );
+        assert!(
+            code.contains("recovery.try_retry()"),
+            "{language} walker guidance exposes the T3 cleanup retry"
+        );
+        assert!(
+            code.contains("diagnostics") && code.contains("settlement.recoveries.to_vec()"),
+            "{language} walker returns close diagnostics with recovery ownership"
         );
 
         let project = workspace.path().join(format!("async-walker-failure-consumer-{index}"));
