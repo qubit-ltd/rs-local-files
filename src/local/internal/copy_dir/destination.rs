@@ -345,12 +345,17 @@ fn create_copy_destination_dir(dst: &Path, budget: &CopyBudget) -> Result<bool> 
         // Reconciliation may perform a race recheck; preserve timeout priority.
         budget.check_deadline()?;
     }
-    reconcile_directory_creation(dst, result, |path| {
+    reconcile_directory_creation(dst, result, budget, |path| {
         #[cfg(feature = "test-support")]
         if test_support::is_enabled("copy-directory-race-inspect") {
             return Err(Error::other("injected directory race inspection failure"));
         }
-        inspect_destination_metadata(path)
+        let result = inspect_destination_metadata(path);
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyDirectoryRaceReinspected,
+        );
+        result
     })
 }
 

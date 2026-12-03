@@ -89,6 +89,7 @@ pub(crate) enum DeadlineBoundary {
     HostListPathResolved,
     HostCopyDirectoryDestinationInspected,
     HostCopyDirectoryDestinationReinspected,
+    HostCopyDirectoryRaceReinspected,
     HostCopyDirectoryBeforeCreate,
     HostCopyDestinationMetadataProbed,
     HostCopyTargetKindInspected,

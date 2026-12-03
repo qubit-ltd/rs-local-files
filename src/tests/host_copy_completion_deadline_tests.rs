@@ -780,6 +780,42 @@ fn test_host_copy_directory_deadline_after_destination_reinspection_preserves_ta
     assert_eq!(b"old", fs::read(target.join("child")).unwrap().as_slice());
 }
 
+#[cfg(feature = "test-support")]
+#[test]
+fn test_host_copy_directory_race_reinspection_deadline_stops_before_copying_children() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let root = fs::canonicalize(fixture.path()).expect("canonicalize fixture directory");
+    let source = root.join("source");
+    let target = root.join("target");
+    fs::create_dir(&source).expect("source directory should be created");
+    fs::write(source.join("child"), b"new").expect("source child should be written");
+    let _race = crate::test_support::install_test_fault("copy-directory-race-existing")
+        .expect("directory creation race should be installed");
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyDirectoryRaceReinspected,
+    );
+
+    let failure = LocalFileSystem::host()
+        .unwrap()
+        .copy_with_options(
+            &source,
+            &target,
+            &LocalCopyOptions::new().with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline after racing-directory reinspection must stop traversal");
+
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
+    assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
+    assert!(target.is_dir(), "the concurrent directory should remain");
+    assert!(
+        !target.join("child").exists(),
+        "copy work must not proceed after reinspection expiry"
+    );
+}
+
 #[test]
 fn test_host_copy_directory_deadline_before_create_after_removal_is_partial() {
     let (_fixture, source, target) = host_copy_directory_deadline_fixture(true);
