@@ -91,11 +91,11 @@ pub(super) fn copy_file(
             io::Error::from(ErrorKind::PermissionDenied),
         ));
     }
-    let mut reader = root
-        .open_reader(source, &read::OpenOptions::default())
-        .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
+    let reader_result = root.open_reader(source, &read::OpenOptions::default());
     budget
         .check_deadline()
+        .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
+    let mut reader = reader_result
         .map_err(|source_error| error(Stage::InspectSourceEntry, source, destination, statistics, source_error))?;
     #[cfg(feature = "test-support")]
     let source_metadata_result = if crate::local::test_support_enabled("rooted-copy-source-metadata-native") {
