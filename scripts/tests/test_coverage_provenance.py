@@ -401,7 +401,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertTrue(metadata["config_sha256"][".infra/coverage/coverage.json"])
         self.assertEqual(
             metadata["source_verification"]["fingerprint_sha256"],
-            module.capture_source_state(self.root)["fingerprint_sha256"],
+            module.add_path_inputs(module.capture_source_state(self.root), [])["fingerprint_sha256"],
         )
         self.assertIn("## New coverage\n", (self.root / "coverage-summary.md").read_text())
         hashes = metadata["artifact_sha256"]
@@ -620,6 +620,44 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertTrue(contents.startswith(previous))
         self.assertIn(b"second writer append\n", contents)
         self.assertIn(b"## New coverage\n", contents)
+
+    def _stop_zombie_fixture(self, wrapper, started, child_pid):
+        try:
+            os.killpg(int(started.read_text(encoding="ascii")), signal.SIGKILL)
+        except (OSError, ValueError):
+            pass
+        if wrapper.poll() is None:
+            wrapper.kill()
+        wrapper.wait(timeout=5)
+        for stream in (wrapper.stdout, wrapper.stderr):
+            if stream is not None and not stream.closed:
+                stream.close()
+        if child_pid is not None:
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                try:
+                    if os.waitpid(child_pid, os.WNOHANG)[0] == child_pid:
+                        return
+                except ChildProcessError:
+                    return
+                time.sleep(0.01)
+            self.fail(f"collector descendant {child_pid} did not exit during fixture cleanup")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process groups")
+    def test_zombie_fixture_cleanup_stops_wrapper_after_signaling_collector_group(self):
+        command = [sys.executable, "-c", "import time; time.sleep(60)"]
+        with subprocess.Popen(command, start_new_session=True) as wrapper:
+            with subprocess.Popen(command, start_new_session=True) as collector:
+                started = self.root / "collector-process-group"
+                started.write_text(str(collector.pid), encoding="ascii")
+                try:
+                    self._stop_zombie_fixture(wrapper, started, None)
+                    self.assertIsNotNone(wrapper.poll())
+                    self.assertEqual(collector.wait(timeout=5), -signal.SIGKILL)
+                finally:
+                    for process in (wrapper, collector):
+                        if process.poll() is None:
+                            process.kill()
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux subreaper behavior")
     def test_linux_subreaper_state_is_restored_after_collector_spawn_failure(self):
@@ -1075,13 +1113,9 @@ while True:
         env = os.environ.copy()
         env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
         env["RLF_COVERAGE_TEST_MODE"] = "1"
-        baseline_result = subprocess.run(
-            ["git", "show", "4fc6a118c871329f44b7c19becfc03f8d936e417:scripts/coverage-provenance.py"],
-            cwd=SCRIPT.parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
-        )
-        self.assertEqual(baseline_result.returncode, 0, baseline_result.stderr.decode(errors="replace"))
-        baseline_script = self.root.parent / (self.root.name + "-baseline-coverage-provenance.py")
-        baseline_script.write_bytes(baseline_result.stdout)
+        env["FAKE_ZOMBIE_PID"] = str(child_pid_path)
+        # Behavior fixture preserves the unreaped-zombie implementation from 4fc6a118.
+        baseline_script = Path(__file__).parent / "fixtures" / "coverage-provenance-4fc6a118.py"
         baseline = subprocess.Popen(
             [sys.executable, str(baseline_script), "--project-root", str(self.root)],
             text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
@@ -1117,19 +1151,7 @@ while True:
                 else:
                     self.assertEqual((self.root / relative).read_bytes(), content)
         finally:
-            if baseline.poll() is None:
-                try:
-                    os.killpg(int(started.read_text(encoding="ascii")), signal.SIGKILL)
-                except (OSError, ValueError):
-                    baseline.kill()
-            if baseline_child_pid is not None:
-                try:
-                    os.waitpid(baseline_child_pid, 0)
-                except ChildProcessError:
-                    pass
-            if baseline.poll() is None:
-                baseline.communicate(timeout=10)
-            baseline_script.unlink(missing_ok=True)
+            self._stop_zombie_fixture(baseline, started, baseline_child_pid)
 
         for marker in (started, child_pid_path, child_exited, child_ready):
             marker.unlink(missing_ok=True)
@@ -1156,30 +1178,13 @@ while True:
                 else:
                     self.assertEqual((self.root / relative).read_bytes(), content)
         finally:
-            if wrapper.poll() is None:
-                try:
-                    os.killpg(int(started.read_text(encoding="ascii")), signal.SIGKILL)
-                except (OSError, ValueError):
-                    wrapper.kill()
-            if child_pid is not None:
-                try:
-                    os.waitpid(child_pid, 0)
-                except ChildProcessError:
-                    pass
-            if wrapper.poll() is None:
-                wrapper.communicate(timeout=10)
+            self._stop_zombie_fixture(wrapper, started, child_pid)
 
     @unittest.skipIf(os.name == "nt", "POSIX baseline process behavior")
     def test_baseline_interrupt_can_leave_a_late_report_writer(self):
         self.write_old_outputs()
-        baseline = subprocess.run(
-            ["git", "show", "9c78c831686a22023cc3e67b126a9dedf94efe6:scripts/coverage-provenance.py"],
-            cwd=SCRIPT.parents[1], stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
-        )
-        if baseline.returncode:
-            self.skipTest("task baseline source is unavailable for comparison")
-        baseline_script = self.root.parent / (self.root.name + "-baseline-coverage-provenance.py")
-        baseline_script.write_bytes(baseline.stdout)
+        # Behavior fixture preserves the late-writer implementation from 9c78c831.
+        baseline_script = Path(__file__).parent / "fixtures" / "coverage-provenance-9c78c831.py"
         started = self.root.with_suffix(".baseline-child-started")
         done = self.root.with_suffix(".baseline-child-done")
         fifo = self.root.with_suffix(".baseline-child-gate")
@@ -1232,7 +1237,6 @@ while True:
             if gate is not None:
                 os.close(gate)
             fifo.unlink(missing_ok=True)
-            baseline_script.unlink(missing_ok=True)
 
     def _wait_for_path(self, path, process, timeout=10):
         deadline = time.monotonic() + timeout
@@ -1318,6 +1322,110 @@ while True:
         (backup / "previous-input.txt").write_text("backup", encoding="utf-8")
         after = module.capture_source_state(self.root)
         self.assertEqual(before["fingerprint_sha256"], after["fingerprint_sha256"])
+
+    def test_resolved_path_dependency_sources_include_adjacent_local_packages(self):
+        root = self.root
+        (root / "Cargo.toml").write_text(
+            '[package]\nname="fixture-root"\nversion="0.1.0"\nedition="2021"\n'
+            '[dependencies]\nleft={package="shared-local",path="deps/left"}\n'
+            'right={package="shared-local",path="deps/right"}\n',
+            encoding="utf-8",
+        )
+        (root / "src").mkdir()
+        (root / "src/lib.rs").write_text("pub fn fixture() {}\n", encoding="utf-8")
+        for name in ("left", "right"):
+            package = root / "deps" / name
+            (package / "src").mkdir(parents=True)
+            version = "0.1.0" if name == "left" else "0.2.0"
+            (package / "Cargo.toml").write_text(
+                f'[package]\nname="shared-local"\nversion="{version}"\nedition="2021"\n', encoding="utf-8")
+            (package / "src/lib.rs").write_text("pub fn value() -> u8 { 1 }\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(root), "add", "Cargo.toml", "src", "deps"], check=True)
+        subprocess.run(["git", "-C", str(root), "commit", "-qm", "fixture"], check=True)
+        metadata = subprocess.run(
+            ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(root / "Cargo.toml")],
+            cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+        )
+        package_id = next(package["id"] for package in json.loads(metadata.stdout)["packages"]
+                          if package["name"] == "fixture-root")
+        capture = load_script().capture_path_dependency_inputs
+        facts = {
+            "manifest_path": str(root / "Cargo.toml"),
+            "toolchain": "stable",
+            "features": ["all-features"],
+            "target": os.environ.get("CARGO_BUILD_TARGET"),
+            "locked": True,
+            "package_ids": [package_id],
+        }
+        before = capture(root, facts)
+        self.assertEqual({item["name"] for item in before}, {"fixture-root", "shared-local"})
+        self.assertEqual(len({item["path"] for item in before}), 3)
+        self.assertEqual(sum(item["name"] == "shared-local" for item in before), 2)
+        left_before = next(item for item in before if item["path"].endswith("deps/left"))
+        (root / "deps/left/src/lib.rs").write_text("pub fn value() -> u8 { 2 }\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(root), "add", "deps/left/src/lib.rs"], check=True)
+        subprocess.run(["git", "-C", str(root), "commit", "-qm", "change local package"], check=True)
+        after = capture(root, facts)
+        left_after = next(item for item in after if item["path"].endswith("deps/left"))
+        self.assertNotEqual(left_before["source_sha256"], left_after["source_sha256"])
+        self.assertNotEqual(left_before["head"], left_after["head"])
+
+        outputs = self.write_old_outputs()
+        module = load_script()
+        source = module.capture_source_state(root)
+        changed = [dict(item) for item in after]
+        next(item for item in changed if item["path"].endswith("deps/left"))["source_sha256"] = "changed"
+        facts["package_ids"] = [package_id]
+        effective = {
+            "_collection_facts": facts,
+            "features": ["all-features"],
+            "scope": "package",
+            "exclude_packages": [],
+            "source_dirs": {},
+            "threshold_exempt_files": {},
+            "thresholds": {},
+            "selected_packages": ["fixture-root"],
+            "unselected_packages": [],
+            "collection_argv": [".infra/bin/coverage.sh"],
+            "report_scope": "default-members",
+            "report_exclude_packages": [],
+            "report_selected_packages": ["fixture-root"],
+        }
+
+        def write_reports(_command, *, cwd, **_kwargs):
+            for relative, content in {
+                "coverage-summary.md": "new summary\n", "coverage.json": "{}", "lcov.info": "",
+                "coverage.txt": "", "coverage-badge.json": "{}", "ci-summary.json": "{}",
+                "target/llvm-cov/html/index.html": "html", "target/llvm-cov/cobertura.xml": "<coverage/>",
+            }.items():
+                path = cwd / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content, encoding="utf-8")
+            return None, None
+
+        requests = module._SignalRequests()
+        stderr = io.StringIO()
+        with (mock.patch.dict(os.environ, {}, clear=True),
+              mock.patch.object(module, "configured_build_toolchain", return_value="stable"),
+              mock.patch.object(module, "load_configuration", return_value=(effective, source["config_sha256"])),
+              mock.patch.object(module, "capture_source_state", return_value=source),
+              mock.patch.object(module, "git_info", return_value={"head": source["head"], "dirty": False}),
+              mock.patch.object(module, "capture_path_dependency_inputs", side_effect=[after, after, changed]),
+              mock.patch.object(module, "_collector_process", side_effect=write_reports),
+              mock.patch.object(module, "_wait_collector_tree", return_value=0),
+              mock.patch.object(module, "output", return_value="tool version"),
+              mock.patch.object(module.shutil, "which", return_value=None),
+              redirect_stderr(stderr)):
+            result = module._run_locked(
+                module.argparse.Namespace(coverage_args=[]), root, requests,
+            )
+        self.assertNotEqual(result, 0)
+        self.assertIn("coverage source changed during collection", stderr.getvalue())
+        self.assertFalse((root / "coverage-metadata.json").exists())
+        for relative, content in outputs.items():
+            if relative != "coverage-metadata.json":
+                self.assertEqual((root / relative).read_bytes(), content, relative)
+        self.assert_old_metadata_recovery_backup(stderr.getvalue())
 
     def test_capture_source_state_marks_missing_configuration_and_rejects_special_entries(self):
         module = load_script()
@@ -1577,7 +1685,9 @@ while True:
         metadata = json.loads((self.root / "coverage-metadata.json").read_text())
         self.assertTrue(metadata["git"]["dirty"])
         self.assertEqual(metadata["source_verification"]["mode"], "start-end")
-        self.assertEqual(metadata["source_verification"]["scope"], "project-git-files-and-config")
+        self.assertEqual(metadata["source_verification"]["scope"],
+                         "project-git-files-config-and-resolved-path-dependencies")
+        self.assertEqual(metadata["path_dependency_sources"], [])
         self.assertEqual(len(metadata["source_verification"]["fingerprint_sha256"]), 64)
 
     def test_dirty_to_dirty_content_change_is_rejected_even_when_dirty_flag_stays_true(self):
