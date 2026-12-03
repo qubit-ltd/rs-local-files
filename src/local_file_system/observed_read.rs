@@ -330,7 +330,6 @@ impl LocalFileSystem {
         attach_binding: bool,
         authority_binding_deadline: Option<std::time::Duration>,
     ) -> LocalResult<LocalObservedReader> {
-        let resolver_started = std::time::Instant::now();
         let path = path_mode.original();
         let request_path = path_mode.request_path();
         let fixed_path_requires_directory =
@@ -530,7 +529,6 @@ impl LocalFileSystem {
                 &resolution,
                 &mut path_budget,
                 symlink_policy,
-                resolver_started,
             )?;
             Ok(observed)
         })();
@@ -571,7 +569,6 @@ impl LocalFileSystem {
     /// - `path_budget`: Remaining shared path-byte budget, updated by
     ///   retention.
     /// - `symlink_policy`: Policy used to resolve and recheck the path.
-    /// - `resolver_started`: Start time for retained directory-chain limits.
     ///
     /// # Returns
     ///
@@ -599,7 +596,6 @@ impl LocalFileSystem {
         resolution: &crate::resolution::ResolutionContract,
         path_budget: &mut Option<crate::directory::binding::PathBindingBudget>,
         symlink_policy: LocalSymlinkPolicy,
-        resolver_started: std::time::Instant,
     ) -> LocalResult<LocalObservedReader> {
         if attach_binding {
             if let ObservedReadPath::FixedRelative {
@@ -643,7 +639,6 @@ impl LocalFileSystem {
                 binding_deadline,
                 path_budget,
                 symlink_policy,
-                resolver_started,
             )?;
             check_binding_deadline(binding_deadline, resolved.namespace_absolute())?;
             observed = observed.with_binding(Box::new(PathBinding::new(
@@ -679,7 +674,6 @@ impl LocalFileSystem {
     /// - `binding_deadline`: Deadline shared with reader opening and binding.
     /// - `path_budget`: Remaining binding path bytes, updated as paths resolve.
     /// - `symlink_policy`: Policy governing component traversal.
-    /// - `resolver_started`: Start time used by the retained-chain limits.
     ///
     /// # Returns
     ///
@@ -700,7 +694,6 @@ impl LocalFileSystem {
         binding_deadline: Option<std::time::Instant>,
         path_budget: &mut Option<crate::directory::binding::PathBindingBudget>,
         symlink_policy: LocalSymlinkPolicy,
-        resolver_started: std::time::Instant,
     ) -> LocalResult<Vec<crate::directory::binding::BindingAnchor>> {
         let parent_path = resolved.authority_relative().parent().unwrap_or_else(|| Path::new(""));
         let (parent_root, anchors) = match &self.core.namespace {
@@ -744,7 +737,7 @@ impl LocalFileSystem {
                     Some(binding_options),
                     path_budget.as_mut(),
                     policy,
-                    resolver_started,
+                    binding_deadline,
                 )?;
                 (root, anchors.unwrap_or_default())
             }
@@ -788,7 +781,7 @@ impl LocalFileSystem {
                     Some(binding_options),
                     path_budget.as_mut(),
                     symlink_policy,
-                    resolver_started,
+                    binding_deadline,
                 )?;
                 (root, anchors.unwrap_or_default())
             }

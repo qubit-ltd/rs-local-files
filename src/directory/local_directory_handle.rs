@@ -171,6 +171,14 @@ impl LocalDirectoryHandle {
             );
         }
         let raw_relative = relative;
+        let started_at = Instant::now();
+        let deadline = path_binding_deadline(
+            started_at,
+            options.path_binding(),
+            LocalFileOperation::OpenRoot,
+            Some(raw_relative),
+        )?;
+        check_binding_deadline(deadline, raw_relative)?;
         let component_policy = self.component_policy.combined_with(options.component_policy());
         let mut resolution = self
             .filesystem
@@ -185,6 +193,11 @@ impl LocalDirectoryHandle {
             resolution = resolution.with_policy(policy.clone());
         }
         let parent_root = self.root_authority()?;
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::DirectoryBindingBeforeInitialClone,
+        );
+        check_binding_deadline(deadline, raw_relative)?;
         let working_root = Root::from_directory_authority_with_contract(
             parent_root.try_clone_authority().map_err(|source| {
                 LocalFileError::from_io(LocalFileOperation::OpenRoot, Some(relative.to_path_buf()), None, source)
@@ -193,13 +206,6 @@ impl LocalDirectoryHandle {
             resolution,
         );
         let policy = options.symlink_policy().unwrap_or(self.filesystem.symlink_policy());
-        let started_at = Instant::now();
-        let deadline = checked_path_binding_deadline(
-            started_at,
-            options.path_binding().and_then(|limits| limits.deadline()),
-            LocalFileOperation::OpenRoot,
-            Some(raw_relative),
-        )?;
         let mut path_budget = options
             .path_binding()
             .map(|limits| PathBindingBudget::new(limits.max_path_bytes()));
@@ -235,8 +241,9 @@ impl LocalDirectoryHandle {
             options.path_binding(),
             path_budget.as_mut(),
             policy,
-            started_at,
+            deadline,
         )?;
+        check_binding_deadline(deadline, &diagnostic)?;
         let filesystem = LocalFileSystem::from_root_authority(
             root,
             if policy == LocalSymlinkPolicy::FollowAcrossScope {
@@ -245,6 +252,7 @@ impl LocalDirectoryHandle {
                 policy
             },
         )?;
+        check_binding_deadline(deadline, &diagnostic)?;
         let mut binding_anchors = None;
         let binding_deadline = options.path_binding().and_then(|limits| limits.deadline());
         let binding_observations = if let (Some(limits), Some(mut child_observations)) =
@@ -264,7 +272,13 @@ impl LocalDirectoryHandle {
                     }
                     (observations.clone(), anchors.clone())
                 } else {
+                    #[cfg(test)]
+                    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+                        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::DirectoryBindingBeforeParentObservation,
+                    );
+                    check_binding_deadline(deadline, &diagnostic)?;
                     let observation = self.observe()?;
+                    check_binding_deadline(deadline, &diagnostic)?;
                     let identity = observation.identity().cloned().ok_or_else(|| {
                         LocalFileError::new(LocalFileErrorKind::Unsupported, LocalFileOperation::Metadata)
                     })?;
@@ -291,6 +305,11 @@ impl LocalDirectoryHandle {
                     )?);
                     (observations, anchors)
                 };
+            #[cfg(test)]
+            crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+                crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::DirectoryBindingBeforeInheritanceMerge,
+            );
+            check_binding_deadline(deadline, &diagnostic)?;
             let additional = child_observations.len().saturating_sub(1);
             let ancestor_count = observations.len().saturating_sub(1).saturating_add(additional);
             if limits.max_ancestors().is_some_and(|maximum| ancestor_count > maximum) {
@@ -316,6 +335,11 @@ impl LocalDirectoryHandle {
         } else {
             None
         };
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::DirectoryBindingBeforeReturn,
+        );
+        check_binding_deadline(deadline, &diagnostic)?;
         Ok(Self {
             filesystem,
             component_policy,
@@ -347,6 +371,13 @@ impl LocalDirectoryHandle {
         options: &LocalDirectoryOpenOptions,
     ) -> LocalResult<Self> {
         let started_at = std::time::Instant::now();
+        let deadline = path_binding_deadline(
+            started_at,
+            options.path_binding(),
+            LocalFileOperation::OpenRoot,
+            Some(path),
+        )?;
+        check_binding_deadline(deadline, path)?;
         let mut resolution = filesystem
             .core
             .resolution
@@ -388,6 +419,7 @@ impl LocalDirectoryHandle {
                     let absolute = std::path::absolute(path).map_err(|source| {
                         LocalFileError::from_io(LocalFileOperation::OpenRoot, Some(path.to_path_buf()), None, source)
                     })?;
+                    check_binding_deadline(deadline, path)?;
                     let host_root = Root::open(Path::new("/"))
                         .map_err(|source| {
                             LocalFileError::from_io(
@@ -404,12 +436,7 @@ impl LocalDirectoryHandle {
                     } else {
                         policy
                     };
-                    let deadline = path_binding_deadline(
-                        started_at,
-                        options.path_binding(),
-                        LocalFileOperation::OpenRoot,
-                        Some(path),
-                    )?;
+                    check_binding_deadline(deadline, path)?;
                     validate_parent_steps(
                         &host_root,
                         relative,
@@ -446,7 +473,7 @@ impl LocalDirectoryHandle {
                         options.path_binding(),
                         path_budget.as_mut(),
                         policy,
-                        started_at,
+                        deadline,
                     )?;
                     (root, observations, anchors, diagnostic)
                 }
@@ -491,7 +518,7 @@ impl LocalDirectoryHandle {
                         options.path_binding(),
                         None,
                         policy,
-                        started_at,
+                        deadline,
                     )?;
                     (root, observations, anchors, diagnostic)
                 }
@@ -516,13 +543,14 @@ impl LocalDirectoryHandle {
                         options.path_binding(),
                         None,
                         policy,
-                        started_at,
+                        deadline,
                     )?;
                     (root, observations, anchors, diagnostic)
                 }
             }
             LocalNamespace::Rooted(rooted) => {
                 let source_root = rooted.root_authority();
+                check_binding_deadline(deadline, path)?;
                 let authority = source_root.try_clone_authority().map_err(|source| {
                     LocalFileError::from_io(LocalFileOperation::OpenRoot, Some(path.to_path_buf()), None, source)
                 })?;
@@ -539,12 +567,7 @@ impl LocalDirectoryHandle {
                 let authority_path = virtual_path
                     .strip_prefix(Path::new(std::path::MAIN_SEPARATOR_STR))
                     .unwrap_or(&virtual_path);
-                let deadline = path_binding_deadline(
-                    started_at,
-                    options.path_binding(),
-                    LocalFileOperation::OpenRoot,
-                    Some(path),
-                )?;
+                check_binding_deadline(deadline, path)?;
                 validate_parent_steps(
                     &working_root,
                     authority_path,
@@ -582,11 +605,12 @@ impl LocalDirectoryHandle {
                     options.path_binding(),
                     path_budget.as_mut(),
                     policy,
-                    started_at,
+                    deadline,
                 )?;
                 (root, observations, anchors, diagnostic)
             }
         };
+        check_binding_deadline(deadline, path)?;
         let fs = LocalFileSystem::from_root_authority(
             rooted,
             if policy == LocalSymlinkPolicy::FollowAcrossScope {
@@ -595,6 +619,11 @@ impl LocalDirectoryHandle {
                 policy
             },
         )?;
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::DirectoryBindingBeforeReturn,
+        );
+        check_binding_deadline(deadline, path)?;
         let binding_deadline = options.path_binding().and_then(|limits| limits.deadline());
         Ok(Self {
             filesystem: fs,
@@ -1356,7 +1385,7 @@ fn wait_at_component_policy_checkpoint(root: &Path, source: &Path, destination: 
 /// - `limits`: Optional path-binding limits and deadline.
 /// - `path_budget`: Mutable budget shared by path-binding work.
 /// - `symlink_policy`: Policy governing symbolic-link resolution.
-/// - `started_at`: Monotonic start time for deadline accounting.
+/// - `deadline`: Absolute monotonic deadline shared by the complete open.
 ///
 /// # Returns
 /// The retained root and optional observation and anchor sequences.
@@ -1374,13 +1403,10 @@ pub(crate) fn retain_directory_chain(
     limits: Option<&LocalPathBindingOptions>,
     mut path_budget: Option<&mut PathBindingBudget>,
     symlink_policy: LocalSymlinkPolicy,
-    started_at: std::time::Instant,
+    deadline: Option<Instant>,
 ) -> LocalResult<(Root, Option<Vec<LocalFileObservation>>, Option<Vec<BindingAnchor>>)> {
     let depth = relative.components().count();
-    if limits.is_some_and(|limits| {
-        limits.max_ancestors().is_some_and(|maximum| depth > maximum)
-            || limits.deadline().is_some_and(|maximum| started_at.elapsed() >= maximum)
-    }) {
+    if limits.is_some_and(|limits| limits.max_ancestors().is_some_and(|maximum| depth > maximum)) {
         return Err(
             LocalFileError::new(LocalFileErrorKind::ResourceLimit, LocalFileOperation::OpenRoot)
                 .with_path(diagnostic_path.to_path_buf()),
@@ -1389,7 +1415,7 @@ pub(crate) fn retain_directory_chain(
     let mut observations = Vec::new();
     let mut anchors = Vec::new();
     if retain_binding {
-        check_binding_deadline(limits, started_at, diagnostic_path)?;
+        check_binding_deadline(deadline, diagnostic_path)?;
         if let Some(budget) = path_budget.as_deref_mut() {
             budget.debit(
                 root.path().as_os_str().len(),
@@ -1415,7 +1441,7 @@ pub(crate) fn retain_directory_chain(
             &root_file,
             crate::observation::LocalObservationRequirement::Optional,
         )?;
-        check_binding_deadline(limits, started_at, diagnostic_path)?;
+        check_binding_deadline(deadline, diagnostic_path)?;
         let identity = observation
             .identity()
             .cloned()
@@ -1438,7 +1464,7 @@ pub(crate) fn retain_directory_chain(
     })?;
     let mut prefix = PathBuf::new();
     for component in relative.components() {
-        check_binding_deadline(limits, started_at, diagnostic_path)?;
+        check_binding_deadline(deadline, diagnostic_path)?;
         let Component::Normal(name) = component else {
             continue;
         };
@@ -1450,7 +1476,7 @@ pub(crate) fn retain_directory_chain(
                 source,
             )
         })?;
-        check_binding_deadline(limits, started_at, diagnostic_path)?;
+        check_binding_deadline(deadline, diagnostic_path)?;
         if metadata.kind() != crate::rooted::EntryKind::Directory {
             return Err(
                 LocalFileError::new(LocalFileErrorKind::NotDirectory, LocalFileOperation::OpenRoot)
@@ -1465,7 +1491,7 @@ pub(crate) fn retain_directory_chain(
                 source,
             )
         })?;
-        check_binding_deadline(limits, started_at, diagnostic_path)?;
+        check_binding_deadline(deadline, diagnostic_path)?;
         prefix.push(name);
         if retain_binding {
             let authority_path = root.path().join(&prefix);
@@ -1488,7 +1514,7 @@ pub(crate) fn retain_directory_chain(
                 &file,
                 crate::observation::LocalObservationRequirement::Optional,
             )?;
-            check_binding_deadline(limits, started_at, diagnostic_path)?;
+            check_binding_deadline(deadline, diagnostic_path)?;
             let identity = observation
                 .identity()
                 .cloned()
@@ -1515,7 +1541,7 @@ pub(crate) fn retain_directory_chain(
         }
         anchor.opening_recipe = recipe.to_path_buf();
     }
-    check_binding_deadline(limits, started_at, diagnostic_path)?;
+    check_binding_deadline(deadline, diagnostic_path)?;
     let root = Root::from_directory_authority_with_contract(
         cursor.into_file(),
         diagnostic_path.to_path_buf(),
@@ -1697,8 +1723,7 @@ fn path_binding_deadline(
 /// diagnostic path.
 ///
 /// # Parameters
-/// - `limits`: Optional binding settings containing the elapsed-time limit.
-/// - `started_at`: Monotonic start time for the binding work.
+/// - `deadline`: Optional absolute monotonic deadline for binding work.
 /// - `path`: Diagnostic path attached to a timeout error.
 ///
 /// # Returns
@@ -1706,16 +1731,16 @@ fn path_binding_deadline(
 ///
 /// # Errors
 /// Returns a timed-out `OpenRoot` error after the configured limit expires.
-fn check_binding_deadline(
-    limits: Option<&LocalPathBindingOptions>,
-    started_at: Instant,
-    path: &Path,
-) -> LocalResult<()> {
-    if limits.is_some_and(|limits| {
-        limits
-            .deadline()
-            .is_some_and(|deadline| started_at.elapsed() >= deadline)
-    }) {
+fn check_binding_deadline(deadline: Option<Instant>, path: &Path) -> LocalResult<()> {
+    let Some(deadline) = deadline else {
+        return Ok(());
+    };
+    #[cfg(test)]
+    let now =
+        crate::tests::rooted::support::resolution_observation_tests::resolution_now(Some(deadline));
+    #[cfg(not(test))]
+    let now = Instant::now();
+    if now >= deadline {
         return Err(LocalFileError::from_io(
             LocalFileOperation::OpenRoot,
             Some(path.to_path_buf()),
