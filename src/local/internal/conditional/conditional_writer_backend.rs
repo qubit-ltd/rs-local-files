@@ -54,6 +54,7 @@ impl ConditionalWriterBackend {
     /// # Returns
     ///
     /// `true` only when this operation created at least one parent directory.
+    #[cfg(feature = "async")]
     pub(crate) fn created_parent(&self) -> bool {
         match self {
             #[cfg(any(unix, windows))]

@@ -160,6 +160,7 @@ impl LocalFileWriter {
     /// # Returns
     ///
     /// `true` when opening the staged writer actually created a parent.
+    #[cfg(feature = "async")]
     pub(crate) fn created_parent(&self) -> bool {
         self.backend
             .as_ref()

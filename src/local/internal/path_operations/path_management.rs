@@ -7,8 +7,10 @@
 // =============================================================================
 //! Private path resolution, preparation, and cleanup operations.
 
+#[cfg(feature = "digest")]
 use std::error::Error as StdError;
 use std::ffi::OsString;
+#[cfg(feature = "digest")]
 use std::fmt;
 use std::fs;
 use std::io::Error;
@@ -28,17 +30,20 @@ use super::super::path_io_error::PathIoError;
 /// This wrapper lets an API boundary distinguish a failed parent preparation
 /// that already changed the namespace from one that failed without changes.
 #[derive(Debug)]
+#[cfg(feature = "digest")]
 pub(crate) struct ParentCreationError {
     /// Original native error, preserving its kind and causal chain.
     source: Error,
 }
 
+#[cfg(feature = "digest")]
 impl fmt::Display for ParentCreationError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.source.fmt(formatter)
     }
 }
 
+#[cfg(feature = "digest")]
 impl StdError for ParentCreationError {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         Some(&self.source)
@@ -59,6 +64,7 @@ impl StdError for ParentCreationError {
 /// # Returns
 ///
 /// The original error or a wrapper that preserves it and marks parent progress.
+#[cfg(feature = "digest")]
 pub(crate) fn with_parent_creation_progress(error: Error, created: bool) -> Error {
     if created {
         let kind = error.kind();
@@ -78,6 +84,7 @@ pub(crate) fn with_parent_creation_progress(error: Error, created: bool) -> Erro
 ///
 /// `true` when the error contains the parent-progress wrapper created by
 /// [`with_parent_creation_progress`]; otherwise `false`.
+#[cfg(feature = "digest")]
 pub(crate) fn error_created_parent(error: &Error) -> bool {
     error
         .get_ref()
@@ -251,6 +258,7 @@ pub(crate) fn ensure_parent_path(path: &Path) -> Result<()> {
 /// # Errors
 /// Returns an I/O error when a parent component cannot be inspected or
 /// created, or an existing component is not a directory.
+#[cfg(test)]
 pub(crate) fn ensure_parent_path_with_sync_dirs(path: &Path) -> Result<Vec<PathBuf>> {
     ensure_parent_path_with_sync_dirs_and_progress(path).map_err(|(error, _)| error)
 }

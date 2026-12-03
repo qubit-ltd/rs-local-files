@@ -148,6 +148,7 @@ impl<D: Digest> LocalConditionalWriter<D> {
     /// # Returns
     ///
     /// `true` when this writer's open operation created a parent directory.
+    #[cfg(feature = "async")]
     pub(crate) fn created_parent(&self) -> bool {
         self.backend
             .as_ref()

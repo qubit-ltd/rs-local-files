@@ -45,6 +45,7 @@ impl LocalFileWriterBackend {
     /// # Returns
     ///
     /// `true` when the active staged backend created at least one parent.
+    #[cfg(feature = "async")]
     pub(crate) fn created_parent(&self) -> bool {
         match self {
             Self::Staged(writer) => writer.created_parent(),

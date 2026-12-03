@@ -198,6 +198,7 @@ impl LocalRootAtomicWriter {
     ///
     /// `true` when this writer's parent preparation created at least one
     /// directory.
+    #[cfg(feature = "async")]
     pub(crate) fn created_parent(&self) -> bool {
         #[cfg(unix)]
         {

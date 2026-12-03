@@ -142,6 +142,7 @@ impl WindowsConditionalBackend {
     /// # Returns
     ///
     /// `true` when this operation created at least one destination parent.
+    #[cfg(feature = "async")]
     pub(crate) const fn created_parent(&self) -> bool {
         self.namespace.created_parent
     }

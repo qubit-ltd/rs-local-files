@@ -156,9 +156,12 @@ pub(crate) use path_operations::clean_dir_path;
 #[cfg(test)]
 pub(crate) use path_operations::ensure_parent_path;
 pub(crate) use path_operations::ensure_parent_path_with_budget;
+#[cfg(test)]
 pub(crate) use path_operations::ensure_parent_path_with_sync_dirs;
+#[cfg(feature = "digest")]
 pub(crate) use path_operations::error_created_parent;
 pub(crate) use path_operations::ensure_parent_path_with_sync_dirs_and_progress;
+#[cfg(feature = "digest")]
 pub(crate) use path_operations::with_parent_creation_progress;
 #[cfg(test)]
 pub(crate) use path_operations::remove_any_path;
