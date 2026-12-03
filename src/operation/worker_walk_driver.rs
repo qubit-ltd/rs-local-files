@@ -1694,13 +1694,13 @@ mod tests {
         resume_tx.send(()).expect("worker resumes to publish its batch");
 
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while !driver
+        while driver
             .0
             .commands
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .get(&92)
-            .is_some_and(|command| command.result.is_some())
+            .is_none_or(|command| command.result.is_none())
         {
             assert!(std::time::Instant::now() < deadline, "worker did not publish the batch");
             std::thread::yield_now();

@@ -751,7 +751,7 @@ impl AsyncLocalFileSystem {
             _ => request.path.clone(),
         };
         let execution_options = request.read.with_max_bytes(read_limit);
-        let memory_limit_dominates = !request.read.max_bytes().is_some_and(|limit| limit <= byte_limit as u64);
+        let memory_limit_dominates = request.read.max_bytes().is_none_or(|limit| limit > byte_limit as u64);
         let Some(slot) = self.executor.reserve_slot() else {
             return Err(super::LocalSubmitError::new(
                 request,
