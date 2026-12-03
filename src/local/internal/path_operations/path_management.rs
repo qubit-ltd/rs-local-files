@@ -282,7 +282,11 @@ pub(crate) fn ensure_parent_path_with_budget(
         budget
             .check_deadline_with_test_fault("host-copy-parent-preflight-before-inspection")
             .map_err(|error| (error, Vec::new()))?;
-        match fs::metadata(current) {
+        let metadata = fs::metadata(current);
+        budget
+            .check_deadline_with_test_fault("host-copy-parent-preflight-after-inspection")
+            .map_err(|error| (error, Vec::new()))?;
+        match metadata {
             Ok(metadata) if metadata.is_dir() => break,
             Ok(_) => {
                 return Err((
@@ -293,9 +297,6 @@ pub(crate) fn ensure_parent_path_with_budget(
             Err(error) if error.kind() == ErrorKind::NotFound => missing.push(current.to_path_buf()),
             Err(error) => return Err((error, Vec::new())),
         }
-        budget
-            .check_deadline_with_test_fault("host-copy-parent-preflight-after-inspection")
-            .map_err(|error| (error, Vec::new()))?;
         let Some(next) = current.parent().filter(|next| !next.as_os_str().is_empty()) else {
             break;
         };
@@ -312,11 +313,21 @@ pub(crate) fn ensure_parent_path_with_budget(
     let mut created = Vec::new();
     for directory in &missing {
         budget.check_deadline().map_err(|error| (error, created.clone()))?;
-        match fs::create_dir(directory) {
-            Ok(()) => created.push(directory.clone()),
+        let creation = fs::create_dir(directory);
+        if creation.is_ok() {
+            created.push(directory.clone());
+        }
+        budget
+            .check_deadline_with_test_fault("host-copy-parent-after-first-create")
+            .map_err(|error| (error, created.clone()))?;
+        match creation {
+            Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                budget.check_deadline().map_err(|error| (error, created.clone()))?;
-                if !fs::metadata(directory).is_ok_and(|metadata| metadata.is_dir()) {
+                let metadata = fs::metadata(directory);
+                budget
+                    .check_deadline_with_test_fault("host-copy-parent-preflight-after-inspection")
+                    .map_err(|error| (error, created.clone()))?;
+                if !metadata.is_ok_and(|metadata| metadata.is_dir()) {
                     return Err((error, created));
                 }
             }
@@ -328,9 +339,6 @@ pub(crate) fn ensure_parent_path_with_budget(
                 crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyParentCreated,
             );
         }
-        budget
-            .check_deadline_with_test_fault("host-copy-parent-after-first-create")
-            .map_err(|error| (error, created.clone()))?;
     }
     Ok(created)
 }
@@ -390,5 +398,33 @@ pub(crate) fn remove_any_path(path: &Path) -> Result<()> {
             return remove_directory_symlink(path);
         }
         fs::remove_file(path)
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod deadline_tests {
+    use std::io::ErrorKind;
+
+    use super::ensure_parent_path_with_budget;
+    use crate::LocalCopyDirOptions;
+    use crate::local::CopyBudget;
+
+    #[test]
+    fn test_parent_metadata_timeout_precedes_non_directory_error() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let parent = fixture.path().join("file");
+        std::fs::write(&parent, b"not a directory").expect("parent file");
+        let target = parent.join("target");
+        let _fault = crate::test_support::install_test_fault(
+            "host-copy-parent-preflight-after-inspection",
+        )
+        .expect("fault should install");
+        let budget = CopyBudget::new(LocalCopyDirOptions::new());
+
+        let (error, created) = ensure_parent_path_with_budget(&target, &budget)
+            .expect_err("timeout after metadata must precede non-directory interpretation");
+
+        assert_eq!(ErrorKind::TimedOut, error.kind());
+        assert!(created.is_empty());
     }
 }

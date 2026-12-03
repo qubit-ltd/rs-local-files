@@ -878,20 +878,43 @@ fn stage_copy_file(
     stats: &LocalCopyDirStats,
     budget: &mut CopyBudget,
 ) -> CopyDirResult<(StagedFile, u64, bool)> {
-    let (temp_path, temp_file) = with_copy_context(
-        create_temp_file_in_dir(
-            parent_dir_for(dst),
-            Some(COPY_FILE_TEMP_PREFIX),
-            Some(COPY_FILE_TEMP_SUFFIX),
-            None,
-        ),
-        LocalCopyDirStage::PrepareDestination,
-        src,
-        dst,
-        stats,
-    )?;
+    let staging_result = create_temp_file_in_dir(
+        parent_dir_for(dst),
+        Some(COPY_FILE_TEMP_PREFIX),
+        Some(COPY_FILE_TEMP_SUFFIX),
+        None,
+    );
+    let (temp_path, temp_file) = match staging_result {
+        Ok(staging) => staging,
+        Err(native_error) => {
+            let source = budget.check_deadline().err().unwrap_or(native_error);
+            return Err(copy_dir_error(
+                LocalCopyDirStage::PrepareDestination,
+                src,
+                dst,
+                stats,
+                source,
+            ));
+        }
+    };
     let mut staged_file = StagedFile::new(temp_path, temp_file);
-    let opened_source = match OpenedCopySource::open(src, options.symlink_policy(), options.open_retry_timeout()) {
+    if let Err(source) = budget.check_deadline_with_test_fault("host-copy-staging-created") {
+        return Err(copy_dir_error_with_staging(
+            LocalCopyDirStage::PrepareDestination,
+            src,
+            dst,
+            stats,
+            source,
+            &mut staged_file,
+        ));
+    }
+    let source_result = OpenedCopySource::open(
+        src,
+        options.symlink_policy(),
+        options.open_retry_timeout(),
+        budget,
+    );
+    let opened_source = match source_result {
         Ok(source) => source,
         Err(source) => {
             return Err(copy_dir_error_with_staging(
@@ -1099,6 +1122,33 @@ mod error_contract_tests {
     use crate::LocalCopyDirStats;
     use crate::LocalSymlinkPolicy;
     use crate::local::CopyBudget;
+
+    #[test]
+    fn test_source_open_timeout_overrides_native_error_and_cleans_staging() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let root = std::fs::canonicalize(fixture.path()).expect("fixture path should canonicalize");
+        let source = root.join("missing-source");
+        let destination = root.join("destination");
+        let options = LocalCopyDirOptions::new();
+        let stats = LocalCopyDirStats::default();
+        let mut budget = CopyBudget::new(options);
+        let _fault = crate::test_support::install_test_fault("host-copy-source-open-complete")
+            .expect("fault should install");
+
+        let error = stage_copy_file(&source, &destination, options, &stats, &mut budget)
+            .expect_err("open checkpoint timeout must precede missing-source interpretation");
+
+        assert_eq!(ErrorKind::TimedOut, error.error().kind());
+        assert_eq!(LocalCopyDirStage::CopyFileContents, error.stage());
+        assert_eq!(
+            0,
+            std::fs::read_dir(root)
+                .expect("fixture remains readable")
+                .filter_map(std::result::Result::ok)
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with(".copy-file-"))
+                .count()
+        );
+    }
 
     #[test]
     fn test_racing_destination_skip_cleans_real_staging_and_keeps_winner() {

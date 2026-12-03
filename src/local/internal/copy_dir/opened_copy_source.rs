@@ -35,6 +35,7 @@ use windows_sys::Win32::Storage::FileSystem::FileAttributeTagInfo;
 use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandleEx;
 
 use crate::LocalSymlinkPolicy;
+use crate::local::CopyBudget;
 #[cfg(unix)]
 use crate::local::internal::clear_nonblocking;
 #[cfg(unix)]
@@ -72,8 +73,9 @@ impl OpenedCopySource {
         path: &Path,
         symlink_policy: LocalSymlinkPolicy,
         open_retry_timeout: Option<Duration>,
+        budget: &CopyBudget,
     ) -> Result<Self> {
-        open_copy_source(path, symlink_policy, open_retry_timeout)
+        open_copy_source(path, symlink_policy, open_retry_timeout, budget)
     }
 
     /// Splits this source into its open handle and authoritative metadata.
@@ -110,6 +112,7 @@ fn open_copy_source(
     path: &Path,
     symlink_policy: LocalSymlinkPolicy,
     open_retry_timeout: Option<Duration>,
+    budget: &CopyBudget,
 ) -> Result<OpenedCopySource> {
     let mut options = OpenOptions::new();
     let mut flags = libc::O_NONBLOCK;
@@ -117,11 +120,16 @@ fn open_copy_source(
         flags |= libc::O_NOFOLLOW;
     }
     options.read(true).custom_flags(flags);
-    let file = open_with_nonblocking_retry(open_retry_timeout, || options.open(path))
-        .map_err(|error| normalize_unix_source_open_error(path, error))?;
-    let metadata = file.metadata()?;
+    let file_result = open_with_nonblocking_retry(open_retry_timeout, || options.open(path));
+    budget.check_deadline_with_test_fault("host-copy-source-open-complete")?;
+    let file = file_result.map_err(|error| normalize_unix_source_open_error(path, error))?;
+    let metadata_result = file.metadata();
+    budget.check_deadline_with_test_fault("host-copy-source-metadata-complete")?;
+    let metadata = metadata_result?;
     reject_non_regular_source(path, &metadata)?;
-    clear_nonblocking(file.as_raw_fd())?;
+    let clear_result = clear_nonblocking(file.as_raw_fd());
+    budget.check_deadline_with_test_fault("host-copy-source-flags-complete")?;
+    clear_result?;
     Ok(OpenedCopySource { file, metadata })
 }
 
@@ -167,6 +175,7 @@ fn open_copy_source(
     path: &Path,
     symlink_policy: LocalSymlinkPolicy,
     _open_retry_timeout: Option<Duration>,
+    budget: &CopyBudget,
 ) -> Result<OpenedCopySource> {
     const IO_REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
 
@@ -175,7 +184,9 @@ fn open_copy_source(
     if !symlink_policy.follows() {
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    let file = options.open(path)?;
+    let file_result = options.open(path);
+    budget.check_deadline_with_test_fault("host-copy-source-open-complete")?;
+    let file = file_result?;
     let mut tag_info = FILE_ATTRIBUTE_TAG_INFO::default();
     // SAFETY: the raw handle is live for the call, `tag_info` is a correctly
     // sized writable output buffer, and the API does not retain either value.
@@ -187,13 +198,17 @@ fn open_copy_source(
             std::mem::size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
         )
     };
-    if result == 0 {
-        return Err(Error::last_os_error());
+    let tag_error = (result == 0).then(Error::last_os_error);
+    budget.check_deadline_with_test_fault("host-copy-source-tag-complete")?;
+    if let Some(error) = tag_error {
+        return Err(error);
     }
     if !symlink_policy.follows() && tag_info.ReparseTag & IO_REPARSE_TAG_NAME_SURROGATE != 0 {
         return Err(invalid_copy_source(path));
     }
-    let metadata = file.metadata()?;
+    let metadata_result = file.metadata();
+    budget.check_deadline_with_test_fault("host-copy-source-metadata-complete")?;
+    let metadata = metadata_result?;
     reject_non_regular_source(path, &metadata)?;
     Ok(OpenedCopySource { file, metadata })
 }
@@ -219,9 +234,14 @@ fn open_copy_source(
     path: &Path,
     _symlink_policy: LocalSymlinkPolicy,
     _open_retry_timeout: Option<Duration>,
+    budget: &CopyBudget,
 ) -> Result<OpenedCopySource> {
-    let file = File::open(path)?;
-    let metadata = file.metadata()?;
+    let file_result = File::open(path);
+    budget.check_deadline_with_test_fault("host-copy-source-open-complete")?;
+    let file = file_result?;
+    let metadata_result = file.metadata();
+    budget.check_deadline_with_test_fault("host-copy-source-metadata-complete")?;
+    let metadata = metadata_result?;
     reject_non_regular_source(path, &metadata)?;
     Ok(OpenedCopySource { file, metadata })
 }
@@ -268,7 +288,9 @@ mod error_contract_tests {
     use std::io::ErrorKind;
 
     use super::OpenedCopySource;
+    use crate::LocalCopyDirOptions;
     use crate::LocalSymlinkPolicy;
+    use crate::local::CopyBudget;
 
     #[test]
     fn test_opened_source_normalizes_final_link_but_preserves_missing_cause() {
@@ -277,16 +299,17 @@ mod error_contract_tests {
         std::fs::write(&file, b"source").expect("file");
         let link = fixture.path().join("link");
         std::os::unix::fs::symlink(&file, &link).expect("link");
-        let error = OpenedCopySource::open(&link, LocalSymlinkPolicy::Reject, None)
+        let budget = CopyBudget::new(LocalCopyDirOptions::new());
+        let error = OpenedCopySource::open(&link, LocalSymlinkPolicy::Reject, None, &budget)
             .err()
             .expect("final link must not open");
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
         assert!(error.to_string().contains("copy source is not a regular file"));
-        let error = OpenedCopySource::open(&fixture.path().join("missing"), LocalSymlinkPolicy::Reject, None)
+        let error = OpenedCopySource::open(&fixture.path().join("missing"), LocalSymlinkPolicy::Reject, None, &budget)
             .err()
             .expect("missing source");
         assert_eq!(error.kind(), ErrorKind::NotFound);
-        let error = OpenedCopySource::open(fixture.path(), LocalSymlinkPolicy::Reject, None)
+        let error = OpenedCopySource::open(fixture.path(), LocalSymlinkPolicy::Reject, None, &budget)
             .err()
             .expect("directory is not a regular file");
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
