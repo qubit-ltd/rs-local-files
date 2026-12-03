@@ -103,6 +103,7 @@ fn cleanup_outcome(result: Option<(crate::LocalFileError, LocalTempResource)>) -
 /// # Parameters
 ///
 /// * `resource` — owner containing the native temporary object to release.
+#[cfg(test)]
 fn cleanup_resource(resource: &LocalTempResource) -> Result<(), crate::LocalFileError> {
     cleanup_resource_with(resource, || {})
 }
