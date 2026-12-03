@@ -691,10 +691,12 @@ impl LocalDirectoryHandle {
     /// path resolution. Names discovered while copying a tree are not filtered
     /// by that policy.
     ///
-    /// Invalid operands produce an unchanged typed copy failure.
-    /// Source and destination aliases, including hard links, are reported as
-    /// `InvalidPath`; the same classification propagates through async copy
-    /// submissions that delegate to this filesystem operation.
+    /// Invalid operands and same-entry aliases found during initial preflight
+    /// produce an unchanged typed copy failure. Runtime identity rechecks may
+    /// find a raced alias after parent creation or recursive progress; use the
+    /// returned state, partial statistics, and cleanup details to determine
+    /// recorded effects. Alias errors retain the `InvalidPath` classification
+    /// through async submissions that delegate to this operation.
     ///
     /// # Parameters
     /// - `source`: Source path beneath this authority.

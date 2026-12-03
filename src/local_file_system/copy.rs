@@ -54,9 +54,15 @@ impl LocalFileSystem {
     /// accepts a regular file or final symbolic link; `Tree` requires a real
     /// directory; `Auto` selects from the observed kind. Final links are
     /// copied as entries. A directory-qualified path requires tree mode.
-    /// Host and rooted copies reject source and destination paths that identify
+    /// Initial preflight rejects source and destination paths that identify
     /// the same filesystem entry, including hard-link aliases, as
-    /// `InvalidPath`.
+    /// `InvalidPath` with `Unchanged` state. A later runtime identity recheck
+    /// can reject a raced alias after parent creation or recursive progress;
+    /// inspect the returned failure state, partial statistics, and cleanup
+    /// details to determine the effects. Host directory-copy preflight may
+    /// follow an existing final destination link while checking overlap, then
+    /// publication still replaces the link entry. Rooted directory-copy
+    /// preflight checks overlap through its opened authority.
     ///
     /// # Parameters
     ///
@@ -73,9 +79,11 @@ impl LocalFileSystem {
     ///
     /// Returns a structured failure for invalid paths/options, unsupported
     /// source kinds, unmet requirements, exhausted budgets, or native I/O
-    /// failures. Same-entry rejection is unchanged and retains source and
-    /// destination context. Source-mode mismatch is rejected before
-    /// destination mutation.
+    /// failures. Initial same-entry preflight rejection is unchanged and
+    /// retains source and destination context. Source-mode mismatch is rejected
+    /// before destination mutation. A runtime alias recheck can fail after
+    /// recorded side effects; use the failure state, partial statistics, and
+    /// cleanup details rather than assuming every `InvalidPath` is unchanged.
     /// Tree copies can fail after publishing descendants; inspect the failure
     /// state, partial statistics, and cleanup error before retrying.
     #[allow(clippy::result_large_err)]

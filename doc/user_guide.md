@@ -1456,6 +1456,12 @@ permissions; regular files still receive their requested permissions. This
 current contract is implemented at revision
 [`5649547090afd7571ec586b64941072ba488270c`](https://github.com/qubit-ltd/rs-local-files/commit/5649547090afd7571ec586b64941072ba488270c). It does not promise native preservation of symlink-entry permissions on every platform; older fixture uncertainty is historical evidence, not the current API rule.
 
+Initial same-entry and hard-link-alias preflight rejections return
+`InvalidPath` with `Unchanged` state. A runtime identity recheck can find an
+alias introduced after preflight, after parent creation or recursive work has
+already changed the namespace; use the returned `state()`, `partial_stats()`,
+and cleanup details to assess those effects.
+
 Host directory-copy preflight has a conservative final-link exception: it may
 follow an existing destination link while checking source/destination overlap.
 For example, with `container/source` and `alias -> container`, copying the
@@ -1463,7 +1469,11 @@ source to `alias` is rejected before mutation with `InvalidPath` and
 `Unchanged`, because the link referent is an ancestor of the source. This
 preflight result does not mean actual publication follows the link; replacing
 a symbolic-link target still replaces the link entry. Rooted copy follows its
-own authority-bound preflight contract.
+own authority-bound preflight contract: directory overlap is checked using
+identities observed through its opened authority, including differently named
+aliases. Host single-link copies read the source link entry before preparing
+missing destination parents; this fact does not establish one parent/source
+ordering for other copy kinds.
 
 ```rust,no_run
 use qubit_local_files::LocalFileSystem;
@@ -1499,10 +1509,9 @@ replacement. If a later step fails, inspect `LocalCopyFailure::state()` and
 was counted as copied. An error alone does not imply that the destination is
 unchanged.
 
-With `with_create_parent()`, preflight completes before the copy creates missing
-destination parent directories. A Host single-link copy reads the source link
-before this preparation; a Rooted regular-file copy prepares the destination
-parent before entering the copy backend. If a later step
+With `with_create_parent()`, missing destination parents may be created
+immediately before publication. The exact order of parent creation, source
+opening, and copying depends on the backend and source kind. If a later step
 fails, those helper directories remain. The library leaves them in place
 because another operation may already be using them. If this copy created a
 parent before failing, its state is `PartiallyPublished` even when the target

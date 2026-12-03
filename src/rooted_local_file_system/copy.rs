@@ -51,10 +51,15 @@ impl RootedLocalFileSystem {
     /// Returns `LocalCopyFailure` for invalid descendants, forbidden link
     /// traversal, source-mode mismatches, conflicts, exhausted budgets,
     /// unsupported required guarantees, or native copy failures. Final links
-    /// are copied as entries. Same-entry paths and hard-link aliases fail as
-    /// `InvalidPath` with `Unchanged` state, retaining source and target
-    /// context. Fixed-directory wrappers and async operations propagate this
-    /// structured failure. Other failures retain recorded partial publication.
+    /// are copied as entries. Initial same-entry paths and hard-link aliases
+    /// fail as `InvalidPath` with `Unchanged` state, retaining source and target
+    /// context. A runtime identity recheck can reject a raced alias after
+    /// parent creation or recursive progress; inspect the returned state,
+    /// partial statistics, and cleanup details. Fixed-directory wrappers and
+    /// async operations propagate this structured failure. Other failures
+    /// retain recorded partial publication. Directory-overlap preflight uses
+    /// identities observed through the opened Rooted authority, including
+    /// aliases whose path spellings differ.
     #[allow(clippy::result_large_err)]
     pub fn copy(
         &self,

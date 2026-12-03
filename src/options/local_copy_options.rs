@@ -303,18 +303,19 @@ impl LocalCopyOptions {
         self.with_source_mode(LocalCopySourceMode::Tree)
     }
 
-    /// Creates missing target parent directories after preflight and before
-    /// opening the source and copying. Host single-link copies read the source
-    /// link before this preparation; Rooted regular-file copies prepare the
-    /// destination parent before entering the copy backend. This is a
-    /// namespace side effect even when the requested target is still absent.
+    /// Allows missing target parent directories to be created immediately
+    /// before publication. The exact ordering relative to source opening and
+    /// copying depends on the Host or Rooted backend and the copied entry kind.
+    /// This is a namespace side effect even when the requested target is still
+    /// absent.
     ///
     /// A later copy failure does not automatically remove directories created
-    /// by this option. The failure state records a created parent as
-    /// [`crate::outcome::LocalCopyFailureState::PartiallyPublished`], even
-    /// when the requested target remains missing. Interpret failures from the
-    /// returned state and strongest observed publication fact; parent creation
-    /// does not imply that destination content was published.
+    /// by this option. A runtime same-entry recheck can also reject an alias
+    /// after earlier parent or recursive-copy effects. Interpret failures from
+    /// the returned state, partial statistics, and cleanup details; parent
+    /// creation does not imply that destination content was published. If a
+    /// created parent is the only recorded effect, the state is
+    /// `PartiallyPublished`; `partial_stats()` does not count that directory.
     #[must_use = "use the configured copy options"]
     #[inline]
     pub const fn with_create_parent(mut self) -> Self {
