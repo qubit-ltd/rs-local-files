@@ -57,6 +57,8 @@ because the scope still owns the resource until its last user releases it.
 
 ```rust,no_run
 # #[cfg(feature = "async")]
+# mod async_example {
+# #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
 #     Succeeded,
@@ -109,6 +111,7 @@ let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async reader example
 # }
+# }
 ```
 
 The returned report keeps the typed open outcome, any close result, settlement,
@@ -118,6 +121,8 @@ failures stay as `ExecutionFailure` values instead of being reduced to strings.
 Submission refusal returns before an operation report exists.
 
 ```rust,no_run
+# #[cfg(feature = "async")]
+# mod async_example {
 # #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
@@ -170,6 +175,7 @@ let settlement = opening.wait_settlement().await;
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async reader failure example
+# }
 # }
 ```
 
@@ -274,6 +280,8 @@ cleanup, keep the handle or transfer it to an operator.
 
 ```rust,no_run
 # #[cfg(feature = "async")]
+# mod async_example {
+# #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
 #     Succeeded,
@@ -347,6 +355,7 @@ for recovery in settlement.recoveries.iter() {
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal, observer: observer_result, settlement, recoveries })
 // END executable async walker recovery example
+# }
 # }
 ```
 
@@ -427,6 +436,8 @@ write diagnostic is additional context.
 
 ```rust,no_run
 # #[cfg(feature = "async")]
+# mod async_example {
+# #[cfg(feature = "async")]
 struct Diagnostics {
     write: Option<std::io::Error>,
     commit: Option<Result<qubit_local_files::outcome::LocalWriteOutcome, qubit_local_files::operation::stream::LocalStreamCommitError>>,
@@ -463,12 +474,15 @@ if write_error.is_some() || commit_result.as_ref().is_some_and(Result::is_err) |
 }
 # Ok(commit_result.expect("successful write is committed").expect("commit succeeded"))
 # }
+# }
 ```
 
 For a writer returned by a public open operation, release the writer before
 waiting for the operation's settlement and retain any recovery handles:
 
 ```rust,no_run
+# #[cfg(feature = "async")]
+# mod async_example {
 # #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
@@ -523,6 +537,7 @@ let settlement = opening.wait_settlement().await;
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async writer open example
+# }
 # }
 ```
 

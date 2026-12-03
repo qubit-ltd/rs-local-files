@@ -75,10 +75,7 @@ impl LocalIoExecutor {
     /// - `manager` — operation manager that owns the local worker group.
     /// - `config` — finite, nonzero worker and resource limits shared by all
     ///   executor clones.
-    pub fn new(
-        manager: OperationManager,
-        config: LocalExecutionConfig,
-    ) -> Result<Self, LocalExecutorCreateError> {
+    pub fn new(manager: OperationManager, config: LocalExecutionConfig) -> Result<Self, LocalExecutorCreateError> {
         validate(&config).map_err(LocalExecutorCreateError::InvalidConfig)?;
         let group_capacity = config
             .queue_capacity
@@ -278,12 +275,9 @@ impl LocalIoExecutor {
         permit: Permit,
         completion: Box<dyn FnOnce() + Send + 'static>,
     ) -> Result<(), CleanupCompletionEnqueueError> {
-        self.inner.queue.push_cleanup_with_completion(
-            job,
-            permit,
-            completion,
-            self.inner.config.max_open_handles,
-        )
+        self.inner
+            .queue
+            .push_cleanup_with_completion(job, permit, completion, self.inner.config.max_open_handles)
     }
 }
 /// Starts the configured worker threads, stopping and joining them on failure.
@@ -293,11 +287,7 @@ impl LocalIoExecutor {
 /// - `queue` — shared queue consumed by the worker threads.
 /// - `count` — number of worker threads to start.
 /// - `spawn` — function that starts a worker at the given index.
-pub(super) fn spawn_workers<F>(
-    queue: &Arc<WorkerQueue>,
-    count: usize,
-    mut spawn: F,
-) -> io::Result<Vec<JoinHandle<()>>>
+pub(super) fn spawn_workers<F>(queue: &Arc<WorkerQueue>, count: usize, mut spawn: F) -> io::Result<Vec<JoinHandle<()>>>
 where
     F: FnMut(usize, Arc<WorkerQueue>) -> io::Result<JoinHandle<()>>,
 {

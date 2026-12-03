@@ -12,6 +12,7 @@ use std::io;
 /// Marks an I/O error whose rooted parent preparation created a directory.
 #[derive(Debug)]
 pub(crate) struct RootedParentCreationError {
+    /// Retains the original operating-system error.
     source: io::Error,
 }
 
@@ -20,6 +21,10 @@ impl RootedParentCreationError {
     ///
     /// The wrapper remains in the standard error source chain so atomic writer
     /// mapping can distinguish partial directory creation from no effect.
+    ///
+    /// # Parameters
+    ///
+    /// * `source` is the I/O error produced while preparing the parent path.
     ///
     /// # Returns
     ///
@@ -33,6 +38,10 @@ impl RootedParentCreationError {
     ///
     /// Traverses the source chain so additional I/O context does not hide the
     /// typed partial-effect marker.
+    ///
+    /// # Parameters
+    ///
+    /// * `error` is the I/O error whose source chain is inspected.
     ///
     /// # Returns
     ///
@@ -52,7 +61,8 @@ impl RootedParentCreationError {
 }
 
 impl std::fmt::Display for RootedParentCreationError {
-    /// Formats the wrapped operating-system error without exposing marker details.
+    /// Formats the wrapped operating-system error without exposing marker
+    /// details.
     ///
     /// # Parameters
     ///

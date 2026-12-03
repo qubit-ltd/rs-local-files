@@ -138,11 +138,7 @@ impl LocalFileWriter {
     ///
     /// An open writer initialized with the supplied backend and policy.
     #[inline]
-    pub(crate) fn new(
-        diagnostic_path: PathBuf,
-        backend: LocalFileWriterBackend,
-        options: LocalWriteOptions,
-    ) -> Self {
+    pub(crate) fn new(diagnostic_path: PathBuf, backend: LocalFileWriterBackend, options: LocalWriteOptions) -> Self {
         Self {
             path: diagnostic_path.clone(),
             diagnostic_path: Some(diagnostic_path),
@@ -240,9 +236,7 @@ impl LocalFileWriter {
     #[allow(clippy::result_large_err)]
     pub fn commit(mut self) -> Result<LocalWriteOutcome, LocalFileCommitError> {
         if self.state != LocalWriterState::Open || self.failure_state.is_some() {
-            let failure_state = self
-                .failure_state
-                .unwrap_or(LocalWriteFailureState::NotPublished);
+            let failure_state = self.failure_state.unwrap_or(LocalWriteFailureState::NotPublished);
             return Err(LocalFileCommitError::new(
                 self.contextualize_error(publication_error(
                     writer_state_error(&self.path, LocalFileOperation::Commit, self.state),
@@ -252,22 +246,18 @@ impl LocalFileWriter {
                 None,
             ));
         }
-        let backend = self
-            .backend
-            .take()
-            .expect("open writer must retain one backend");
+        let backend = self.backend.take().expect("open writer must retain one backend");
         match backend {
             backend @ (LocalFileWriterBackend::Staged(_) | LocalFileWriterBackend::Rooted(_)) => {
                 self.commit_staged_backend(backend)
             }
             LocalFileWriterBackend::Append(mut file) => {
                 #[cfg(feature = "test-support")]
-                let flush_result =
-                    if crate::local::test_support_enabled("writer-append-commit-flush") {
-                        Err(crate::local::test_fault_error())
-                    } else {
-                        Output::flush(&mut file)
-                    };
+                let flush_result = if crate::local::test_support_enabled("writer-append-commit-flush") {
+                    Err(crate::local::test_fault_error())
+                } else {
+                    Output::flush(&mut file)
+                };
                 #[cfg(not(feature = "test-support"))]
                 let flush_result = Output::flush(&mut file);
                 if let Err(error) = flush_result {
@@ -281,10 +271,10 @@ impl LocalFileWriter {
                     ));
                 }
                 let sync_requirement = match (self.options.durability(), self.options.file_sync()) {
-                    (LocalDurabilityRequirement::Required, _)
-                    | (_, LocalFileSyncRequirement::Required) => LocalFileSyncRequirement::Required,
-                    (LocalDurabilityRequirement::Preferred, _)
-                    | (_, LocalFileSyncRequirement::Preferred) => {
+                    (LocalDurabilityRequirement::Required, _) | (_, LocalFileSyncRequirement::Required) => {
+                        LocalFileSyncRequirement::Required
+                    }
+                    (LocalDurabilityRequirement::Preferred, _) | (_, LocalFileSyncRequirement::Preferred) => {
                         LocalFileSyncRequirement::Preferred
                     }
                     _ => LocalFileSyncRequirement::NotRequired,
@@ -297,8 +287,7 @@ impl LocalFileWriter {
                         }
                         let synced = sync_append_file(&file).is_ok();
                         (
-                            self.options.durability() == LocalDurabilityRequirement::Preferred
-                                && synced,
+                            self.options.durability() == LocalDurabilityRequirement::Preferred && synced,
                             synced,
                         )
                     }
@@ -307,12 +296,11 @@ impl LocalFileWriter {
                             observer.record_file_sync();
                         }
                         #[cfg(feature = "test-support")]
-                        let sync_result =
-                            if crate::local::test_support_enabled("writer-append-required-sync") {
-                                Err(crate::local::test_fault_error())
-                            } else {
-                                sync_append_file(&file)
-                            };
+                        let sync_result = if crate::local::test_support_enabled("writer-append-required-sync") {
+                            Err(crate::local::test_fault_error())
+                        } else {
+                            sync_append_file(&file)
+                        };
                         #[cfg(not(feature = "test-support"))]
                         let sync_result = sync_append_file(&file);
                         if let Err(error) = sync_result {
@@ -382,23 +370,18 @@ impl LocalFileWriter {
                 Some(LocalFileWriterBackend::Staged(_) | LocalFileWriterBackend::Rooted(_))
             )
         {
-            self.failure_state
-                .get_or_insert(LocalWriteFailureState::NotPublished);
+            self.failure_state.get_or_insert(LocalWriteFailureState::NotPublished);
             return Err(self.contextualize_error(writer_io_error(
                 &self.path,
                 LocalFileOperation::Abort,
                 crate::local::test_fault_error(),
             )));
         }
-        let backend = self
-            .backend
-            .as_mut()
-            .expect("open writer must retain one backend");
+        let backend = self.backend.as_mut().expect("open writer must retain one backend");
         match backend {
             backend @ (LocalFileWriterBackend::Staged(_) | LocalFileWriterBackend::Rooted(_)) => {
                 if let Err(error) = backend.abort_staged() {
-                    self.failure_state
-                        .get_or_insert(LocalWriteFailureState::NotPublished);
+                    self.failure_state.get_or_insert(LocalWriteFailureState::NotPublished);
                     return Err(self.contextualize_error(atomic_write_error(
                         &self.path,
                         LocalFileOperation::Abort,
@@ -417,12 +400,11 @@ impl LocalFileWriter {
             }
             LocalFileWriterBackend::Append(file) => {
                 #[cfg(feature = "test-support")]
-                let flush_result =
-                    if crate::local::test_support_enabled("writer-append-abort-flush") {
-                        Err(crate::local::test_fault_error())
-                    } else {
-                        Output::flush(file)
-                    };
+                let flush_result = if crate::local::test_support_enabled("writer-append-abort-flush") {
+                    Err(crate::local::test_fault_error())
+                } else {
+                    Output::flush(file)
+                };
                 #[cfg(not(feature = "test-support"))]
                 let flush_result = Output::flush(file);
                 if let Err(error) = flush_result {
@@ -433,9 +415,8 @@ impl LocalFileWriter {
                     )));
                 }
                 self.state = LocalWriterState::Aborted;
-                self.failure_state = previous_failure_state.or_else(|| {
-                    (self.bytes_written.get() > 0).then_some(LocalWriteFailureState::Published)
-                });
+                self.failure_state = previous_failure_state
+                    .or_else(|| (self.bytes_written.get() > 0).then_some(LocalWriteFailureState::Published));
                 Ok(LocalWriteOutcome::new(
                     self.state,
                     false,
@@ -459,11 +440,7 @@ impl LocalFileWriter {
     /// # Returns
     ///
     /// The writer with its namespace identity updated.
-    pub(crate) fn bind_namespace(
-        mut self,
-        path: PathBuf,
-        current_directory: Option<PathBuf>,
-    ) -> Self {
+    pub(crate) fn bind_namespace(mut self, path: PathBuf, current_directory: Option<PathBuf>) -> Self {
         self.path = path;
         self.current_directory = current_directory;
         self
@@ -572,10 +549,7 @@ impl LocalFileWriter {
     #[inline]
     fn observe_stream_result<T>(&mut self, result: io::Result<T>) -> io::Result<T> {
         if let Err(error) = &result
-            && !matches!(
-                error.kind(),
-                io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
-            )
+            && !matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock)
         {
             self.failure_state = Some(match &self.backend {
                 Some(LocalFileWriterBackend::Append(_)) if self.bytes_written.get() > 0 => {
@@ -707,8 +681,7 @@ impl Output for LocalFileWriter {
                 "local file writer is not open",
             ));
         }
-        self.bytes_written
-            .check_vectored_request(buffers.iter().copied())?;
+        self.bytes_written.check_vectored_request(buffers.iter().copied())?;
         let result = match self.backend.as_mut() {
             Some(LocalFileWriterBackend::Staged(writer)) => Output::write_vectored(writer, buffers),
             Some(LocalFileWriterBackend::Rooted(writer)) => Output::write_vectored(writer, buffers),
@@ -740,12 +713,7 @@ impl Output for LocalFileWriter {
     /// # Errors
     ///
     /// Returns the backend I/O error or an accounting error.
-    unsafe fn write_unchecked(
-        &mut self,
-        input: &[u8],
-        index: usize,
-        count: usize,
-    ) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
         self.write_once(&input[index..index + count])
     }
 
@@ -811,11 +779,7 @@ fn atomic_destination_state(state: LocalAtomicDestinationState) -> LocalWriteFai
 ///
 /// Unified local filesystem error retaining the atomic error as its source.
 #[inline]
-fn atomic_write_error(
-    path: &Path,
-    operation: LocalFileOperation,
-    error: LocalAtomicWriteError,
-) -> LocalFileError {
+fn atomic_write_error(path: &Path, operation: LocalFileOperation, error: LocalAtomicWriteError) -> LocalFileError {
     let kind = error.kind();
     writer_io_error(path, operation, io::Error::new(kind, error))
 }
@@ -848,11 +812,7 @@ fn writer_io_error(path: &Path, operation: LocalFileOperation, error: io::Error)
 ///
 /// An invalid-state error retaining the operation and path.
 #[inline]
-fn writer_state_error(
-    path: &Path,
-    operation: LocalFileOperation,
-    state: LocalWriterState,
-) -> LocalFileError {
+fn writer_state_error(path: &Path, operation: LocalFileOperation, state: LocalWriterState) -> LocalFileError {
     LocalFileError::from_io(
         operation,
         Some(path.to_path_buf()),
@@ -878,9 +838,7 @@ fn writer_state_error(
 fn publication_error(error: LocalFileError, state: LocalWriteFailureState) -> LocalFileError {
     match state {
         LocalWriteFailureState::NotPublished => error,
-        LocalWriteFailureState::Published => {
-            error.with_kind(LocalFileErrorKind::PublicationIncomplete)
-        }
+        LocalWriteFailureState::Published => error.with_kind(LocalFileErrorKind::PublicationIncomplete),
         LocalWriteFailureState::Indeterminate => error.with_kind(LocalFileErrorKind::Indeterminate),
     }
 }
@@ -916,10 +874,7 @@ mod tests {
         let target = directory.path().join("target");
         let mut writer = filesystem.open_writer(&target).expect("open writer");
         writer.bytes_written = WriterByteCount::with_initial_value(u64::from(u32::MAX) - 1);
-        assert_eq!(
-            3,
-            Output::write(&mut writer, b"abc").expect("write accepted bytes")
-        );
+        assert_eq!(3, Output::write(&mut writer, b"abc").expect("write accepted bytes"));
         let outcome = writer.commit().expect("commit writer");
         assert_eq!(u64::from(u32::MAX) + 2, outcome.bytes_written());
     }
@@ -931,10 +886,7 @@ mod tests {
         let target = directory.path().join("target");
         let mut writer = filesystem.open_writer(&target).expect("open writer");
         writer.bytes_written = WriterByteCount::with_initial_value(u64::from(u32::MAX) - 1);
-        assert_eq!(
-            3,
-            Output::write(&mut writer, b"abc").expect("write accepted bytes")
-        );
+        assert_eq!(3, Output::write(&mut writer, b"abc").expect("write accepted bytes"));
         let outcome = writer.abort().expect("abort writer");
         assert_eq!(u64::from(u32::MAX) + 2, outcome.bytes_written());
     }

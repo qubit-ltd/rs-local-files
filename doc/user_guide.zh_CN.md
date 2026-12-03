@@ -52,6 +52,8 @@ qubit-operation = "^0.3"
 
 ```rust,no_run
 # #[cfg(feature = "async")]
+# mod async_example {
+# #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
 #     Succeeded,
@@ -104,6 +106,7 @@ let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async reader example
 # }
+# }
 ```
 
 返回报告会把类型化 open outcome、适用的关闭结果、settlement 和恢复 handle 副本放在一起。
@@ -111,6 +114,8 @@ Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement
 executor 失败会保留为 `ExecutionFailure`，不会降为字符串。提交被拒绝时则直接返回，不会构造操作报告。
 
 ```rust,no_run
+# #[cfg(feature = "async")]
+# mod async_example {
 # #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
@@ -163,6 +168,7 @@ let settlement = opening.wait_settlement().await;
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async reader failure example
+# }
 # }
 ```
 
@@ -227,6 +233,8 @@ settlement 会保留 `RecoveryHandle`；处理好失败原因后，可通过 `tr
 应继续保留 handle 或将责任移交运维。
 
 ```rust,no_run
+# #[cfg(feature = "async")]
+# mod async_example {
 # #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
@@ -302,6 +310,7 @@ let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal, observer: observer_result, settlement, recoveries })
 // END executable async walker recovery example
 # }
+# }
 ```
 
 不要在尝试关闭 walker 前传播遍历错误；应分别记录遍历和关闭诊断，并等待 settlement。如果
@@ -354,6 +363,8 @@ sealed stage 会返回 `LocalReadLease`。可以多次调用 `export_read_handle
 
 ```rust,no_run
 # #[cfg(feature = "async")]
+# mod async_example {
+# #[cfg(feature = "async")]
 struct Diagnostics {
     write: Option<std::io::Error>,
     commit: Option<Result<qubit_local_files::outcome::LocalWriteOutcome, qubit_local_files::operation::stream::LocalStreamCommitError>>,
@@ -390,12 +401,15 @@ if write_error.is_some() || commit_result.as_ref().is_some_and(Result::is_err) |
 }
 # Ok(commit_result.expect("写入成功后已提交").expect("提交成功"))
 # }
+# }
 ```
 
 若 writer 来自公开的 open operation，应先释放返回的 writer，再等待 operation settlement，
 并保留其中报告的恢复 handle：
 
 ```rust,no_run
+# #[cfg(feature = "async")]
+# mod async_example {
 # #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
@@ -450,6 +464,7 @@ let settlement = opening.wait_settlement().await;
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async writer open example
+# }
 # }
 ```
 

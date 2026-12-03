@@ -55,12 +55,7 @@ impl RootedLocalFileSystem {
         options: &LocalReadOptions,
         symlink_policy: LocalSymlinkPolicy,
     ) -> LocalResult<LocalFileReader> {
-        self.open_reader_with_contract(
-            path,
-            options,
-            symlink_policy,
-            self.root.resolution_contract().clone(),
-        )
+        self.open_reader_with_contract(path, options, symlink_policy, self.root.resolution_contract().clone())
     }
 
     /// Opens a reader using an existing resolution contract.
@@ -125,12 +120,7 @@ impl RootedLocalFileSystem {
     ) -> LocalResult<LocalFileReader> {
         let root = crate::rooted::Root::from_directory_authority_with_contract(
             self.root.try_clone_authority().map_err(|source| {
-                LocalFileError::from_io(
-                    LocalFileOperation::OpenReader,
-                    Some(path.to_path_buf()),
-                    None,
-                    source,
-                )
+                LocalFileError::from_io(LocalFileOperation::OpenReader, Some(path.to_path_buf()), None, source)
             })?,
             self.root.path().to_path_buf(),
             contract,
@@ -153,11 +143,10 @@ impl RootedLocalFileSystem {
             .symlink_metadata(&relative)
             .map_err(|error| rooted_io_error(LocalFileOperation::OpenReader, path, error))?;
         if metadata.kind() != crate::rooted::EntryKind::File {
-            return Err(LocalFileError::new(
-                LocalFileErrorKind::TypeConflict,
-                LocalFileOperation::OpenReader,
-            )
-            .with_path(path.to_path_buf()));
+            return Err(
+                LocalFileError::new(LocalFileErrorKind::TypeConflict, LocalFileOperation::OpenReader)
+                    .with_path(path.to_path_buf()),
+            );
         }
         #[cfg(test)]
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
@@ -209,12 +198,9 @@ impl RootedLocalFileSystem {
         let authority_path = if resolved.as_os_str().is_empty() {
             None
         } else {
-            Some(
-                crate::local::LocalRelativePath::new(&resolved).map_err(|error| {
-                    rooted_io_error(LocalFileOperation::List, path, error)
-                        .with_kind(LocalFileErrorKind::InvalidPath)
-                })?,
-            )
+            Some(crate::local::LocalRelativePath::new(&resolved).map_err(|error| {
+                rooted_io_error(LocalFileOperation::List, path, error).with_kind(LocalFileErrorKind::InvalidPath)
+            })?)
         };
         LocalDirectoryWalker::open_rooted(
             Arc::clone(&self.root),
@@ -252,15 +238,13 @@ impl RootedLocalFileSystem {
     ) -> LocalResult<LocalFileWriter> {
         use crate::writer::internal::LocalFileWriterBackend;
 
-        if options.mode() == LocalWriteMode::Append
-            && options.atomicity() == crate::LocalAtomicityRequirement::Required
+        if options.mode() == LocalWriteMode::Append && options.atomicity() == crate::LocalAtomicityRequirement::Required
         {
-            return Err(LocalFileError::new(
-                LocalFileErrorKind::RequirementNotMet,
-                LocalFileOperation::OpenWriter,
-            )
-            .with_reason("append mode cannot provide required atomic publication")
-            .with_path(path.to_path_buf()));
+            return Err(
+                LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::OpenWriter)
+                    .with_reason("append mode cannot provide required atomic publication")
+                    .with_path(path.to_path_buf()),
+            );
         }
         if options.mode() != LocalWriteMode::Append {
             ensure_required_directory_durability(
@@ -300,15 +284,9 @@ impl RootedLocalFileSystem {
                     .map_err(|error| {
                         let created_parent = error.created_parent();
                         let kind = error.kind();
-                        let error = rooted_io_error(
-                            LocalFileOperation::OpenWriter,
-                            path,
-                            io::Error::new(kind, error),
-                        );
+                        let error = rooted_io_error(LocalFileOperation::OpenWriter, path, io::Error::new(kind, error));
                         if created_parent {
-                            error.with_effect_state(
-                                crate::error::LocalFileEffectState::PartiallyApplied,
-                            )
+                            error.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
                         } else {
                             error
                         }
@@ -316,27 +294,24 @@ impl RootedLocalFileSystem {
                 LocalFileWriterBackend::Rooted(writer)
             }
             LocalWriteMode::Append => {
-                let metadata = self.root.symlink_metadata(&relative).map_err(|error| {
-                    rooted_io_error(LocalFileOperation::OpenWriter, path, error)
-                })?;
+                let metadata = self
+                    .root
+                    .symlink_metadata(&relative)
+                    .map_err(|error| rooted_io_error(LocalFileOperation::OpenWriter, path, error))?;
                 if metadata.kind() != crate::rooted::EntryKind::File {
-                    return Err(LocalFileError::new(
-                        LocalFileErrorKind::TypeConflict,
-                        LocalFileOperation::OpenWriter,
-                    )
-                    .with_path(path.to_path_buf()));
+                    return Err(
+                        LocalFileError::new(LocalFileErrorKind::TypeConflict, LocalFileOperation::OpenWriter)
+                            .with_path(path.to_path_buf()),
+                    );
                 }
-                let mut native_options =
-                    crate::write::OpenOptions::new(crate::write::Mode::AppendExisting);
+                let mut native_options = crate::write::OpenOptions::new(crate::write::Mode::AppendExisting);
                 if let Some(timeout) = options.open_retry_timeout() {
                     native_options = native_options.with_open_retry_timeout(timeout);
                 }
                 let file = self
                     .root
                     .open_writer(&relative, &native_options)
-                    .map_err(|error| {
-                        rooted_io_error(LocalFileOperation::OpenWriter, path, error)
-                    })?;
+                    .map_err(|error| rooted_io_error(LocalFileOperation::OpenWriter, path, error))?;
                 LocalFileWriterBackend::Append(file)
             }
         };
@@ -363,12 +338,9 @@ mod deadline_tests {
     #[test]
     fn test_rlf5_observed_rooted_helper_checks_deadline_during_resolution() {
         let scratch = tempfile::tempdir().expect("fixture directory should be created");
-        std::fs::create_dir(scratch.path().join("nested"))
-            .expect("nested directory should be created");
-        std::fs::write(scratch.path().join("nested/item"), b"payload")
-            .expect("fixture file should exist");
-        let rooted =
-            RootedLocalFileSystem::open(scratch.path()).expect("rooted authority should open");
+        std::fs::create_dir(scratch.path().join("nested")).expect("nested directory should be created");
+        std::fs::write(scratch.path().join("nested/item"), b"payload").expect("fixture file should exist");
+        let rooted = RootedLocalFileSystem::open(scratch.path()).expect("rooted authority should open");
         let deadline = Instant::now() + Duration::from_secs(60);
         let _clock = DeadlineClockGuard::expire_after(1);
 
@@ -390,8 +362,7 @@ mod deadline_tests {
     fn test_rlf5_observed_rooted_helper_stops_after_metadata_before_content_open() {
         let scratch = tempfile::tempdir().expect("fixture directory should be created");
         std::fs::write(scratch.path().join("item"), b"payload").expect("fixture file should exist");
-        let rooted =
-            RootedLocalFileSystem::open(scratch.path()).expect("rooted authority should open");
+        let rooted = RootedLocalFileSystem::open(scratch.path()).expect("rooted authority should open");
         let deadline = Instant::now() + Duration::from_secs(60);
         let _clock = DeadlineClockGuard::expire_at(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::ObservedReaderAfterMetadataBeforeContentOpen,
@@ -416,8 +387,7 @@ mod deadline_tests {
     fn test_reader_authority_clone_failure_keeps_the_input_path() {
         let scratch = tempfile::tempdir().expect("fixture directory should be created");
         std::fs::write(scratch.path().join("item"), b"payload").expect("fixture file should exist");
-        let rooted =
-            RootedLocalFileSystem::open(scratch.path()).expect("rooted authority should open");
+        let rooted = RootedLocalFileSystem::open(scratch.path()).expect("rooted authority should open");
         let guard = NativeIoFaultGuard::fail_on(NativeIoPoint::CloneAuthority, 1);
 
         let error = rooted
@@ -439,8 +409,7 @@ mod deadline_tests {
     #[test]
     fn test_listing_rejects_an_unrepresentable_relative_deadline() {
         let scratch = tempfile::tempdir().expect("fixture directory should be created");
-        let rooted =
-            RootedLocalFileSystem::open(scratch.path()).expect("rooted authority should open");
+        let rooted = RootedLocalFileSystem::open(scratch.path()).expect("rooted authority should open");
 
         let error = rooted
             .list(

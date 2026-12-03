@@ -506,6 +506,16 @@ fn record_local_effect_with_fact(
     fact: EffectFact,
     description: &'static str,
 ) {
+    // Publish the observer snapshot before recording the operation effect.
+    // `record_effect` may make the operation outcome observable immediately;
+    // waiters must not see a completed outcome with stale local facts.
+    update_writer_effect_observer(
+        observer,
+        snapshot.modified_count,
+        snapshot.modified_bytes,
+        snapshot.publication,
+        snapshot.durability,
+    );
     let effect_record_error = scope
         .record_effect(EffectRecord {
             operation_id: scope.id(),
@@ -514,13 +524,6 @@ fn record_local_effect_with_fact(
             description: DiagnosticSummary::new(description),
         })
         .err();
-    update_writer_effect_observer(
-        observer,
-        snapshot.modified_count,
-        snapshot.modified_bytes,
-        snapshot.publication,
-        snapshot.durability,
-    );
     if let Some(effect_record_error) = effect_record_error {
         let mut snapshot = observer.snapshot();
         snapshot.effect_record_error = Some(effect_record_error);

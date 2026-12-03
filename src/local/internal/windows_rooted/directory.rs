@@ -345,14 +345,7 @@ pub(crate) fn create_rooted_directory(
     let diagnostic_path = Some(_diagnostic_root.join(path.as_path()));
     #[cfg(not(feature = "test-support"))]
     let diagnostic_path = None;
-    create_rooted_directory_with_progress(
-        root,
-        diagnostic_path,
-        path,
-        recursive,
-        exists_ok,
-        &mut created_any,
-    )
+    create_rooted_directory_with_progress(root, diagnostic_path, path, recursive, exists_ok, &mut created_any)
 }
 
 /// Creates or opens rooted directory components and records which were
@@ -420,9 +413,7 @@ pub(crate) fn create_rooted_directory_with_progress(
                         crate::local::take_test_support_for_path("rooted-parent-after-create", path)
                     })
                 {
-                    return Err(Error::other(
-                        "injected failure after rooted parent creation",
-                    ));
+                    return Err(Error::other("injected failure after rooted parent creation"));
                 }
                 verify_real_directory(&directory)?;
                 parent = directory;

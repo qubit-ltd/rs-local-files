@@ -1812,6 +1812,8 @@ remains primary while the write error remains additional diagnostic context.
 
 ```rust,no_run
 # #[cfg(feature = "async")]
+# mod async_example {
+# #[cfg(feature = "async")]
 struct Diagnostics {
     write: Option<std::io::Error>,
     commit: Option<Result<qubit_local_files::outcome::LocalWriteOutcome, qubit_local_files::operation::stream::LocalStreamCommitError>>,
@@ -1848,6 +1850,7 @@ if write_error.is_some() || commit_result.as_ref().is_some_and(Result::is_err) |
 }
 # Ok(commit_result.expect("successful write is committed").expect("commit succeeded"))
 # }
+# }
 ```
 
 An open operation returns both the writer and the operation handle. Close and
@@ -1855,6 +1858,8 @@ drop the writer before waiting for settlement, then retain reported recovery
 handles:
 
 ```rust,no_run
+# #[cfg(feature = "async")]
+# mod async_example {
 # #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
@@ -1907,6 +1912,7 @@ let close = if let Some(mut writer) = writer {
 let settlement = opening.wait_settlement().await;
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
+# }
 # }
 ```
 

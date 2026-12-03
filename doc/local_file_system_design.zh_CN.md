@@ -1906,6 +1906,8 @@ Append close 保留已经发布的字节。close 缓存的提交结果只交付�
 
 ```rust,no_run
 # #[cfg(feature = "async")]
+# mod async_example {
+# #[cfg(feature = "async")]
 struct Diagnostics {
     write: Option<std::io::Error>,
     commit: Option<Result<qubit_local_files::outcome::LocalWriteOutcome, qubit_local_files::operation::stream::LocalStreamCommitError>>,
@@ -1942,12 +1944,15 @@ if write_error.is_some() || commit_result.as_ref().is_some_and(Result::is_err) |
 }
 # Ok(commit_result.expect("写入成功后已提交").expect("提交成功"))
 # }
+# }
 ```
 
 公开 open operation 同时返回 writer 和 operation handle。等待 settlement 前先关闭并释放 writer，
 然后保留报告中的恢复 handle：
 
 ```rust,no_run
+# #[cfg(feature = "async")]
+# mod async_example {
 # #[cfg(feature = "async")]
 # #[derive(Debug)]
 # enum OpenOutcome<E> {
@@ -2000,6 +2005,7 @@ let close = if let Some(mut writer) = writer {
 let settlement = opening.wait_settlement().await;
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
+# }
 # }
 ```
 

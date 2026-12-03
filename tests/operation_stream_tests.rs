@@ -138,11 +138,7 @@ impl FakeWorker {
         ));
     }
 
-    fn report_write_facts(
-        &self,
-        state: qubit_local_files::outcome::LocalWriteFailureState,
-        bytes: u64,
-    ) {
+    fn report_write_facts(&self, state: qubit_local_files::outcome::LocalWriteFailureState, bytes: u64) {
         self.0.lock().unwrap().reported_write_facts = Some((state, bytes));
     }
 
@@ -205,10 +201,7 @@ impl LocalStreamDriver for FakeWorker {
                 if let Some(bytes) = state.oversized_read.take() {
                     return Poll::Ready(Ok(LocalStreamCompletion::Read(bytes)));
                 }
-                let end = state
-                    .bytes
-                    .len()
-                    .min(state.position.saturating_add(*max_bytes));
+                let end = state.bytes.len().min(state.position.saturating_add(*max_bytes));
                 let bytes = state.bytes[state.position..end].to_vec();
                 state.position = end;
                 if state.hold_read_after_execute {
@@ -287,12 +280,8 @@ fn resource(worker: Arc<FakeWorker>) -> ResourceRef<LocalStreamResource> {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let mut operation = manager
         .try_submit(Default::default(), move |scope| {
-            let resources = scope
-                .resource_scope(ResourceScopeOptions { capacity: 1 })
-                .unwrap();
-            let resource = resources
-                .manage(LocalStreamResource::new(FakeProxy(worker)))
-                .unwrap();
+            let resources = scope.resource_scope(ResourceScopeOptions { capacity: 1 }).unwrap();
+            let resource = resources.manage(LocalStreamResource::new(FakeProxy(worker))).unwrap();
             Ok::<_, ()>(resource)
         })
         .unwrap();
@@ -338,13 +327,8 @@ fn test_pending_commit_blocks_new_writes_and_preserves_result() {
     assert!(matches!(commit.as_mut().poll(&mut cx), Poll::Pending));
     drop(commit);
 
-    let blocked_write =
-        poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b"second")).unwrap_err();
-    assert_eq!(
-        blocked_write.kind(),
-        io::ErrorKind::InvalidData,
-        "{blocked_write}"
-    );
+    let blocked_write = poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b"second")).unwrap_err();
+    assert_eq!(blocked_write.kind(), io::ErrorKind::InvalidData, "{blocked_write}");
     assert!(blocked_write.to_string().contains("commit is pending"));
     assert_eq!(
         poll_worker(|cx| Pin::new(&mut writer).poll_flush(cx))
@@ -377,12 +361,11 @@ fn test_append_commit_reports_publication_after_later_write_failure() {
     );
     assert_eq!(worker.writes(), b"fi");
     assert!(error.to_string().contains("2 bytes written before failure"));
-    let blocked_write = match Pin::new(&mut writer)
-        .poll_write(&mut Context::from_waker(Waker::noop()), b"must not replay")
-    {
-        Poll::Ready(Err(error)) => error,
-        other => panic!("terminal append writer must reject a later write, got {other:?}"),
-    };
+    let blocked_write =
+        match Pin::new(&mut writer).poll_write(&mut Context::from_waker(Waker::noop()), b"must not replay") {
+            Poll::Ready(Err(error)) => error,
+            other => panic!("terminal append writer must reject a later write, got {other:?}"),
+        };
     assert_eq!(blocked_write.kind(), io::ErrorKind::BrokenPipe);
 }
 
@@ -427,10 +410,7 @@ fn test_native_append_commit_preserves_bytes_after_later_write_failure() {
     std::fs::write(&destination, b"before").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let (mut opening, observer) = filesystem
         .submit_open_writer(
             &manager,
@@ -456,15 +436,9 @@ fn test_native_append_commit_preserves_bytes_after_later_write_failure() {
     let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
     drop(fault);
 
-    assert_eq!(
-        error.commit_error().state(),
-        LocalWriteFailureState::Published
-    );
+    assert_eq!(error.commit_error().state(), LocalWriteFailureState::Published);
     assert!(!error.retryable());
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     assert_eq!(observer.snapshot().modified_bytes, 5);
     assert_eq!(std::fs::read(destination).unwrap(), b"before plus");
     drop(writer);
@@ -474,10 +448,7 @@ fn test_native_append_commit_preserves_bytes_after_later_write_failure() {
 #[test]
 fn test_unconfirmed_write_drain_uses_worker_publication_facts() {
     let worker = Arc::new(FakeWorker::default());
-    worker.report_write_facts(
-        qubit_local_files::outcome::LocalWriteFailureState::Indeterminate,
-        4,
-    );
+    worker.report_write_facts(qubit_local_files::outcome::LocalWriteFailureState::Indeterminate, 4);
     let mut writer = writer(&worker);
     assert_eq!(
         poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b"bytes")).unwrap(),
@@ -492,12 +463,11 @@ fn test_unconfirmed_write_drain_uses_worker_publication_facts() {
         qubit_local_files::outcome::LocalWriteFailureState::Indeterminate
     );
     assert!(error.to_string().contains("Unconfirmed"));
-    let blocked_write = match Pin::new(&mut writer)
-        .poll_write(&mut Context::from_waker(Waker::noop()), b"do not replay")
-    {
-        Poll::Ready(Err(error)) => error,
-        other => panic!("unconfirmed writer must reject a later write, got {other:?}"),
-    };
+    let blocked_write =
+        match Pin::new(&mut writer).poll_write(&mut Context::from_waker(Waker::noop()), b"do not replay") {
+            Poll::Ready(Err(error)) => error,
+            other => panic!("unconfirmed writer must reject a later write, got {other:?}"),
+        };
     assert_eq!(blocked_write.kind(), io::ErrorKind::BrokenPipe);
 }
 
@@ -521,17 +491,13 @@ fn test_staged_commit_reports_unpublished_failure_and_can_retry() {
     let target = directory.path().join("staged-commit.txt");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let (mut opening, _) = filesystem
         .submit_open_writer(
             &manager,
             Default::default(),
             target.clone(),
-            LocalWriteOptions::new(LocalWriteMode::CreateOrReplace)
-                .with_file_sync(LocalFileSyncRequirement::Required),
+            LocalWriteOptions::new(LocalWriteMode::CreateOrReplace).with_file_sync(LocalFileSyncRequirement::Required),
         )
         .unwrap();
     let mut writer = match opening.wait_outcome().unwrap() {
@@ -560,10 +526,7 @@ fn test_staged_commit_reports_unpublished_failure_and_can_retry() {
     drop(fault);
 
     let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
-    assert_eq!(
-        outcome.state(),
-        qubit_local_files::outcome::LocalWriterState::Committed
-    );
+    assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     drop(writer);
     opening.wait_settlement().unwrap();
     assert_eq!(std::fs::read(target).unwrap(), b"staged");
@@ -589,17 +552,13 @@ fn test_closed_writer_retains_commit_error_without_retry_permission() {
     let target = directory.path().join("closed-commit-error.txt");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let (mut opening, observer) = filesystem
         .submit_open_writer(
             &manager,
             OperationOptions::default(),
             target.clone(),
-            LocalWriteOptions::new(LocalWriteMode::CreateOrReplace)
-                .with_file_sync(LocalFileSyncRequirement::Required),
+            LocalWriteOptions::new(LocalWriteMode::CreateOrReplace).with_file_sync(LocalFileSyncRequirement::Required),
         )
         .unwrap();
     let mut writer = match opening.wait_outcome().unwrap() {
@@ -615,13 +574,9 @@ fn test_closed_writer_retains_commit_error_without_retry_permission() {
         }
     };
 
-    let gate =
-        install_test_gate_for_filesystem("rlf9-writer-after-stage-write", &filesystem).unwrap();
+    let gate = install_test_gate_for_filesystem("rlf9-writer-after-stage-write", &filesystem).unwrap();
     let mut write = Box::pin(writer.write_fully_async(b"staged"));
-    assert!(matches!(
-        poll(|cx| write.as_mut().poll(cx)),
-        Poll::Ready(Ok(()))
-    ));
+    assert!(matches!(poll(|cx| write.as_mut().poll(cx)), Poll::Ready(Ok(()))));
     drop(write);
     let mut settle = Box::pin(writer.settle());
     assert!(poll(|cx| settle.as_mut().poll(cx)).is_pending());
@@ -644,12 +599,7 @@ fn test_closed_writer_retains_commit_error_without_retry_permission() {
         error.commit_error().state(),
         qubit_local_files::outcome::LocalWriteFailureState::NotPublished
     );
-    assert!(
-        error
-            .commit_error()
-            .to_string()
-            .contains("SyncTemporaryFile")
-    );
+    assert!(error.commit_error().to_string().contains("SyncTemporaryFile"));
     let terminal = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
     assert!(!terminal.retryable());
     assert!(!target.exists());
@@ -673,11 +623,7 @@ fn test_close_reports_write_and_cleanup_failures_together() {
         12
     );
     let write_error = poll_worker(|cx| Box::pin(writer.settle()).as_mut().poll(cx)).unwrap_err();
-    assert!(
-        write_error
-            .to_string()
-            .contains("2 bytes written before failure")
-    );
+    assert!(write_error.to_string().contains("2 bytes written before failure"));
 
     worker.fail_next_close_with_abort_error();
     let error = poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap_err();
@@ -723,20 +669,13 @@ fn test_close_blocks_new_work_while_draining_accepted_writes() {
     assert!(flush_error.to_string().contains("closing"));
     let commit_error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
     assert!(commit_error.to_string().contains("closing"));
-    assert!(
-        worker.command_kinds().is_empty(),
-        "accepted commands remain pending"
-    );
+    assert!(worker.command_kinds().is_empty(), "accepted commands remain pending");
 
     worker.release();
     poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
     assert_eq!(worker.command_kinds(), vec!["write", "close"]);
     assert_eq!(
-        worker
-            .command_kinds()
-            .iter()
-            .filter(|kind| **kind == "close")
-            .count(),
+        worker.command_kinds().iter().filter(|kind| **kind == "close").count(),
         1
     );
 }
@@ -853,10 +792,7 @@ fn test_staged_async_writer_cleanup_failure_can_be_retried() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor.clone())
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor.clone()).unwrap();
     let (mut opening, _) = filesystem
         .submit_open_writer(
             &manager,
@@ -874,20 +810,14 @@ fn test_staged_async_writer_cleanup_failure_can_be_retried() {
         6
     );
 
-    let fault = qubit_local_files::test_support::install_test_fault_shared_for_path(
-        "writer-staged-abort-cleanup",
-        &target,
-    )
-    .unwrap();
+    let fault =
+        qubit_local_files::test_support::install_test_fault_shared_for_path("writer-staged-abort-cleanup", &target)
+            .unwrap();
     let error = poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap_err();
     let cause = local_file_error_in_chain(&error).expect("close error retains LocalFileError");
-    assert_eq!(
-        cause.operation(),
-        qubit_local_files::error::LocalFileOperation::Abort
-    );
+    assert_eq!(cause.operation(), qubit_local_files::error::LocalFileOperation::Abort);
     let repeated = poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap_err();
-    let repeated_cause =
-        local_file_error_in_chain(&repeated).expect("repeated close retains LocalFileError");
+    let repeated_cause = local_file_error_in_chain(&repeated).expect("repeated close retains LocalFileError");
     assert_eq!(
         repeated_cause.operation(),
         qubit_local_files::error::LocalFileOperation::Abort
@@ -946,8 +876,7 @@ fn test_staged_async_writer_cleanup_failure_can_be_retried() {
 
     let rooted_directory = tempfile::tempdir().unwrap();
     let rooted_manager = OperationManager::new(ManagerOptions::default()).unwrap();
-    let rooted_executor =
-        LocalIoExecutor::new(rooted_manager.clone(), LocalExecutionConfig::default()).unwrap();
+    let rooted_executor = LocalIoExecutor::new(rooted_manager.clone(), LocalExecutionConfig::default()).unwrap();
     let rooted_filesystem = LocalFileSystem::rooted(rooted_directory.path())
         .unwrap()
         .into_async(rooted_executor)
@@ -1008,10 +937,7 @@ fn test_staged_abort_fault_only_affects_its_registered_path() {
     let unrelated = directory.path().join("unrelated.txt");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), Default::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let fault = install_test_fault_shared_for_path("writer-staged-abort-cleanup", &target).unwrap();
 
     let (mut unrelated_open, _) = filesystem
@@ -1149,9 +1075,7 @@ impl LocalWalkDriver for FakeWalkWorker {
 
 #[test]
 fn test_walker_cancelled_batch_future_reuses_request_id() {
-    let worker = Arc::new(FakeWalkWorker::with_batches([Some(vec![PathBuf::from(
-        "entry",
-    )])]));
+    let worker = Arc::new(FakeWalkWorker::with_batches([Some(vec![PathBuf::from("entry")])]));
     worker.hold_next_batch();
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(Arc::clone(&worker))).unwrap();
     let mut first = Box::pin(walker.next_batch());
@@ -1171,12 +1095,8 @@ fn walk_resource(worker: Arc<FakeWalkWorker>) -> ResourceRef<LocalWalkResource> 
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let mut operation = manager
         .try_submit(Default::default(), move |scope| {
-            let resources = scope
-                .resource_scope(ResourceScopeOptions { capacity: 1 })
-                .unwrap();
-            let resource = resources
-                .manage(LocalWalkResource::new(FakeWalkProxy(worker)))
-                .unwrap();
+            let resources = scope.resource_scope(ResourceScopeOptions { capacity: 1 }).unwrap();
+            let resource = resources.manage(LocalWalkResource::new(FakeWalkProxy(worker))).unwrap();
             Ok::<_, ()>(resource)
         })
         .unwrap();
@@ -1255,17 +1175,12 @@ fn poll_worker<T>(mut future: impl FnMut(&mut Context<'_>) -> Poll<T>) -> T {
         if let Poll::Ready(value) = future(&mut cx) {
             return value;
         }
-        assert!(
-            Instant::now() < deadline,
-            "worker-backed operation did not complete"
-        );
+        assert!(Instant::now() < deadline, "worker-backed operation did not complete");
         std::thread::sleep(Duration::from_millis(1));
     }
 }
 
-fn local_file_error_in_chain<'a>(
-    error: &'a io::Error,
-) -> Option<&'a qubit_local_files::LocalFileError> {
+fn local_file_error_in_chain<'a>(error: &'a io::Error) -> Option<&'a qubit_local_files::LocalFileError> {
     let mut pending: Vec<&'a (dyn std::error::Error + 'static)> = Vec::new();
     pending.extend(
         error
@@ -1307,18 +1222,10 @@ fn test_async_filesystem_opens_real_reader_writer_and_bounded_walker() {
     std::fs::write(&input, b"real local reader").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
 
     let mut opening = filesystem
-        .submit_open_reader(
-            &manager,
-            Default::default(),
-            input.clone(),
-            LocalReadOptions::default(),
-        )
+        .submit_open_reader(&manager, Default::default(), input.clone(), LocalReadOptions::default())
         .unwrap();
     let mut reader = match opening.wait_outcome().unwrap() {
         OperationOutcome::Succeeded(reader) => reader,
@@ -1357,24 +1264,17 @@ fn test_async_filesystem_opens_real_reader_writer_and_bounded_walker() {
         17
     );
     poll_worker(|cx| Pin::new(&mut writer).poll_flush(cx)).unwrap();
-    assert!(
-        !output.exists(),
-        "flush must not publish an uncommitted writer"
-    );
+    assert!(!output.exists(), "flush must not publish an uncommitted writer");
     let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
-    assert_eq!(
-        outcome.state(),
-        qubit_local_files::outcome::LocalWriterState::Committed
-    );
+    assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     assert_eq!(
         observer.snapshot().publication,
         qubit_local_files::LocalPublicationState::Published
     );
-    let error =
-        match Pin::new(&mut writer).poll_write(&mut Context::from_waker(Waker::noop()), b"late") {
-            Poll::Ready(Err(error)) => error,
-            other => panic!("terminal writer must reject later writes, got {other:?}"),
-        };
+    let error = match Pin::new(&mut writer).poll_write(&mut Context::from_waker(Waker::noop()), b"late") {
+        Poll::Ready(Err(error)) => error,
+        other => panic!("terminal writer must reject later writes, got {other:?}"),
+    };
     assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
     let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
     assert!(!error.retryable());
@@ -1402,10 +1302,7 @@ fn test_async_filesystem_opens_real_reader_writer_and_bounded_walker() {
     );
     drop(writer);
     opening.wait_settlement().unwrap();
-    assert!(
-        !aborted.exists(),
-        "dropping an uncommitted writer must abort"
-    );
+    assert!(!aborted.exists(), "dropping an uncommitted writer must abort");
 
     let mut opening = filesystem
         .submit_open_walker(
@@ -1420,9 +1317,7 @@ fn test_async_filesystem_opens_real_reader_writer_and_bounded_walker() {
         _ => panic!("walker open failed"),
     };
     let mut found = Vec::new();
-    while let Some(batch) =
-        poll_worker(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)).unwrap()
-    {
+    while let Some(batch) = poll_worker(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)).unwrap() {
         found.extend(batch);
     }
     assert!(
@@ -1454,10 +1349,7 @@ fn test_real_worker_stream_preserves_large_write_order_through_flush_and_commit(
     let output = directory.path().join("large-stream.bin");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let (mut opening, _) = filesystem
         .submit_open_writer(
             &manager,
@@ -1476,21 +1368,14 @@ fn test_real_worker_stream_preserves_large_write_order_through_flush_and_commit(
         .collect::<Vec<_>>();
     let mut offset = 0;
     while offset < expected.len() {
-        let written =
-            poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, &expected[offset..])).unwrap();
+        let written = poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, &expected[offset..])).unwrap();
         assert!(written > 0, "a non-empty worker write must make progress");
         offset += written;
     }
     poll_worker(|cx| Pin::new(&mut writer).poll_flush(cx)).unwrap();
-    assert!(
-        !output.exists(),
-        "flush must not publish an uncommitted writer"
-    );
+    assert!(!output.exists(), "flush must not publish an uncommitted writer");
     let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
-    assert_eq!(
-        outcome.state(),
-        qubit_local_files::outcome::LocalWriterState::Committed
-    );
+    assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     drop(writer);
     opening.wait_settlement().unwrap();
 
@@ -1522,10 +1407,7 @@ fn test_terminal_real_worker_writer_releases_single_handle_for_reopen() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
 
     let (mut abandoned_open, _) = filesystem
         .submit_open_writer(
@@ -1564,10 +1446,7 @@ fn test_terminal_real_worker_writer_releases_single_handle_for_reopen() {
         9
     );
     let outcome = poll_worker(|cx| Box::pin(replacement.commit()).as_mut().poll(cx)).unwrap();
-    assert_eq!(
-        outcome.state(),
-        qubit_local_files::outcome::LocalWriterState::Committed
-    );
+    assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     drop(replacement);
     replacement_open.wait_settlement().unwrap();
     assert_eq!(std::fs::read(output).unwrap(), b"published");
@@ -1588,10 +1467,7 @@ fn test_real_writer_commit_preserves_typed_error_and_observer() {
     let destination = directory.path().join("race.txt");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let (mut opening, observer) = filesystem
         .submit_open_writer(
             &manager,
@@ -1636,10 +1512,7 @@ fn test_append_facts_survive_close_and_drop() {
     let directory = tempfile::tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
 
     let closed_path = directory.path().join("closed.txt");
     std::fs::write(&closed_path, b"before").unwrap();
@@ -1709,10 +1582,7 @@ fn test_empty_append_commit_does_not_record_publication() {
     std::fs::write(&destination, b"existing").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let (mut opening, observer) = filesystem
         .submit_open_writer(
             &manager,
@@ -1726,10 +1596,7 @@ fn test_empty_append_commit_does_not_record_publication() {
         _ => panic!("append writer open failed"),
     };
     let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
-    assert_eq!(
-        outcome.state(),
-        qubit_local_files::outcome::LocalWriterState::Committed
-    );
+    assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
     assert_eq!(
         observer.snapshot().publication,
@@ -1760,10 +1627,7 @@ fn test_real_writer_close_finishes_commit_started_before_enqueue() {
     std::fs::write(&destination, b"old").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let (mut opening, _observer) = filesystem
         .submit_open_writer(
             &manager,
@@ -1777,13 +1641,9 @@ fn test_real_writer_close_finishes_commit_started_before_enqueue() {
         _ => panic!("staged writer open failed"),
     };
 
-    let gate =
-        install_test_gate_for_filesystem("rlf9-writer-after-stage-write", &filesystem).unwrap();
+    let gate = install_test_gate_for_filesystem("rlf9-writer-after-stage-write", &filesystem).unwrap();
     let mut write = Box::pin(writer.write_fully_async(b"new contents"));
-    assert!(matches!(
-        poll(|cx| write.as_mut().poll(cx)),
-        Poll::Ready(Ok(()))
-    ));
+    assert!(matches!(poll(|cx| write.as_mut().poll(cx)), Poll::Ready(Ok(()))));
     drop(write);
     let mut settle = Box::pin(writer.settle());
     assert!(poll(|cx| settle.as_mut().poll(cx)).is_pending());
@@ -1795,17 +1655,8 @@ fn test_real_writer_close_finishes_commit_started_before_enqueue() {
     assert!(poll(|cx| commit.as_mut().poll(cx)).is_pending());
     drop(commit);
     assert_eq!(std::fs::read(&destination).unwrap(), b"old");
-    let blocked_write = poll_worker(|cx| {
-        Box::pin(writer.write_fully_async(b"later"))
-            .as_mut()
-            .poll(cx)
-    })
-    .unwrap_err();
-    assert_eq!(
-        blocked_write.kind(),
-        io::ErrorKind::InvalidData,
-        "{blocked_write}"
-    );
+    let blocked_write = poll_worker(|cx| Box::pin(writer.write_fully_async(b"later")).as_mut().poll(cx)).unwrap_err();
+    assert_eq!(blocked_write.kind(), io::ErrorKind::InvalidData, "{blocked_write}");
     assert!(blocked_write.to_string().contains("commit is pending"));
 
     let mut close = Box::pin(writer.close());
@@ -1815,10 +1666,7 @@ fn test_real_writer_close_finishes_commit_started_before_enqueue() {
     drop(close);
 
     let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
-    assert_eq!(
-        outcome.state(),
-        qubit_local_files::outcome::LocalWriterState::Committed
-    );
+    assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     assert_eq!(std::fs::read(&destination).unwrap(), b"new contents");
     drop(writer);
     let settlement = opening.wait_settlement().unwrap();
@@ -1840,10 +1688,7 @@ fn test_empty_staged_commit_records_publication() {
     let destination = directory.path().join("empty-staged.txt");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let (mut opening, observer) = filesystem
         .submit_open_writer(
             &manager,
@@ -1857,10 +1702,7 @@ fn test_empty_staged_commit_records_publication() {
         _ => panic!("staged writer open failed"),
     };
     let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
-    assert_eq!(
-        outcome.state(),
-        qubit_local_files::outcome::LocalWriterState::Committed
-    );
+    assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     assert_eq!(std::fs::read(&destination).unwrap(), b"");
     assert_eq!(
         observer.snapshot().publication,
@@ -1891,10 +1733,7 @@ fn test_rooted_worker_streams_keep_the_captured_authority_after_path_replacement
 
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::rooted(&root)
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::rooted(&root).unwrap().into_async(executor).unwrap();
     std::fs::rename(&root, scratch.path().join("moved-root")).unwrap();
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("payload"), b"replacement path").unwrap();
@@ -1966,10 +1805,7 @@ fn test_walker_batches_return_every_entry_on_portable_paths() {
     }
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let mut opening = filesystem
         .submit_open_walker(
             &manager,
@@ -1984,24 +1820,13 @@ fn test_walker_batches_return_every_entry_on_portable_paths() {
     };
     let mut found = Vec::new();
     let mut batch_count = 0;
-    while let Some(batch) =
-        poll_worker(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)).unwrap()
-    {
-        assert!(
-            !batch.is_empty(),
-            "a live iterator must not yield empty batches"
-        );
-        assert!(
-            batch.len() <= 128,
-            "worker batch must respect the entry limit"
-        );
+    while let Some(batch) = poll_worker(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)).unwrap() {
+        assert!(!batch.is_empty(), "a live iterator must not yield empty batches");
+        assert!(batch.len() <= 128, "worker batch must respect the entry limit");
         batch_count += 1;
         found.extend(batch);
     }
-    assert!(
-        batch_count > 1,
-        "the real iterator must continue across batches"
-    );
+    assert!(batch_count > 1, "the real iterator must continue across batches");
     assert_eq!(
         found
             .iter()
@@ -2037,31 +1862,19 @@ fn test_stream_handle_permit_lives_until_worker_cleanup_settles() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let mut opening = filesystem
-        .submit_open_reader(
-            &manager,
-            Default::default(),
-            path.clone(),
-            LocalReadOptions::default(),
-        )
+        .submit_open_reader(&manager, Default::default(), path.clone(), LocalReadOptions::default())
         .unwrap();
     let mut reader = match opening.wait_outcome().unwrap() {
         OperationOutcome::Succeeded(reader) => reader,
         _ => panic!("reader open failed"),
     };
-    let rejected = match filesystem.submit_open_reader(
-        &manager,
-        Default::default(),
-        path.clone(),
-        LocalReadOptions::default(),
-    ) {
-        Ok(_) => panic!("second stream should exceed handle capacity"),
-        Err(error) => error,
-    };
+    let rejected =
+        match filesystem.submit_open_reader(&manager, Default::default(), path.clone(), LocalReadOptions::default()) {
+            Ok(_) => panic!("second stream should exceed handle capacity"),
+            Err(error) => error,
+        };
     assert_eq!(
         rejected.rejection(),
         qubit_local_files::operation::LocalSubmitRejection::CapacityExceeded
@@ -2070,12 +1883,7 @@ fn test_stream_handle_permit_lives_until_worker_cleanup_settles() {
     drop(reader);
     opening.wait_settlement().unwrap();
     let mut second = filesystem
-        .submit_open_reader(
-            &manager,
-            Default::default(),
-            path,
-            LocalReadOptions::default(),
-        )
+        .submit_open_reader(&manager, Default::default(), path, LocalReadOptions::default())
         .unwrap();
     let mut reader = match second.wait_outcome().unwrap() {
         OperationOutcome::Succeeded(reader) => reader,
@@ -2169,10 +1977,7 @@ fn test_writes_are_accepted_only_when_owned_capacity_is_available() {
     );
     let abandoned_input = b"old buffer".to_vec();
     assert!(poll(|cx| Pin::new(&mut writer).poll_write(cx, &abandoned_input)).is_pending());
-    assert!(
-        worker.writes().is_empty(),
-        "pending write must not reach worker"
-    );
+    assert!(worker.writes().is_empty(), "pending write must not reach worker");
 
     worker.release();
     drop(abandoned_input);
@@ -2237,10 +2042,7 @@ fn test_seek_current_accounts_for_prefetched_bytes() {
     ));
     assert_eq!(&first, b"01");
     let mut seek = Box::pin(reader.seek(SeekFrom::Current(1)));
-    assert!(matches!(
-        poll(|cx| seek.as_mut().poll(cx)),
-        Poll::Ready(Ok(3))
-    ));
+    assert!(matches!(poll(|cx| seek.as_mut().poll(cx)), Poll::Ready(Ok(3))));
     drop(seek);
     let mut next = [0; 1];
     assert!(matches!(
@@ -2259,10 +2061,7 @@ fn test_pending_seek_future_repoll_returns_original_position_without_reissuing_s
     assert!(poll(|cx| seek.as_mut().poll(cx)).is_pending());
 
     worker.release();
-    assert!(matches!(
-        poll(|cx| seek.as_mut().poll(cx)),
-        Poll::Ready(Ok(1))
-    ));
+    assert!(matches!(poll(|cx| seek.as_mut().poll(cx)), Poll::Ready(Ok(1))));
     drop(seek);
 
     let mut output = [0; 1];
@@ -2286,10 +2085,7 @@ fn test_new_seek_future_waits_for_cancelled_seek_then_runs_its_own_request() {
     let mut next_seek = Box::pin(reader.seek(SeekFrom::Current(1)));
     assert!(poll(|cx| next_seek.as_mut().poll(cx)).is_pending());
     worker.release();
-    assert!(matches!(
-        poll(|cx| next_seek.as_mut().poll(cx)),
-        Poll::Ready(Ok(1))
-    ));
+    assert!(matches!(poll(|cx| next_seek.as_mut().poll(cx)), Poll::Ready(Ok(1))));
     drop(next_seek);
 
     let mut output = [0; 1];
@@ -2337,10 +2133,7 @@ fn test_current_seek_settles_completed_but_unconsumed_read_before_adjusting_offs
     let mut seek = Box::pin(reader.seek(SeekFrom::Current(1)));
     assert!(poll(|cx| seek.as_mut().poll(cx)).is_pending());
     worker.release();
-    assert!(matches!(
-        poll(|cx| seek.as_mut().poll(cx)),
-        Poll::Ready(Ok(1))
-    ));
+    assert!(matches!(poll(|cx| seek.as_mut().poll(cx)), Poll::Ready(Ok(1))));
     drop(seek);
 
     assert!(matches!(
@@ -2397,9 +2190,7 @@ fn test_close_completes_while_operation_scope_is_still_open() {
     let (continue_tx, continue_rx) = sync_channel(0);
     let mut operation = manager
         .try_submit(Default::default(), move |scope| {
-            let resources = scope
-                .resource_scope(ResourceScopeOptions { capacity: 1 })
-                .unwrap();
+            let resources = scope.resource_scope(ResourceScopeOptions { capacity: 1 }).unwrap();
             let resource = resources
                 .manage(LocalStreamResource::new(FakeProxy(worker_for_operation)))
                 .unwrap();
@@ -2429,11 +2220,7 @@ fn test_stream_drop_requests_worker_close_without_blocking() {
     let writer = writer(&worker);
     drop(writer);
     assert!(worker.0.lock().unwrap().close_requested);
-    assert_eq!(
-        worker.0.lock().unwrap().close_count,
-        0,
-        "drop only enqueues close"
-    );
+    assert_eq!(worker.0.lock().unwrap().close_count, 0, "drop only enqueues close");
 }
 
 #[test]
@@ -2466,10 +2253,7 @@ fn test_cloned_resource_reference_cannot_create_a_second_mutable_stream() {
 fn test_partial_write_failure_latches_actual_count_and_driver_panic_is_unconfirmed() {
     let worker = Arc::new(FakeWorker::default());
     worker.partial_then_fail(2);
-    worker.report_write_facts(
-        qubit_local_files::outcome::LocalWriteFailureState::NotPublished,
-        2,
-    );
+    worker.report_write_facts(qubit_local_files::outcome::LocalWriteFailureState::NotPublished, 2);
     let mut writer = writer(&worker);
     assert!(matches!(
         poll(|cx| Pin::new(&mut writer).poll_write(cx, b"abcdef")),
@@ -2481,10 +2265,7 @@ fn test_partial_write_failure_latches_actual_count_and_driver_panic_is_unconfirm
     };
     assert!(error.to_string().contains("2 bytes written before failure"));
     assert_eq!(worker.writes(), b"ab");
-    assert_eq!(
-        worker.write_payloads(),
-        [b"abcdef".to_vec(), b"cdef".to_vec()]
-    );
+    assert_eq!(worker.write_payloads(), [b"abcdef".to_vec(), b"cdef".to_vec()]);
 
     let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx))
         .expect_err("commit must surface the failed write during settlement");
@@ -2552,11 +2333,7 @@ fn test_separate_streams_keep_independent_offsets() {
 
 #[test]
 fn test_walker_enforces_batch_limits_and_drop_confirms_worker_close() {
-    let oversized = Some(
-        (0..129)
-            .map(|index| PathBuf::from(format!("entry-{index}")))
-            .collect(),
-    );
+    let oversized = Some((0..129).map(|index| PathBuf::from(format!("entry-{index}"))).collect());
     let worker = Arc::new(FakeWalkWorker::with_batches([oversized]));
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(Arc::clone(&worker))).unwrap();
     let error = match poll(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)) {
@@ -2571,10 +2348,7 @@ fn test_walker_enforces_batch_limits_and_drop_confirms_worker_close() {
     drop(walker);
     assert!(worker.0.lock().unwrap().stopped);
 
-    let worker = Arc::new(FakeWalkWorker::with_batches([
-        Some(vec![PathBuf::from("entry")]),
-        None,
-    ]));
+    let worker = Arc::new(FakeWalkWorker::with_batches([Some(vec![PathBuf::from("entry")]), None]));
     worker.0.lock().unwrap().allow_close = false;
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(Arc::clone(&worker))).unwrap();
     let observer = walker.close_observer();
@@ -2653,9 +2427,7 @@ fn test_walker_terminal_batch_and_close_observer_are_repeatable() {
         Poll::Ready(Ok(()))
     ));
 
-    let worker = Arc::new(FakeWalkWorker::with_batches([Some(vec![PathBuf::from(
-        "entry",
-    )])]));
+    let worker = Arc::new(FakeWalkWorker::with_batches([Some(vec![PathBuf::from("entry")])]));
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(worker)).unwrap();
     assert!(matches!(
         poll(|cx| Box::pin(walker.close()).as_mut().poll(cx)),
@@ -2702,10 +2474,7 @@ fn test_cancelled_native_walker_close_wait_releases_waker() {
     std::fs::write(directory.path().join("entry"), b"x").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let mut opening = filesystem
         .submit_open_walker(
             &manager,
@@ -2780,10 +2549,7 @@ fn test_settled_walker_can_reopen_immediately() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let mut first_open = filesystem
         .submit_open_walker(
             &manager,
@@ -2841,10 +2607,7 @@ fn test_recursive_walkers_share_executor_handle_capacity() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
 
     assert!(
         filesystem
@@ -2942,15 +2705,10 @@ fn test_recursive_walkers_share_executor_handle_capacity() {
         _ => panic!("single-reader reopen walker should open"),
     };
     let mut reached_leaf = false;
-    while let Some(batch) =
-        poll_worker(|cx| Box::pin(reopen_walker.next_batch()).as_mut().poll(cx)).unwrap()
-    {
+    while let Some(batch) = poll_worker(|cx| Box::pin(reopen_walker.next_batch()).as_mut().poll(cx)).unwrap() {
         reached_leaf |= batch.iter().any(|path| path.ends_with("nested/leaf"));
     }
-    assert!(
-        reached_leaf,
-        "single-reader Reopen must reach nested entries"
-    );
+    assert!(reached_leaf, "single-reader Reopen must reach nested entries");
     drop(reopen_walker);
     reopen.wait_settlement().unwrap();
 
@@ -2982,10 +2740,7 @@ fn test_recursive_walkers_share_executor_handle_capacity() {
             }
         }
     }
-    assert!(
-        saw_limit,
-        "single-reader Fail must return a structured directory limit"
-    );
+    assert!(saw_limit, "single-reader Fail must return a structured directory limit");
     drop(fail_walker);
     fail.wait_settlement().unwrap();
 }
@@ -3014,10 +2769,7 @@ fn test_failed_stream_opens_release_byte_reservations_before_outcome() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
 
     let mut failed_reader = filesystem
         .submit_open_reader(
@@ -3029,12 +2781,7 @@ fn test_failed_stream_opens_release_byte_reservations_before_outcome() {
         .unwrap();
     failed_reader.wait_settlement().unwrap();
     let mut reader_opening = filesystem
-        .submit_open_reader(
-            &manager,
-            Default::default(),
-            good_file,
-            LocalReadOptions::default(),
-        )
+        .submit_open_reader(&manager, Default::default(), good_file, LocalReadOptions::default())
         .expect("failed native reader open releases its byte reservation");
     let mut reader = match reader_opening.wait_outcome().unwrap() {
         OperationOutcome::Succeeded(reader) => reader,
@@ -3137,10 +2884,7 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     assert_eq!(LOCAL_WALK_BATCH_BYTES * 2, 512 * 1024);
     let rejected = OperationOptions {
         limits: qubit_operation::ScopeLimits {
@@ -3150,18 +2894,13 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
         ..OperationOptions::default()
     };
 
-    let missing_parent = directory
-        .path()
-        .join("scope-refused")
-        .join("nested")
-        .join("writer");
+    let missing_parent = directory.path().join("scope-refused").join("nested").join("writer");
     let mut refused_parent = filesystem
         .submit_open_writer(
             &manager,
             rejected.clone(),
             missing_parent.clone(),
-            LocalWriteOptions::new(qubit_local_files::options::LocalWriteMode::CreateOrReplace)
-                .with_create_parent(),
+            LocalWriteOptions::new(qubit_local_files::options::LocalWriteMode::CreateOrReplace).with_create_parent(),
         )
         .unwrap()
         .0;
@@ -3296,8 +3035,7 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
         for mode in [LocalWriteMode::CreateNew, LocalWriteMode::CreateOrReplace] {
             let directory = tempfile::tempdir().unwrap();
             let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-            let executor =
-                LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+            let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
             let filesystem = if rooted {
                 LocalFileSystem::rooted(directory.path()).unwrap()
             } else {
@@ -3315,11 +3053,7 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
             ));
             let target = directory.path().join(&relative);
             let submission_path = if rooted { relative } else { target.clone() };
-            let gate = install_test_gate_for_filesystem(
-                "async-open-writer-after-native-open",
-                &filesystem,
-            )
-            .unwrap();
+            let gate = install_test_gate_for_filesystem("async-open-writer-after-native-open", &filesystem).unwrap();
             let (mut opening, facts) = filesystem
                 .submit_open_writer(
                     &manager,
@@ -3335,10 +3069,7 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
             );
             gate.release();
             drop(gate);
-            assert!(matches!(
-                opening.wait_outcome().unwrap(),
-                OperationOutcome::Stopped(_)
-            ));
+            assert!(matches!(opening.wait_outcome().unwrap(), OperationOutcome::Stopped(_)));
             let snapshot = facts.snapshot();
             assert_eq!(
                 snapshot.modified_count, 1,
@@ -3426,21 +3157,12 @@ fn test_staged_writer_scope_and_cleanup_refusal_precede_parent_creation() {
                         LocalWriteOptions::new(mode).with_create_parent(),
                     )
                     .unwrap();
-                assert!(matches!(
-                    opening.wait_outcome().unwrap(),
-                    OperationOutcome::Failed(_)
-                ));
+                assert!(matches!(opening.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
                 let settlement = opening.wait_settlement().unwrap();
                 assert!(settlement.cleanup_failures.is_empty());
-                assert!(
-                    !target.parent().unwrap().exists(),
-                    "refusal must precede mkdir"
-                );
+                assert!(!target.parent().unwrap().exists(), "refusal must precede mkdir");
                 assert!(!target.exists());
-                assert_eq!(
-                    facts.snapshot().publication,
-                    LocalPublicationState::NotPublished
-                );
+                assert_eq!(facts.snapshot().publication, LocalPublicationState::NotPublished);
                 drop(held_cleanup);
             }
         }
@@ -3465,8 +3187,7 @@ fn test_staged_writer_post_open_failure_reports_partial_parent_effect() {
         for mode in [LocalWriteMode::CreateNew, LocalWriteMode::CreateOrReplace] {
             let directory = tempfile::tempdir().unwrap();
             let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-            let executor =
-                LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+            let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
             let filesystem = if rooted {
                 LocalFileSystem::rooted(directory.path()).unwrap()
             } else {
@@ -3484,11 +3205,8 @@ fn test_staged_writer_post_open_failure_reports_partial_parent_effect() {
             ));
             let target = directory.path().join(&relative);
             let submission_path = if rooted { relative } else { target.clone() };
-            let fault = install_test_fault_shared_for_path(
-                "async-open-writer-post-open-failure",
-                &submission_path,
-            )
-            .unwrap();
+            let fault =
+                install_test_fault_shared_for_path("async-open-writer-post-open-failure", &submission_path).unwrap();
             let (mut opening, facts) = filesystem
                 .submit_open_writer(
                     &manager,
@@ -3501,28 +3219,13 @@ fn test_staged_writer_post_open_failure_reports_partial_parent_effect() {
                 OperationOutcome::Failed(error) => error,
                 _ => panic!("injected post-open failure should be structured"),
             };
-            assert_eq!(
-                error.effect_state(),
-                Some(LocalFileEffectState::PartiallyApplied)
-            );
+            assert_eq!(error.effect_state(), Some(LocalFileEffectState::PartiallyApplied));
             assert_eq!(facts.snapshot().modified_count, 1);
-            assert_eq!(
-                facts.snapshot().publication,
-                LocalPublicationState::NotPublished
-            );
+            assert_eq!(facts.snapshot().publication, LocalPublicationState::NotPublished);
             let settlement = opening.wait_settlement().unwrap();
-            assert_eq!(
-                settlement.released_count, 1,
-                "registered writer owner must settle"
-            );
-            assert!(
-                settlement.cleanup_failures.is_empty(),
-                "owner cleanup must complete"
-            );
-            assert!(
-                target.parent().unwrap().is_dir(),
-                "parent creation remains applied"
-            );
+            assert_eq!(settlement.released_count, 1, "registered writer owner must settle");
+            assert!(settlement.cleanup_failures.is_empty(), "owner cleanup must complete");
+            assert!(target.parent().unwrap().is_dir(), "parent creation remains applied");
             assert!(!target.exists(), "failure must not publish the target");
             drop(fault);
         }
@@ -3546,8 +3249,7 @@ fn test_staged_writer_parent_preparation_failure_retains_actual_progress() {
     for rooted in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let filesystem = if rooted {
             LocalFileSystem::rooted(directory.path()).unwrap()
         } else {
@@ -3585,10 +3287,7 @@ fn test_staged_writer_parent_preparation_failure_retains_actual_progress() {
         assert!(!directory.path().join("outer/inner").exists());
         assert!(!target.exists());
         assert_eq!(facts.snapshot().modified_count, 1);
-        assert_eq!(
-            facts.snapshot().publication,
-            LocalPublicationState::NotPublished
-        );
+        assert_eq!(facts.snapshot().publication, LocalPublicationState::NotPublished);
         let settlement = opening.wait_settlement().unwrap();
         assert_eq!(settlement.released_count, 1);
         assert!(settlement.cleanup_failures.is_empty());
@@ -3621,10 +3320,7 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let mut opening = filesystem
         .submit_open_walker(
             &manager,
@@ -3645,8 +3341,7 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
             .to_string()
             .contains("Unconfirmed: local walker cleanup task panicked")
     );
-    let observer_error =
-        poll_worker(|cx| Box::pin(observer.wait_closed()).as_mut().poll(cx)).unwrap_err();
+    let observer_error = poll_worker(|cx| Box::pin(observer.wait_closed()).as_mut().poll(cx)).unwrap_err();
     assert_eq!(close_error.to_string(), observer_error.to_string());
     drop(walker);
     drop(fault);
@@ -3664,10 +3359,7 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
     let recovery = settlement.recoveries[0].clone();
     let snapshot = recovery.snapshot();
     assert_eq!(snapshot.resources.len(), 1);
-    assert_eq!(
-        snapshot.resources[0],
-        settlement.cleanup_failures[0].resource_id
-    );
+    assert_eq!(snapshot.resources[0], settlement.cleanup_failures[0].resource_id);
 
     assert!(
         filesystem
@@ -3728,11 +3420,7 @@ fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
         path: PathBuf,
         checked: AtomicBool,
         opening: Mutex<Option<LocalOperation<AsyncLocalDirectoryWalker>>>,
-        result: Mutex<
-            Option<
-                mpsc::SyncSender<Result<(), qubit_local_files::operation::LocalSubmitRejection>>,
-            >,
-        >,
+        result: Mutex<Option<mpsc::SyncSender<Result<(), qubit_local_files::operation::LocalSubmitRejection>>>>,
     }
 
     impl std::task::Wake for OpenWalkerOnWake {
@@ -3752,13 +3440,7 @@ fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
             ) {
                 Ok(opening) => {
                     *self.opening.lock().unwrap() = Some(opening);
-                    self.result
-                        .lock()
-                        .unwrap()
-                        .take()
-                        .unwrap()
-                        .send(Ok(()))
-                        .unwrap();
+                    self.result.lock().unwrap().take().unwrap().send(Ok(())).unwrap();
                 }
                 Err(error) => self
                     .result
@@ -3782,10 +3464,7 @@ fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let writer_path = directory.path().join("writer");
     std::fs::write(&writer_path, b"seed").unwrap();
     let mut writer_opening = filesystem
@@ -3867,10 +3546,7 @@ fn test_settled_walker_reuses_full_byte_budget_after_all_close_paths() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
 
     for close_path in ["explicit", "eof", "cancelled_batch"] {
         let mut opening = filesystem
@@ -3918,9 +3594,7 @@ fn test_settled_walker_reuses_full_byte_budget_after_all_close_paths() {
                 directory.path().to_path_buf(),
                 LocalListOptions::default(),
             )
-            .expect(
-                "the first submission after settlement should reserve both batches of byte quota",
-            );
+            .expect("the first submission after settlement should reserve both batches of byte quota");
         let mut reopened_walker = match reopened.wait_outcome().unwrap() {
             OperationOutcome::Succeeded(walker) => walker,
             _ => panic!("the walker should reopen after {close_path} cleanup"),
@@ -3952,10 +3626,7 @@ fn test_walker_reserves_batch_and_lookahead_from_shared_byte_pool() {
         },
     )
     .unwrap();
-    let filesystem = LocalFileSystem::host()
-        .unwrap()
-        .into_async(executor)
-        .unwrap();
+    let filesystem = LocalFileSystem::host().unwrap().into_async(executor).unwrap();
     let mut first = filesystem
         .submit_open_walker(
             &manager,

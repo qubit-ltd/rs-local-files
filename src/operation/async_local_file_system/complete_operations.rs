@@ -1613,6 +1613,14 @@ fn record_local_effect(
     fact: EffectFact,
     description: &str,
 ) {
+    let mut snapshot: LocalFactSnapshot = observer.snapshot();
+    snapshot.modified_count = snapshot.modified_count.saturating_add(modified_count);
+    snapshot.modified_bytes = snapshot.modified_bytes.saturating_add(modified_bytes);
+    snapshot.modified_range = None;
+    snapshot.range_unknown |= modified_count > 0 || fact == EffectFact::Unknown;
+    snapshot.publication = publication;
+    snapshot.durability = durability;
+    observer.update(snapshot);
     let effect_record_error = scope
         .record_effect(EffectRecord {
             operation_id: scope.id(),
@@ -1621,13 +1629,6 @@ fn record_local_effect(
             description: DiagnosticSummary::new(description),
         })
         .err();
-    let mut snapshot: LocalFactSnapshot = observer.snapshot();
-    snapshot.modified_count = snapshot.modified_count.saturating_add(modified_count);
-    snapshot.modified_bytes = snapshot.modified_bytes.saturating_add(modified_bytes);
-    snapshot.modified_range = None;
-    snapshot.range_unknown |= modified_count > 0 || fact == EffectFact::Unknown;
-    snapshot.publication = publication;
-    snapshot.durability = durability;
     snapshot.effect_record_error = effect_record_error;
     observer.update(snapshot);
 }

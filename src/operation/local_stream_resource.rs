@@ -84,10 +84,7 @@ impl LocalStreamResource {
     ///
     /// Returns an error if this resource has no native installation route or
     /// the worker already owns a native handle.
-    pub(in crate::operation) fn install_native(
-        &self,
-        native: super::LocalNativeStream,
-    ) -> io::Result<()> {
+    pub(in crate::operation) fn install_native(&self, native: super::LocalNativeStream) -> io::Result<()> {
         self.native_writer
             .as_ref()
             .ok_or_else(|| io::Error::other("local stream owner cannot accept a native handle"))?

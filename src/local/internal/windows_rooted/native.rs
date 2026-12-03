@@ -68,8 +68,7 @@ pub(in crate::local::internal) fn nt_open_at(
     disposition: u32,
     options: u32,
 ) -> Result<File> {
-    nt_open_at_with_disposition_info(parent, name, access, disposition, options)
-        .map(|(file, _)| file)
+    nt_open_at_with_disposition_info(parent, name, access, disposition, options).map(|(file, _)| file)
 }
 
 /// Opens or creates one name relative to a retained directory with explicit
@@ -89,15 +88,8 @@ pub(in crate::local::internal) fn nt_open_at_with_share_mode(
     options: u32,
     share_mode: u32,
 ) -> Result<File> {
-    nt_open_at_with_disposition_info_and_share_mode(
-        parent,
-        name,
-        access,
-        disposition,
-        options,
-        share_mode,
-    )
-    .map(|(file, _)| file)
+    nt_open_at_with_disposition_info_and_share_mode(parent, name, access, disposition, options, share_mode)
+        .map(|(file, _)| file)
 }
 
 /// Opens one relative name and retains the native disposition result.
@@ -127,14 +119,7 @@ pub(in crate::local::internal) fn nt_open_at_with_disposition_info(
     disposition: u32,
     options: u32,
 ) -> Result<(File, bool)> {
-    nt_open_at_with_disposition_info_and_share_mode(
-        parent,
-        name,
-        access,
-        disposition,
-        options,
-        ROOTED_SHARE_MODE,
-    )
+    nt_open_at_with_disposition_info_and_share_mode(parent, name, access, disposition, options, ROOTED_SHARE_MODE)
 }
 
 /// Opens one relative name and retains its native disposition result and share
@@ -188,10 +173,7 @@ fn nt_open_at_with_disposition_info_and_share_mode(
             FILE_ATTRIBUTE_NORMAL,
             share_mode,
             disposition,
-            options
-                | FILE_OPEN_FOR_BACKUP_INTENT
-                | FILE_OPEN_REPARSE_POINT
-                | FILE_SYNCHRONOUS_IO_NONALERT,
+            options | FILE_OPEN_FOR_BACKUP_INTENT | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             null(),
             0,
         )

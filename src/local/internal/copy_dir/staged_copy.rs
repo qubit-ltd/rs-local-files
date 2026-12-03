@@ -77,42 +77,18 @@ pub(crate) fn copy_file_with_options(
     budget: &mut CopyBudget,
 ) -> CopyDirResult<()> {
     #[cfg(feature = "test-support")]
-    let target_recreated_as_file =
-        crate::local::take_test_support("copy-file-target-recreated-as-file");
+    let target_recreated_as_file = crate::local::take_test_support("copy-file-target-recreated-as-file");
     #[cfg(feature = "test-support")]
-    if target_recreated_as_file
-        || crate::local::take_test_support("copy-file-target-becomes-directory")
-    {
-        std::fs::remove_file(dst).map_err(|source| {
-            copy_dir_error(
-                LocalCopyDirStage::PrepareDestination,
-                src,
-                dst,
-                stats,
-                source,
-            )
-        })?;
+    if target_recreated_as_file || crate::local::take_test_support("copy-file-target-becomes-directory") {
+        std::fs::remove_file(dst)
+            .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
         #[cfg(feature = "test-support")]
         if target_recreated_as_file {
-            std::fs::write(dst, b"competing entry").map_err(|source| {
-                copy_dir_error(
-                    LocalCopyDirStage::PrepareDestination,
-                    src,
-                    dst,
-                    stats,
-                    source,
-                )
-            })?;
+            std::fs::write(dst, b"competing entry")
+                .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
         }
-        std::fs::create_dir(dst).map_err(|source| {
-            copy_dir_error(
-                LocalCopyDirStage::PrepareDestination,
-                src,
-                dst,
-                stats,
-                source,
-            )
-        })?;
+        std::fs::create_dir(dst)
+            .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
     }
     let destination_metadata_result = destination_metadata_if_exists(dst, budget);
     #[cfg(test)]
@@ -134,15 +110,9 @@ pub(crate) fn copy_file_with_options(
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyFileSourceAliasMetadata,
         );
-        budget.check_deadline().map_err(|source| {
-            copy_dir_error(
-                LocalCopyDirStage::PrepareDestination,
-                src,
-                dst,
-                stats,
-                source,
-            )
-        })?;
+        budget
+            .check_deadline()
+            .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
         let source_metadata = with_copy_context(
             source_metadata_result,
             LocalCopyDirStage::PrepareDestination,
@@ -197,22 +167,14 @@ pub(crate) fn copy_file_with_options(
                         stats,
                         std::io::Error::new(
                             std::io::ErrorKind::AlreadyExists,
-                            format!(
-                                "destination type conflicts with source file: {}",
-                                dst.display(),
-                            ),
+                            format!("destination type conflicts with source file: {}", dst.display(),),
                         ),
                     ));
                 }
             }
         }
         Some(_) => {
-            if existing_file_destination_should_be_skipped(
-                src,
-                dst,
-                options.conflict_policy(),
-                stats,
-            )? {
+            if existing_file_destination_should_be_skipped(src, dst, options.conflict_policy(), stats)? {
                 return with_copy_context(
                     record_skipped_file(stats),
                     LocalCopyDirStage::UpdateStatistics,
@@ -225,9 +187,7 @@ pub(crate) fn copy_file_with_options(
         }
         None => false,
     };
-    if destination_directory_requires_removal
-        && options.atomicity() == crate::LocalAtomicityRequirement::Required
-    {
+    if destination_directory_requires_removal && options.atomicity() == crate::LocalAtomicityRequirement::Required {
         return Err(copy_dir_error(
             LocalCopyDirStage::PrepareDestination,
             src,
@@ -418,8 +378,7 @@ fn windows_entry_identity(path: &Path) -> std::io::Result<(u32, u64)> {
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) } == 0 {
         return Err(std::io::Error::last_os_error());
     }
-    let file_index =
-        (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
+    let file_index = (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
     Ok((information.dwVolumeSerialNumber, file_index))
 }
 
@@ -454,15 +413,9 @@ pub(crate) fn copy_symlink_with_options(
     stats: &mut LocalCopyDirStats,
     budget: &CopyBudget,
 ) -> CopyDirResult<()> {
-    budget.check_deadline().map_err(|source| {
-        copy_dir_error(
-            LocalCopyDirStage::PublishSymlinkUnchanged,
-            src,
-            dst,
-            stats,
-            source,
-        )
-    })?;
+    budget
+        .check_deadline()
+        .map_err(|source| copy_dir_error(LocalCopyDirStage::PublishSymlinkUnchanged, src, dst, stats, source))?;
     let destination_metadata_result = destination_metadata_if_exists(dst, budget);
     let destination_metadata = with_copy_context(
         destination_metadata_result,
@@ -477,15 +430,9 @@ pub(crate) fn copy_symlink_with_options(
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopySymlinkSourceAliasMetadata,
         );
-        budget.check_deadline().map_err(|source| {
-            copy_dir_error(
-                LocalCopyDirStage::PrepareDestination,
-                src,
-                dst,
-                stats,
-                source,
-            )
-        })?;
+        budget
+            .check_deadline()
+            .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
         let source_metadata = with_copy_context(
             source_metadata_result,
             LocalCopyDirStage::PrepareDestination,
@@ -541,29 +488,17 @@ pub(crate) fn copy_symlink_with_options(
     crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostTreeSymlinkTargetRead,
     );
-    budget.check_deadline().map_err(|source| {
-        copy_dir_error(
-            LocalCopyDirStage::PublishSymlinkUnchanged,
-            src,
-            dst,
-            stats,
-            source,
-        )
-    })?;
-    let link_target = with_copy_context(
-        link_target_result,
-        LocalCopyDirStage::CopyFileContents,
-        src,
-        dst,
-        stats,
-    )?;
+    budget
+        .check_deadline()
+        .map_err(|source| copy_dir_error(LocalCopyDirStage::PublishSymlinkUnchanged, src, dst, stats, source))?;
+    let link_target = with_copy_context(link_target_result, LocalCopyDirStage::CopyFileContents, src, dst, stats)?;
     #[cfg(windows)]
     let source_is_directory_result =
         std::fs::symlink_metadata(src).map(|metadata| metadata.file_type().is_symlink_dir());
     #[cfg(windows)]
-    budget.check_deadline().map_err(|source| {
-        copy_dir_error(LocalCopyDirStage::CopyFileContents, src, dst, stats, source)
-    })?;
+    budget
+        .check_deadline()
+        .map_err(|source| copy_dir_error(LocalCopyDirStage::CopyFileContents, src, dst, stats, source))?;
     #[cfg(windows)]
     let source_is_directory = with_copy_context(
         source_is_directory_result,
@@ -578,43 +513,28 @@ pub(crate) fn copy_symlink_with_options(
     crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostSymlinkKindInspected,
     );
-    budget.check_deadline().map_err(|source| {
-        copy_dir_error(
-            LocalCopyDirStage::PublishSymlinkUnchanged,
-            src,
-            dst,
-            stats,
-            source,
-        )
-    })?;
+    budget
+        .check_deadline()
+        .map_err(|source| copy_dir_error(LocalCopyDirStage::PublishSymlinkUnchanged, src, dst, stats, source))?;
     let mut destination_removed = false;
     if action == CopyDestinationAction::Replace {
         let (delete_options, started_at) = budget.deletion_options();
         let removal = match destination_metadata.as_ref() {
-            Some(metadata) if is_real_directory(metadata) => {
-                remove_destination_directory_if_unchanged(
-                    dst,
-                    &delete_options,
-                    options.symlink_policy(),
-                    started_at,
-                    budget,
-                )
-            }
+            Some(metadata) if is_real_directory(metadata) => remove_destination_directory_if_unchanged(
+                dst,
+                &delete_options,
+                options.symlink_policy(),
+                started_at,
+                budget,
+            ),
             #[cfg(windows)]
             Some(metadata) if metadata.file_type().is_symlink_dir() => {
-                crate::local::internal::file_move::remove_directory_symlink(dst)
-                    .map_err(|error| (error, None))
+                crate::local::internal::file_move::remove_directory_symlink(dst).map_err(|error| (error, None))
             }
             _ => std::fs::remove_file(dst).map_err(|error| (error, None)),
         };
         removal.map_err(|(source, state)| {
-            let error = copy_dir_error(
-                LocalCopyDirStage::PrepareDestination,
-                src,
-                dst,
-                stats,
-                source,
-            );
+            let error = copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source);
             if let Some(state) = state {
                 error.with_failure_state(state)
             } else {
@@ -730,14 +650,10 @@ mod symlink_source_read_tests {
             .with_deadline(std::time::Duration::ZERO);
         let budget = CopyBudget::new(options);
         let mut stats = LocalCopyDirStats::default();
-        let failure =
-            copy_symlink_with_options(&source, &destination, options, &mut stats, &budget)
-                .expect_err("deadline must stop the link copy before destination inspection");
+        let failure = copy_symlink_with_options(&source, &destination, options, &mut stats, &budget)
+            .expect_err("deadline must stop the link copy before destination inspection");
         assert_eq!(failure.stage(), LocalCopyDirStage::PublishSymlinkUnchanged);
-        assert_eq!(
-            std::fs::read(&destination).expect("preserved destination"),
-            b"existing"
-        );
+        assert_eq!(std::fs::read(&destination).expect("preserved destination"), b"existing");
         assert_eq!(
             std::fs::read_link(&source).expect("preserved link"),
             std::path::Path::new("stored-target")
@@ -755,11 +671,9 @@ mod symlink_source_read_tests {
             .with_type_conflict(LocalCopyTypeConflictPolicy::Replace);
 
         for directory_destination in [false, true] {
-            let destination = fixture.path().join(if directory_destination {
-                "old-dir"
-            } else {
-                "old-file"
-            });
+            let destination = fixture
+                .path()
+                .join(if directory_destination { "old-dir" } else { "old-file" });
             if directory_destination {
                 std::fs::create_dir(&destination).expect("old destination directory");
                 std::fs::write(destination.join("old"), b"old child").expect("old child");
@@ -769,9 +683,8 @@ mod symlink_source_read_tests {
             let mut stats = LocalCopyDirStats::default();
             let before = stats;
             let budget = CopyBudget::new(options);
-            let failure =
-                copy_symlink_with_options(&source, &destination, options, &mut stats, &budget)
-                    .expect_err("ordinary source is not a link");
+            let failure = copy_symlink_with_options(&source, &destination, options, &mut stats, &budget)
+                .expect_err("ordinary source is not a link");
 
             assert_eq!(LocalCopyDirStage::CopyFileContents, failure.stage());
             assert_eq!(before, stats);
@@ -785,9 +698,7 @@ mod symlink_source_read_tests {
             } else {
                 assert_eq!(
                     b"old",
-                    std::fs::read(&destination)
-                        .expect("old file retained")
-                        .as_slice()
+                    std::fs::read(&destination).expect("old file retained").as_slice()
                 );
             }
         }
@@ -806,14 +717,8 @@ mod symlink_source_read_tests {
             let budget = CopyBudget::new(options);
             match expected_stage {
                 Some(stage) => {
-                    let failure = copy_symlink_with_options(
-                        &source,
-                        &destination,
-                        options,
-                        &mut stats,
-                        &budget,
-                    )
-                    .expect_err("Fail policy rejects existing destination");
+                    let failure = copy_symlink_with_options(&source, &destination, options, &mut stats, &budget)
+                        .expect_err("Fail policy rejects existing destination");
                     assert_eq!(stage, failure.stage());
                     assert_eq!(0, stats.skipped());
                 }
@@ -825,9 +730,7 @@ mod symlink_source_read_tests {
             }
             assert_eq!(
                 b"old",
-                std::fs::read(&destination)
-                    .expect("destination retained")
-                    .as_slice()
+                std::fs::read(&destination).expect("destination retained").as_slice()
             );
         }
     }
@@ -858,9 +761,8 @@ mod destination_identity_failure_tests {
         let options = LocalCopyDirOptions::new().with_deadline(std::time::Duration::from_secs(60));
         let mut budget = CopyBudget::new(options);
         let mut stats = LocalCopyDirStats::default();
-        let _clock = observations::DeadlineClockGuard::expire_at(
-            DeadlineBoundary::HostCopyFileDestinationMetadataInspected,
-        );
+        let _clock =
+            observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopyFileDestinationMetadataInspected);
 
         let error = copy_file_with_options(&source, &target, options, &mut stats, &mut budget)
             .expect_err("deadline must be checked after inspecting the existing destination");
@@ -883,22 +785,12 @@ mod destination_identity_failure_tests {
 
         let failure = LocalFileSystem::host()
             .expect("host filesystem")
-            .copy_with_options(
-                &source,
-                &target,
-                &LocalCopyOptions::new().with_tree_source(),
-            )
+            .copy_with_options(&source, &target, &LocalCopyOptions::new().with_tree_source())
             .expect_err("destination identity probe failure must propagate");
 
         assert!(fault.fired());
-        assert_eq!(
-            Some(source.join("item").as_path()),
-            failure.failed_source_path()
-        );
-        assert_eq!(
-            Some(target.join("item").as_path()),
-            failure.failed_target_path()
-        );
+        assert_eq!(Some(source.join("item").as_path()), failure.failed_source_path());
+        assert_eq!(Some(target.join("item").as_path()), failure.failed_target_path());
         assert_eq!(std::io::ErrorKind::Other, failure.error().io_error_kind());
         assert!(
             failure
@@ -906,10 +798,7 @@ mod destination_identity_failure_tests {
                 .to_string()
                 .contains("injected native I/O contract failure")
         );
-        assert_eq!(
-            b"existing",
-            std::fs::read(target.join("item")).unwrap().as_slice()
-        );
+        assert_eq!(b"existing", std::fs::read(target.join("item")).unwrap().as_slice());
     }
 }
 
@@ -925,11 +814,7 @@ mod destination_identity_failure_tests {
 ///
 /// Returns a native link-creation error, or `Unsupported` on platforms that do
 /// not expose symbolic links.
-fn create_symlink_entry(
-    link_target: &Path,
-    source_is_directory: bool,
-    target: &Path,
-) -> std::io::Result<()> {
+fn create_symlink_entry(link_target: &Path, source_is_directory: bool, target: &Path) -> std::io::Result<()> {
     #[cfg(not(windows))]
     let _ = source_is_directory;
     #[cfg(unix)]
@@ -1006,20 +891,19 @@ fn stage_copy_file(
         stats,
     )?;
     let mut staged_file = StagedFile::new(temp_path, temp_file);
-    let opened_source =
-        match OpenedCopySource::open(src, options.symlink_policy(), options.open_retry_timeout()) {
-            Ok(source) => source,
-            Err(source) => {
-                return Err(copy_dir_error_with_staging(
-                    LocalCopyDirStage::CopyFileContents,
-                    src,
-                    dst,
-                    stats,
-                    source,
-                    &mut staged_file,
-                ));
-            }
-        };
+    let opened_source = match OpenedCopySource::open(src, options.symlink_policy(), options.open_retry_timeout()) {
+        Ok(source) => source,
+        Err(source) => {
+            return Err(copy_dir_error_with_staging(
+                LocalCopyDirStage::CopyFileContents,
+                src,
+                dst,
+                stats,
+                source,
+                &mut staged_file,
+            ));
+        }
+    };
     let (mut source_file, source_metadata) = opened_source.into_parts();
     let copied = copy_into_staging(src, dst, stats, &mut source_file, &mut staged_file, budget)?;
     #[cfg(test)]
@@ -1136,13 +1020,9 @@ fn commit_staged_copy_file(
         // Stage source bytes before deleting a conflicting directory. The
         // second type check ensures a racing file is left for file policy.
         let (delete_options, started_at) = budget.deletion_options();
-        if let Err((source, state)) = remove_destination_directory_if_unchanged(
-            dst,
-            &delete_options,
-            options.symlink_policy,
-            started_at,
-            budget,
-        ) {
+        if let Err((source, state)) =
+            remove_destination_directory_if_unchanged(dst, &delete_options, options.symlink_policy, started_at, budget)
+        {
             let error = copy_dir_error_with_staging(
                 LocalCopyDirStage::PrepareDestination,
                 src,
@@ -1164,19 +1044,12 @@ fn commit_staged_copy_file(
         crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyAfterConflictRemoval,
     );
     if let Err(source) = budget.check_deadline() {
-        let mut error = copy_dir_error_with_staging(
-            LocalCopyDirStage::CommitFile,
-            src,
-            dst,
-            stats,
-            source,
-            &mut staged_file,
-        );
+        let mut error =
+            copy_dir_error_with_staging(LocalCopyDirStage::CommitFile, src, dst, stats, source, &mut staged_file);
         if options.remove_destination_directory {
             error = error.with_failure_state(crate::LocalCopyFailureState::PartiallyPublished);
         } else {
-            error =
-                error.with_atomic_destination_state(crate::LocalAtomicDestinationState::Unchanged);
+            error = error.with_atomic_destination_state(crate::LocalAtomicDestinationState::Unchanged);
         }
         return Err(error);
     }
@@ -1192,20 +1065,13 @@ fn commit_staged_copy_file(
             staged_file.disarm();
             Ok(true)
         }
-        Err(error)
-            if options.conflict == LocalCopyConflictPolicy::Skip
-                && error.kind() == ErrorKind::AlreadyExists =>
-        {
+        Err(error) if options.conflict == LocalCopyConflictPolicy::Skip && error.kind() == ErrorKind::AlreadyExists => {
             let temporary_path = staged_file.path().to_path_buf();
             if let Err(source) = staged_file.cleanup() {
-                return Err(copy_dir_error(
-                    LocalCopyDirStage::CleanupTemporaryFile,
-                    src,
-                    dst,
-                    stats,
-                    source,
-                )
-                .with_staging_context(temporary_path, None));
+                return Err(
+                    copy_dir_error(LocalCopyDirStage::CleanupTemporaryFile, src, dst, stats, source)
+                        .with_staging_context(temporary_path, None),
+                );
             }
             Ok(false)
         }
@@ -1244,9 +1110,8 @@ mod error_contract_tests {
         let options = LocalCopyDirOptions::new().with_conflict(LocalCopyConflictPolicy::Skip);
         let stats = LocalCopyDirStats::default();
         let mut budget = CopyBudget::new(options);
-        let (staged, copied, _) =
-            stage_copy_file(&source, &destination, options, &stats, &mut budget)
-                .expect("source staged before competing actor");
+        let (staged, copied, _) = stage_copy_file(&source, &destination, options, &stats, &mut budget)
+            .expect("source staged before competing actor");
         assert_eq!(copied, 9);
         let staging_path = staged.path().to_path_buf();
         std::fs::write(&destination, b"winner").expect("racing publisher");
@@ -1265,10 +1130,7 @@ mod error_contract_tests {
         .expect("racing winner skipped");
         assert!(!committed);
         assert!(!staging_path.exists());
-        assert_eq!(
-            std::fs::read(destination).expect("winner intact"),
-            b"winner"
-        );
+        assert_eq!(std::fs::read(destination).expect("winner intact"), b"winner");
         assert_eq!(std::fs::read(source).expect("source intact"), b"candidate");
     }
 
@@ -1284,9 +1146,8 @@ mod error_contract_tests {
         let options = LocalCopyDirOptions::new();
         let stats = LocalCopyDirStats::default();
         let mut staging_budget = CopyBudget::new(options);
-        let (staged, _, _) =
-            stage_copy_file(&source, &destination, options, &stats, &mut staging_budget)
-                .expect("source staged before deadline");
+        let (staged, _, _) = stage_copy_file(&source, &destination, options, &stats, &mut staging_budget)
+            .expect("source staged before deadline");
         let staging_path = staged.path().to_path_buf();
         let expired = CopyBudget::new(options.with_deadline(std::time::Duration::ZERO));
         let error = commit_staged_copy_file(
@@ -1306,10 +1167,7 @@ mod error_contract_tests {
         assert_eq!(error.error().kind(), ErrorKind::TimedOut);
         assert_eq!(error.source_path(), source);
         assert_eq!(error.destination_path(), destination);
-        assert_eq!(
-            std::fs::read(destination.join("kept")).expect("tree preserved"),
-            b"old"
-        );
+        assert_eq!(std::fs::read(destination.join("kept")).expect("tree preserved"), b"old");
         assert!(!staging_path.exists());
     }
 }

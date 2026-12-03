@@ -91,13 +91,9 @@ fn test_non_directory_race_enabled() -> bool {
 /// # Errors
 ///
 /// Returns metadata errors other than `NotFound`.
-pub(super) fn removable_non_directory_metadata(
-    result: Result<fs::Metadata>,
-) -> Result<Option<fs::Metadata>> {
+pub(super) fn removable_non_directory_metadata(result: Result<fs::Metadata>) -> Result<Option<fs::Metadata>> {
     match result {
-        Ok(metadata) if is_real_directory(&metadata) || test_removal_directory_race_enabled() => {
-            Ok(None)
-        }
+        Ok(metadata) if is_real_directory(&metadata) || test_removal_directory_race_enabled() => Ok(None),
         Ok(metadata) => Ok(Some(metadata)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),

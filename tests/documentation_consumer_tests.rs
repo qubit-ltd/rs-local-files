@@ -98,13 +98,33 @@ fn test_documented_writer_and_walker_open_failures_keep_typed_errors_and_settlem
         let walker = extract_marked(guide, ASYNC_WALKER_FAILURE_START, ASYNC_WALKER_FAILURE_END, language);
 
         for (name, example, _resource) in [("writer", writer, "writer"), ("walker", walker, "walker")] {
-            assert!(example.contains("OperationOutcome::Failed(error)"), "{language} {name} keeps the typed application error");
-            for variant in ["ChildFailed(failure)", "Panicked(panic)", "Stopped(report)", "ExecutionFailed(failure)"] {
-                assert!(example.contains(&format!("OperationOutcome::{variant}")), "{language} {name} handles {variant}");
+            assert!(
+                example.contains("OperationOutcome::Failed(error)"),
+                "{language} {name} keeps the typed application error"
+            );
+            for variant in [
+                "ChildFailed(failure)",
+                "Panicked(panic)",
+                "Stopped(report)",
+                "ExecutionFailed(failure)",
+            ] {
+                assert!(
+                    example.contains(&format!("OperationOutcome::{variant}")),
+                    "{language} {name} handles {variant}"
+                );
             }
-            assert!(example.contains("let settlement = opening.wait_settlement().await"), "{language} {name} uses the shared settlement path");
-            assert!(example.contains("settlement.recoveries.to_vec()"), "{language} {name} returns recovery handles in the report");
-            assert!(example.contains("AsyncOpenReport { outcome, close"), "{language} {name} returns typed outcome and close result together");
+            assert!(
+                example.contains("let settlement = opening.wait_settlement().await"),
+                "{language} {name} uses the shared settlement path"
+            );
+            assert!(
+                example.contains("settlement.recoveries.to_vec()"),
+                "{language} {name} returns recovery handles in the report"
+            );
+            assert!(
+                example.contains("AsyncOpenReport { outcome, close"),
+                "{language} {name} returns typed outcome and close result together"
+            );
         }
     }
 }

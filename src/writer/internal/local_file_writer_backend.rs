@@ -77,28 +77,20 @@ impl LocalFileWriterBackend {
         observer: Option<&LocalCommitSyncObserver>,
     ) -> Result<LocalCommitSyncOutcome, LocalStagedCommitError> {
         match self {
-            Self::Staged(writer) => {
-                writer
-                    .commit_recoverable_with_sync(observer)
-                    .map_err(|commit_error| {
-                        let (error, retained) = commit_error.into_parts();
-                        LocalStagedCommitError {
-                            error,
-                            backend: retained.map(Self::Staged).map(Box::new),
-                        }
-                    })
-            }
-            Self::Rooted(writer) => {
-                writer
-                    .commit_recoverable_with_sync(observer)
-                    .map_err(|commit_error| {
-                        let (error, retained) = commit_error.into_parts();
-                        LocalStagedCommitError {
-                            error,
-                            backend: retained.map(Self::Rooted).map(Box::new),
-                        }
-                    })
-            }
+            Self::Staged(writer) => writer.commit_recoverable_with_sync(observer).map_err(|commit_error| {
+                let (error, retained) = commit_error.into_parts();
+                LocalStagedCommitError {
+                    error,
+                    backend: retained.map(Self::Staged).map(Box::new),
+                }
+            }),
+            Self::Rooted(writer) => writer.commit_recoverable_with_sync(observer).map_err(|commit_error| {
+                let (error, retained) = commit_error.into_parts();
+                LocalStagedCommitError {
+                    error,
+                    backend: retained.map(Self::Rooted).map(Box::new),
+                }
+            }),
             Self::Append(_) => {
                 unreachable!("direct append does not support staged commit")
             }

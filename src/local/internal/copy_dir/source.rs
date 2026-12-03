@@ -121,11 +121,7 @@ pub(super) fn is_real_directory(metadata: &fs::Metadata) -> bool {
 /// # Errors
 ///
 /// Returns `InvalidInput` when the source and destination directories overlap.
-fn reject_destination_overlap(
-    src: &Path,
-    canonical_source: &Path,
-    destination: &Path,
-) -> Result<()> {
+fn reject_destination_overlap(src: &Path, canonical_source: &Path, destination: &Path) -> Result<()> {
     if destination.starts_with(canonical_source) || canonical_source.starts_with(destination) {
         return Err(Error::new(
             ErrorKind::InvalidInput,
@@ -156,25 +152,16 @@ mod error_contract_tests {
         fs::write(&file, b"source").expect("file");
         let outside = fixture.path().join("outside");
         let budget = CopyBudget::new(crate::LocalCopyDirOptions::default());
-        let error =
-            inspect_copy_source_directory(&file, LocalSymlinkPolicy::Reject, &outside, &budget)
-                .expect_err("file is not a directory");
+        let error = inspect_copy_source_directory(&file, LocalSymlinkPolicy::Reject, &outside, &budget)
+            .expect_err("file is not a directory");
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
         let canonical = fs::canonicalize(fixture.path()).expect("canonical fixture");
         for destination in [canonical.clone(), canonical.join("child")] {
-            let error = inspect_copy_source_directory(
-                fixture.path(),
-                LocalSymlinkPolicy::Reject,
-                &destination,
-                &budget,
-            )
-            .expect_err("source may not contain destination");
+            let error =
+                inspect_copy_source_directory(fixture.path(), LocalSymlinkPolicy::Reject, &destination, &budget)
+                    .expect_err("source may not contain destination");
             assert_eq!(error.kind(), ErrorKind::InvalidInput);
-            assert!(
-                error
-                    .to_string()
-                    .contains("destination must not be inside source")
-            );
+            assert!(error.to_string().contains("destination must not be inside source"));
         }
     }
 
@@ -184,12 +171,10 @@ mod error_contract_tests {
         let link = fixture.path().join("link");
         std::os::unix::fs::symlink("missing", &link).expect("dangling link");
         let budget = CopyBudget::new(crate::LocalCopyDirOptions::default());
-        let rejected = metadata_for_copy_source(&link, LocalSymlinkPolicy::Reject, &budget)
-            .expect_err("link rejected");
+        let rejected = metadata_for_copy_source(&link, LocalSymlinkPolicy::Reject, &budget).expect_err("link rejected");
         assert_eq!(rejected.kind(), ErrorKind::Unsupported);
-        let followed =
-            metadata_for_copy_source(&link, LocalSymlinkPolicy::FollowAcrossScope, &budget)
-                .expect_err("dangling target missing");
+        let followed = metadata_for_copy_source(&link, LocalSymlinkPolicy::FollowAcrossScope, &budget)
+            .expect_err("dangling target missing");
         assert_eq!(followed.kind(), ErrorKind::NotFound);
     }
 }

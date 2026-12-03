@@ -142,6 +142,10 @@ impl LocalAtomicWriteError {
     /// The fact is supplied by the creation operation itself and is retained
     /// alongside the destination and publication diagnostics.
     ///
+    /// # Parameters
+    ///
+    /// * `created` indicates whether this attempt created a parent directory.
+    ///
     /// # Returns
     ///
     /// This error with the supplied parent-creation fact recorded.
@@ -271,10 +275,7 @@ impl Display for LocalAtomicWriteError {
                 write!(formatter, "; staging cleanup also failed: {cleanup_error}",)
             }
             (None, Some(parent_sync_error)) => {
-                write!(
-                    formatter,
-                    "; parent synchronization also failed: {parent_sync_error}",
-                )
+                write!(formatter, "; parent synchronization also failed: {parent_sync_error}",)
             }
             (None, None) => Ok(()),
         }

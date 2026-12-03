@@ -122,8 +122,7 @@ fn test_fault_plan_is_one_shot_and_nested_guards_restore_the_parent_plan() {
     check(NativeIoPoint::CloneAuthority).expect("first parent operation should succeed");
     {
         let inner = NativeIoFaultGuard::fail_on(NativeIoPoint::Observation, 1);
-        check(NativeIoPoint::CloneAuthority)
-            .expect("other operation should not consume the child plan");
+        check(NativeIoPoint::CloneAuthority).expect("other operation should not consume the child plan");
         assert!(check(NativeIoPoint::Observation).is_err());
         assert!(inner.fired());
         check(NativeIoPoint::Observation).expect("a fault should fire only once");
@@ -131,6 +130,5 @@ fn test_fault_plan_is_one_shot_and_nested_guards_restore_the_parent_plan() {
     assert!(check(NativeIoPoint::CloneAuthority).is_err());
     assert!(outer.fired());
     drop(outer);
-    check(NativeIoPoint::CloneAuthority)
-        .expect("dropping the guard should restore normal native I/O");
+    check(NativeIoPoint::CloneAuthority).expect("dropping the guard should restore normal native I/O");
 }

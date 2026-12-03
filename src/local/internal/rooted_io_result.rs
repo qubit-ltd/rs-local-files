@@ -37,18 +37,11 @@ use super::rooted_file_io::rooted_type_error;
 /// # Errors
 ///
 /// Returns a path-contextualized native error for failures other than `EEXIST`.
-pub(super) fn normalize_mkdirat_result(
-    result: libc::c_int,
-    diagnostic_path: &Path,
-) -> Result<bool> {
+pub(super) fn normalize_mkdirat_result(result: libc::c_int, diagnostic_path: &Path) -> Result<bool> {
     if result == -1 {
         let error = Error::last_os_error();
         if error.kind() != ErrorKind::AlreadyExists {
-            return Err(add_path_context(
-                error,
-                "create rooted directory",
-                diagnostic_path,
-            ));
+            return Err(add_path_context(error, "create rooted directory", diagnostic_path));
         }
         return Ok(false);
     }
@@ -81,11 +74,7 @@ pub(super) fn missing_rooted_entry(error: Error, diagnostic_path: &Path) -> Resu
     if error.kind() == ErrorKind::NotFound {
         Ok(())
     } else {
-        Err(add_path_context(
-            error,
-            "inspect rooted file entry",
-            diagnostic_path,
-        ))
+        Err(add_path_context(error, "inspect rooted file entry", diagnostic_path))
     }
 }
 

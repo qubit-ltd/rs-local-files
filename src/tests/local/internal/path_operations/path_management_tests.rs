@@ -25,9 +25,26 @@ use crate::local::canonicalize_existing_prefix;
 use crate::local::clean_dir_path;
 use crate::local::ensure_parent_path;
 use crate::local::ensure_parent_path_with_sync_dirs;
+#[cfg(unix)]
+use crate::local::internal::RootedParentCreationError;
 use crate::local::internal::ensure_parent_path_with_budget;
 use crate::local::remove_any_path;
 use crate::tests::rooted::support::resolution_observation_tests::DeadlineClockGuard;
+
+/// Verifies partial rooted parent creation retains the native error source and
+/// its display text while remaining detectable through an I/O error wrapper.
+#[cfg(unix)]
+#[test]
+fn test_rooted_parent_creation_error_preserves_source_and_display() {
+    let error = RootedParentCreationError::wrap(Error::new(ErrorKind::PermissionDenied, "native failure"));
+    let marker = error.get_ref().expect("wrapped error should retain the marker");
+    let source = marker.source().expect("marker should retain its native source");
+
+    assert_eq!("native failure", error.to_string());
+    assert_eq!(ErrorKind::PermissionDenied, error.kind());
+    assert_eq!("native failure", source.to_string());
+    assert!(RootedParentCreationError::contains(&error));
+}
 
 /// Verifies lexical absolute paths are preserved and existing prefixes are
 /// canonicalized without requiring the missing tail to exist.
@@ -75,13 +92,16 @@ fn test_ensure_parent_path_reports_created_sync_directories() {
             .is_empty(),
     );
     ensure_parent_path(Path::new("payload")).expect("a leaf-only path has no parent to create");
+    let direct_parent = directory.path().join("direct-parent").join("payload");
+    ensure_parent_path(&direct_parent).expect("a missing parent directory should be created");
+    assert!(direct_parent.parent().expect("parent should be present").is_dir());
 }
 
-/// Verifies deadline expiry at either parent-preflight checkpoint reports no
-/// created progress and leaves the native namespace unchanged.
+/// Verifies deadline expiry during parent preparation reports no created
+/// progress and leaves the native namespace unchanged.
 #[test]
 fn test_parent_path_budget_expiry_during_component_preflight_reports_no_progress() {
-    for allowed_checks in [0, 1] {
+    for allowed_checks in [0, 1, 6] {
         let directory = tempdir().expect("temporary directory should be created");
         let first = directory.path().join("first");
         let second = first.join("second");
