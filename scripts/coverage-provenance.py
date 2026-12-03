@@ -200,6 +200,81 @@ def _source_difference(before: dict[str, Any], after: dict[str, Any]) -> list[st
     return changes
 
 
+def capture_path_dependency_inputs(root: Path, facts: dict[str, Any]) -> list[dict[str, str]]:
+    """Fingerprint resolved local packages reachable from the selected coverage packages."""
+    metadata_command = ["cargo", "metadata", "--format-version", "1"]
+    features = facts["features"]
+    if features == ["all-features"]:
+        metadata_command.append("--all-features")
+    elif features:
+        metadata_command.extend(["--features", ",".join(features)])
+    if facts["locked"]:
+        metadata_command.append("--locked")
+    target = facts["target"]
+    if target:
+        metadata_command.extend(["--filter-platform", target])
+    metadata_command.extend(["--manifest-path", facts["manifest_path"]])
+    metadata_env = os.environ.copy()
+    metadata_env["RUSTUP_TOOLCHAIN"] = facts["toolchain"]
+    if target:
+        metadata_env["CARGO_BUILD_TARGET"] = target
+    result = run(metadata_command, cwd=root, env=metadata_env)
+    if result.returncode:
+        raise RuntimeError("cargo metadata failed while capturing local dependency inputs")
+    try:
+        metadata = json.loads(result.stdout)
+        packages = {package["id"]: package for package in metadata["packages"]}
+        nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+        reachable: set[str] = set()
+        pending = list(facts["package_ids"])
+        while pending:
+            package_id = pending.pop()
+            if package_id in reachable:
+                continue
+            reachable.add(package_id)
+            node = nodes.get(package_id)
+            if node is None:
+                raise RuntimeError("cargo metadata omitted a resolved package node")
+            pending.extend(dependency["pkg"] for dependency in node["deps"])
+        output = []
+        for package_id in sorted(reachable):
+            package = packages[package_id]
+            if package.get("source") is not None:
+                continue
+            directory = Path(package["manifest_path"]).resolve().parent
+            repository_result = run(["git", "rev-parse", "--show-toplevel"], cwd=directory)
+            head_result = run(["git", "rev-parse", "HEAD"], cwd=directory)
+            tracked_manifest = run(["git", "ls-files", "--error-unmatch", "--", "Cargo.toml"], cwd=directory)
+            if repository_result.returncode or head_result.returncode or tracked_manifest.returncode:
+                raise RuntimeError(f"cannot prove source repository for local package {package['name']!r}")
+            repository = Path(repository_result.stdout.strip()).resolve()
+            digest = hashlib.sha256()
+            for path in sorted(directory.rglob("*"), key=lambda item: os.fsencode(item.relative_to(directory))):
+                relative = path.relative_to(directory)
+                if any(part in {".git", "target"} for part in relative.parts):
+                    continue
+                if path.is_file():
+                    encoded = relative.as_posix().encode("utf-8", errors="surrogateescape")
+                    digest.update(len(encoded).to_bytes(8, "big"))
+                    digest.update(encoded)
+                    digest.update(hashlib.sha256(path.read_bytes()).digest())
+            output.append({"id": package_id, "name": package["name"], "path": str(directory),
+                           "repository": str(repository), "head": head_result.stdout.strip(),
+                           "source_sha256": digest.hexdigest()})
+        return output
+    except (KeyError, TypeError, json.JSONDecodeError, OSError) as error:
+        raise RuntimeError(f"could not capture resolved local package sources: {error}") from error
+
+
+def add_path_inputs(source: dict[str, Any], inputs: list[dict[str, str]]) -> dict[str, Any]:
+    source = dict(source)
+    source["path_dependencies"] = inputs
+    source["fingerprint_sha256"] = hashlib.sha256(
+        (source["fingerprint_sha256"] + json.dumps(inputs, sort_keys=True, separators=(",", ":"))).encode()
+    ).hexdigest()
+    return source
+
+
 def run(command: list[str], *, cwd: Path, env: dict[str, str] | None = None,
         capture: bool = True) -> subprocess.CompletedProcess[str]:
     return subprocess.run(command, cwd=cwd, env=env, text=True, check=False,
@@ -614,7 +689,7 @@ def git_info(root: Path) -> dict[str, Any]:
     return {"head": head, "dirty": bool(status)}
 
 
-def load_configuration(root: Path, *, test_mode: bool,
+def load_configuration(root: Path, *, test_mode: bool, build_toolchain: str,
                        coverage_args: list[str] | None = None) -> tuple[dict[str, Any], dict[str, str | None]]:
     config_path = root / ".infra/coverage/coverage.json"
     if config_path.exists():
@@ -667,9 +742,16 @@ def load_configuration(root: Path, *, test_mode: bool,
         selected_packages: list[str] = []
         unselected_packages: list[str] = []
         selected_report_packages: list[str] = []
+        selected_package_ids: list[str] = []
     else:
-        metadata_result = run(["cargo", "metadata", "--no-deps", "--format-version", "1",
-                               "--manifest-path", str(root / "Cargo.toml")], cwd=root)
+        metadata_command = ["cargo", "metadata", "--format-version", "1", "--all-features", "--locked"]
+        target = os.environ.get("CARGO_BUILD_TARGET")
+        if target:
+            metadata_command.extend(["--filter-platform", target])
+        metadata_command.extend(["--manifest-path", str(root / "Cargo.toml")])
+        metadata_env = os.environ.copy()
+        metadata_env["RUSTUP_TOOLCHAIN"] = build_toolchain
+        metadata_result = run(metadata_command, cwd=root, env=metadata_env)
         if metadata_result.returncode:
             raise RuntimeError("cargo metadata failed while resolving effective coverage packages")
         try:
@@ -689,6 +771,8 @@ def load_configuration(root: Path, *, test_mode: bool,
                 raise RuntimeError("coverage config excludes an unknown workspace package")
             selected_packages = sorted(package["name"] for package in packages
                                        if is_selected(package) and package["name"] not in excluded)
+            selected_package_ids = [package["id"] for package in packages
+                                    if is_selected(package) and package["name"] not in excluded]
             unselected_packages = sorted(package_names - set(selected_packages))
             if any(name not in package_names for name in report_excluded):
                 raise RuntimeError("report config excludes an unknown workspace package")
@@ -717,6 +801,14 @@ def load_configuration(root: Path, *, test_mode: bool,
                            "coverage-badge.json", "ci-summary.json", "target/llvm-cov/cobertura.xml",
                            "target/llvm-cov/html/"],
         "selected_packages": selected_packages,
+        "_collection_facts": {
+            "manifest_path": str((root / "Cargo.toml").resolve()),
+            "toolchain": build_toolchain,
+            "features": ["all-features"],
+            "target": os.environ.get("CARGO_BUILD_TARGET"),
+            "locked": True,
+            "package_ids": selected_package_ids,
+        },
         "unselected_packages": unselected_packages,
         "collection_argv": [".infra/bin/coverage.sh", *(coverage_args or [])],
         "report_config_path": ".infra/ci/coverage.json",
@@ -837,12 +929,21 @@ def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalReques
     try:
         _raise_for_signal_request(requests)
         initial_source = capture_source_state(root)
+        build_toolchain = configured_build_toolchain(root)
         effective, config_digests = load_configuration(
-            root, test_mode=test_mode, coverage_args=options.coverage_args,
+            root, test_mode=test_mode, build_toolchain=build_toolchain,
+            coverage_args=options.coverage_args,
         )
+        path_inputs = (capture_path_dependency_inputs(root, effective["_collection_facts"])
+                       if not test_mode else [])
+        initial_source = add_path_inputs(initial_source, path_inputs)
         git = git_info(root)
-        checked_source = capture_source_state(root)
+        checked_source = add_path_inputs(
+            capture_source_state(root),
+            capture_path_dependency_inputs(root, effective["_collection_facts"]) if not test_mode else [],
+        )
         if (_source_difference(initial_source, checked_source) or
+                initial_source["fingerprint_sha256"] != checked_source["fingerprint_sha256"] or
                 initial_source["config_sha256"] != config_digests or
                 git["head"] != initial_source["head"]):
             raise RuntimeError("coverage source changed during initial verification")
@@ -887,7 +988,6 @@ def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalReques
                 existing.append(relative)
         backup_complete = True
 
-        build_toolchain = configured_build_toolchain(root)
         rustc = output(["rustc", "-vV"], root) if not shutil.which("rustup") else None
         if shutil.which("rustup"):
             rustc = output(["rustup", "run", build_toolchain, "rustc", "-vV"], root)
@@ -934,7 +1034,7 @@ def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalReques
             "git": git,
             "source_verification": {
                 "mode": "start-end",
-                "scope": "project-git-files-and-config",
+                "scope": "project-git-files-config-and-resolved-path-dependencies",
                 "fingerprint_sha256": initial_source["fingerprint_sha256"],
             },
             "host": {"platform": platform.platform(), "triple": host, "target": os.environ.get("CARGO_BUILD_TARGET", host)},
@@ -942,7 +1042,8 @@ def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalReques
                       "rustc_verbose_version": rustc or "unavailable",
                       "cargo_version": cargo or "unavailable",
                       "cargo_llvm_cov_version": llvm or "unavailable"},
-            "coverage": effective,
+            "coverage": {key: value for key, value in effective.items() if not key.startswith("_")},
+            "path_dependency_sources": initial_source["path_dependencies"],
             "config_sha256": config_digests,
             "entrypoint": {"argv": command, "path": ".infra/bin/coverage.sh"},
             "run": {**run, **run_url(env)},
@@ -950,7 +1051,10 @@ def _run_locked(options: argparse.Namespace, root: Path, requests: _SignalReques
             "artifact_sha256": hashes,
             "log": log_path.relative_to(root).as_posix(),
         }
-        final_source = capture_source_state(root)
+        final_source = add_path_inputs(
+            capture_source_state(root),
+            capture_path_dependency_inputs(root, effective["_collection_facts"]) if not test_mode else [],
+        )
         changes = _source_difference(initial_source, final_source)
         if initial_source["config_sha256"] != final_source["config_sha256"] and not changes:
             changes.append("configuration")

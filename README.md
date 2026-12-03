@@ -452,10 +452,14 @@ cargo test --all-features
 Run `.infra` and `scripts` commands from a source checkout; those directories
 are not part of the published crate package.
 
-The wrapper checks project inputs at the start and end of collection and fails if
-their observed state changes. This is not an immutable build snapshot; transient
-changes and external dependency contents are outside this check. Stop editing and
-rerun with fixed inputs after a failure. Shared CI coverage artifacts remain
+The wrapper checks project inputs and the resolved local path dependencies reachable
+from the selected coverage packages at the start and end of collection, and fails if
+their observed state changes. Path dependency records include the resolved package
+directory, owning repository and revision, and a source digest; different dependency
+contents can therefore produce different records at the same project revision. This
+is not an immutable build snapshot; transient changes and external registry or Git
+dependency contents are outside this check. Stop editing and rerun with fixed inputs
+after a failure. Shared CI coverage artifacts remain
 attached to their workflow runs; the wrapper does not replace them.
 
 ## License
