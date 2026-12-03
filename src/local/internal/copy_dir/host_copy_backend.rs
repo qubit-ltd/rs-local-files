@@ -187,6 +187,7 @@ impl CopyTreeBackend for HostCopyBackend {
                     destination_path,
                     stats,
                     self.scope_root.as_deref(),
+                    budget,
                 )?
             {
                 return enter_copy_directory(

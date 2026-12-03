@@ -128,6 +128,30 @@ fn test_host_copy_deadline_after_path_resolution_prevents_parent_creation() {
 }
 
 #[test]
+fn test_host_copy_deadline_after_destination_prefix_resolution_stops_before_scope_probe() {
+    let (_fixture, source, target) = host_copy_directory_deadline_fixture(false);
+    let _clock = observations::DeadlineClockGuard::expire_at(
+        DeadlineBoundary::HostCopyDestinationPrefixResolved,
+    );
+
+    let failure = LocalFileSystem::host()
+        .unwrap()
+        .copy_with_options(
+            &source,
+            &target,
+            &LocalCopyOptions::new().with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline at destination preflight must stop the copy");
+
+    assert_eq!(
+        std::io::ErrorKind::TimedOut,
+        failure.error().io_error_kind()
+    );
+    assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
+    assert!(!target.join("child").exists());
+}
+
+#[test]
 fn test_host_copy_deadline_after_source_resolution_skips_target_resolution() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
     let source = fixture.path().join("source");

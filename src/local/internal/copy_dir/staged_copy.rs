@@ -117,8 +117,22 @@ pub(crate) fn copy_file_with_options(
     if let Some(destination_metadata) = destination_metadata.as_ref()
         && !is_real_directory(destination_metadata)
     {
+        let source_metadata_result = std::fs::symlink_metadata(src);
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyFileSourceAliasMetadata,
+        );
+        budget.check_deadline().map_err(|source| {
+            copy_dir_error(
+                LocalCopyDirStage::PrepareDestination,
+                src,
+                dst,
+                stats,
+                source,
+            )
+        })?;
         let source_metadata = with_copy_context(
-            std::fs::symlink_metadata(src),
+            source_metadata_result,
             LocalCopyDirStage::PrepareDestination,
             src,
             dst,
@@ -433,8 +447,22 @@ pub(crate) fn copy_symlink_with_options(
         stats,
     )?;
     if let Some(destination_metadata) = destination_metadata.as_ref() {
+        let source_metadata_result = std::fs::symlink_metadata(src);
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopySymlinkSourceAliasMetadata,
+        );
+        budget.check_deadline().map_err(|source| {
+            copy_dir_error(
+                LocalCopyDirStage::PrepareDestination,
+                src,
+                dst,
+                stats,
+                source,
+            )
+        })?;
         let source_metadata = with_copy_context(
-            std::fs::symlink_metadata(src),
+            source_metadata_result,
             LocalCopyDirStage::PrepareDestination,
             src,
             dst,
@@ -609,8 +637,52 @@ mod symlink_source_read_tests {
     use super::LocalCopyDirOptions;
     use super::LocalCopyDirStage;
     use super::LocalCopyDirStats;
+    use super::copy_file_with_options;
     use super::copy_symlink_with_options;
     use crate::LocalCopyTypeConflictPolicy;
+
+    #[test]
+    fn test_source_alias_metadata_deadline_wins_before_alias_interpretation() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let file = fixture.path().join("file");
+        std::fs::write(&file, b"source").expect("source file");
+        let options = LocalCopyDirOptions::new()
+            .with_conflict(LocalCopyConflictPolicy::Overwrite)
+            .with_deadline(std::time::Duration::from_secs(60));
+        let mut stats = LocalCopyDirStats::default();
+        let mut budget = CopyBudget::new(options);
+        let _clock = crate::tests::rooted::support::resolution_observation_tests::DeadlineClockGuard::expire_at(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyFileSourceAliasMetadata,
+        );
+
+        let error = copy_file_with_options(&file, &file, options, &mut stats, &mut budget)
+            .expect_err("deadline must precede native-entry alias diagnosis");
+
+        assert_eq!(std::io::ErrorKind::TimedOut, error.error().kind());
+        assert_eq!(LocalCopyDirStage::PrepareDestination, error.stage());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_symlink_source_alias_metadata_deadline_wins_before_alias_interpretation() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let link = fixture.path().join("link");
+        std::os::unix::fs::symlink("target", &link).expect("source link");
+        let options = LocalCopyDirOptions::new()
+            .with_conflict(LocalCopyConflictPolicy::Overwrite)
+            .with_deadline(std::time::Duration::from_secs(60));
+        let mut stats = LocalCopyDirStats::default();
+        let budget = CopyBudget::new(options);
+        let _clock = crate::tests::rooted::support::resolution_observation_tests::DeadlineClockGuard::expire_at(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopySymlinkSourceAliasMetadata,
+        );
+
+        let error = copy_symlink_with_options(&link, &link, options, &mut stats, &budget)
+            .expect_err("deadline must precede native-link alias diagnosis");
+
+        assert_eq!(std::io::ErrorKind::TimedOut, error.error().kind());
+        assert_eq!(LocalCopyDirStage::PrepareDestination, error.stage());
+    }
 
     #[cfg(unix)]
     #[test]

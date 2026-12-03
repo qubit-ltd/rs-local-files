@@ -60,8 +60,8 @@ pub(super) fn copy_dir_iterative(
     destination_root: &Path,
     scope_root: Option<&Path>,
     stats: &mut LocalCopyDirStats,
+    budget: &mut CopyBudget,
 ) -> CopyDirResult<()> {
-    let mut budget = CopyBudget::new(options);
     let mut backend = HostCopyBackend {
         options,
         destination_root: destination_root.to_path_buf(),
@@ -75,13 +75,13 @@ pub(super) fn copy_dir_iterative(
         destination_root,
         &mut backend.active_sources,
         stats,
-        &mut budget,
+        budget,
         0,
     )?
     else {
         return Ok(());
     };
-    copy_tree(&mut backend, root_frame, stats, &mut budget)
+    copy_tree(&mut backend, root_frame, stats, budget)
 }
 
 /// Enters one source directory and constructs its traversal frame.
@@ -259,10 +259,25 @@ pub(super) fn symlink_target_is_directory(
     dst: &Path,
     stats: &LocalCopyDirStats,
     scope_root: Option<&Path>,
+    budget: &CopyBudget,
 ) -> CopyDirResult<bool> {
     if let Some(scope_root) = scope_root {
+        let target_result = fs::canonicalize(src);
+        #[cfg(test)]
+        crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+            crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyFollowedLinkCanonicalized,
+        );
+        budget.check_deadline().map_err(|source| {
+            copy_dir_error(
+                LocalCopyDirStage::InspectSourceEntry,
+                src,
+                dst,
+                stats,
+                source,
+            )
+        })?;
         let target = with_copy_context(
-            fs::canonicalize(src),
+            target_result,
             LocalCopyDirStage::InspectSourceEntry,
             src,
             dst,
@@ -284,8 +299,22 @@ pub(super) fn symlink_target_is_directory(
             ));
         }
     }
+    let target_metadata_result = fs::metadata(src);
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyFollowedLinkMetadata,
+    );
+    budget.check_deadline().map_err(|source| {
+        copy_dir_error(
+            LocalCopyDirStage::InspectSourceEntry,
+            src,
+            dst,
+            stats,
+            source,
+        )
+    })?;
     let target_metadata = match with_copy_context(
-        fs::metadata(src),
+        target_metadata_result,
         LocalCopyDirStage::InspectSourceEntry,
         src,
         dst,
@@ -434,25 +463,67 @@ mod error_contract_tests {
         let _listener = UnixListener::bind(&socket).expect("socket");
         std::os::unix::fs::symlink(&socket, &source).expect("source link");
         let stats = LocalCopyDirStats::default();
-        let error = symlink_target_is_directory(&source, &destination, &stats, None)
+        let budget = CopyBudget::new(LocalCopyDirOptions::new());
+        let error = symlink_target_is_directory(&source, &destination, &stats, None, &budget)
             .expect_err("socket is not a copyable target");
         assert_eq!(error.stage(), LocalCopyDirStage::InspectSourceEntry);
         assert_eq!(error.error().kind(), ErrorKind::Unsupported);
         let canonical_boundary = fs::canonicalize(&boundary).expect("canonical boundary");
-        let error =
-            symlink_target_is_directory(&source, &destination, &stats, Some(&canonical_boundary))
-                .expect_err("link escapes boundary");
+        let error = symlink_target_is_directory(
+            &source,
+            &destination,
+            &stats,
+            Some(&canonical_boundary),
+            &budget,
+        )
+        .expect_err("link escapes boundary");
         assert_eq!(error.error().kind(), ErrorKind::InvalidInput);
         assert_eq!(error.stats(), &stats);
         fs::remove_file(&source).expect("replace link fixture");
         std::os::unix::fs::symlink("missing", &source).expect("dangling source");
         assert!(
-            !symlink_target_is_directory(&source, &destination, &stats, None)
+            !symlink_target_is_directory(&source, &destination, &stats, None, &budget)
                 .expect("dangling leaf")
         );
-        let error =
-            symlink_target_is_directory(&source, &destination, &stats, Some(&canonical_boundary))
-                .expect_err("scoped dangling target cannot canonicalize");
+        let error = symlink_target_is_directory(
+            &source,
+            &destination,
+            &stats,
+            Some(&canonical_boundary),
+            &budget,
+        )
+        .expect_err("scoped dangling target cannot canonicalize");
         assert_eq!(error.error().kind(), ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn test_followed_link_canonicalize_deadline_wins_over_native_error() {
+        use crate::tests::rooted::support::resolution_observation_tests as observations;
+        use crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary;
+
+        let fixture = tempfile::tempdir().expect("fixture");
+        let source = fixture.path().join("link");
+        let destination = fixture.path().join("destination");
+        let scope = fixture.path().join("scope");
+        fs::create_dir(&scope).expect("scope");
+        std::os::unix::fs::symlink("missing", &source).expect("dangling link");
+        let options = LocalCopyDirOptions::new().with_deadline(std::time::Duration::from_secs(60));
+        let budget = CopyBudget::new(options);
+        let canonical_scope = fs::canonicalize(&scope).expect("canonical scope");
+        let stats = LocalCopyDirStats::default();
+        let _clock = observations::DeadlineClockGuard::expire_at(
+            DeadlineBoundary::HostCopyFollowedLinkCanonicalized,
+        );
+
+        let error = symlink_target_is_directory(
+            &source,
+            &destination,
+            &stats,
+            Some(&canonical_scope),
+            &budget,
+        )
+        .expect_err("deadline must take priority over canonicalize NotFound");
+
+        assert_eq!(ErrorKind::TimedOut, error.error().kind());
     }
 }
