@@ -415,7 +415,7 @@ pub(crate) fn create_rooted_directory_with_progress(
             Ok((directory, created)) => {
                 *created_any |= created;
                 #[cfg(feature = "test-support")]
-                if *created_any
+                if created
                     && diagnostic_path.as_deref().is_some_and(|path| {
                         crate::local::take_test_support_for_path("rooted-parent-after-create", path)
                     })
