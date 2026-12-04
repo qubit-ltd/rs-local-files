@@ -480,6 +480,12 @@ if write_error.is_some() || commit_result.as_ref().is_some_and(Result::is_err) |
 For a writer returned by a public open operation, release the writer before
 waiting for the operation's settlement and retain any recovery handles:
 
+For early resource cleanup, the observer may be released before settlement.
+When final facts are needed, close and drop the writer in the order shown,
+retain the observer until settlement finishes, copy its snapshot, and then
+drop the observer or return the snapshot. A `Stopped` outcome may arrive
+before final facts.
+
 ```rust,no_run
 # #[cfg(feature = "async")]
 # mod async_example {
@@ -532,8 +538,9 @@ let close = if let Some(mut writer) = writer {
 } else {
     None
 };
-drop(fact_observer);
 let settlement = opening.wait_settlement().await;
+let _snapshot = fact_observer.snapshot();
+drop(fact_observer);
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async writer open example
@@ -1412,10 +1419,17 @@ leave the writer usable for retry. Other stream errors prevent further writes
 and commit: staging retains `NotPublished`; append reports `Published` if earlier
 writes succeeded, otherwise `NotPublished`. Abort remains available for cleanup.
 With `with_create_parent()`, writer opening may create destination parents
-before publication. A later open failure reports `PartiallyApplied`; async
-commit observers retain the confirmed parent fact and latest publication
-state, including `NotPublished` after a pre-publication stop. Wait for
-settlement before reading the final snapshot after cancellation.
+before publication. An open failure reports `PartiallyApplied` only when this
+open actually created parent directories before failing. Existing parents or a
+target conflict can fail with no local effect. Async writer observers retain
+the confirmed parent fact and latest publication state, including
+`NotPublished` after a pre-publication stop. A `Stopped` outcome may arrive
+before these final facts. For early resource cleanup, the observer may be
+released. To inspect final facts, close and drop the writer in the order shown,
+retain the observer until settlement finishes, copy its snapshot, and then
+drop the observer or return the snapshot.
+If manager effect registration fails, `effect_record_error` reports the
+failure while the observer retains confirmed local facts.
 Commit failures can still report `Indeterminate`, so retain and inspect the
 returned resource/error where recovery is required. Vectored writes may succeed
 with a short count; advance through the buffers by the returned byte count.

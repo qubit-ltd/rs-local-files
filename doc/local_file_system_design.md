@@ -1857,6 +1857,18 @@ An open operation returns both the writer and the operation handle. Close and
 drop the writer before waiting for settlement, then retain reported recovery
 handles:
 
+With `with_create_parent()`, an open failure is `PartiallyApplied` only when
+this operation actually created parent directories before failing. If the
+parents already existed or the target conflicts, the failure may have no local
+effect.
+
+For early resource cleanup, the observer may be released before settlement.
+To inspect final facts, close and drop the writer in that order, retain the
+observer through settlement, copy its snapshot, then drop the observer or
+return the snapshot. A `Stopped` outcome may arrive earlier.
+If manager effect registration fails, `effect_record_error` reports the
+failure while the observer retains confirmed local facts.
+
 ```rust,no_run
 # #[cfg(feature = "async")]
 # mod async_example {
@@ -1901,7 +1913,6 @@ let (outcome, writer) = match opening.wait_outcome().await? {
     OperationOutcome::Stopped(report) => (OpenOutcome::Stopped(report), None),
     OperationOutcome::ExecutionFailed(failure) => (OpenOutcome::ExecutionFailed(failure), None),
 };
-drop(fact_observer);
 let close = if let Some(mut writer) = writer {
     let result = writer.close().await;
     drop(writer);
@@ -1910,6 +1921,8 @@ let close = if let Some(mut writer) = writer {
     None
 };
 let settlement = opening.wait_settlement().await;
+let _observer_snapshot = fact_observer.snapshot();
+drop(fact_observer);
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 # }

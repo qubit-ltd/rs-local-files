@@ -1950,6 +1950,14 @@ if write_error.is_some() || commit_result.as_ref().is_some_and(Result::is_err) |
 公开 open operation 同时返回 writer 和 operation handle。等待 settlement 前先关闭并释放 writer，
 然后保留报告中的恢复 handle：
 
+启用 `with_create_parent()` 时，仅当本次操作确实创建了父目录后又失败，才将打开失败标记为
+`PartiallyApplied`。若父目录原已存在或目标发生冲突，失败可能没有局部效果。
+
+若要尽早回收资源，可以在 settlement 前释放 observer。若要检查最终事实，则按原顺序关闭并释放 writer，
+保留 observer 到 settlement 完成，复制 snapshot 后再释放 observer 或返回 snapshot。`Stopped` outcome
+可能先于最终事实到达。
+若管理器拒绝登记 effect，`effect_record_error` 会报告该失败，observer 仍保留已确认的本地事实。
+
 ```rust,no_run
 # #[cfg(feature = "async")]
 # mod async_example {
@@ -1994,7 +2002,6 @@ let (outcome, writer) = match opening.wait_outcome().await? {
     OperationOutcome::Stopped(report) => (OpenOutcome::Stopped(report), None),
     OperationOutcome::ExecutionFailed(failure) => (OpenOutcome::ExecutionFailed(failure), None),
 };
-drop(fact_observer);
 let close = if let Some(mut writer) = writer {
     let result = writer.close().await;
     drop(writer);
@@ -2003,6 +2010,8 @@ let close = if let Some(mut writer) = writer {
     None
 };
 let settlement = opening.wait_settlement().await;
+let _observer_snapshot = fact_observer.snapshot();
+drop(fact_observer);
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 # }

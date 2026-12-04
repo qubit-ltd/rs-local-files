@@ -407,6 +407,10 @@ if write_error.is_some() || commit_result.as_ref().is_some_and(Result::is_err) |
 若 writer 来自公开的 open operation，应先释放返回的 writer，再等待 operation settlement，
 并保留其中报告的恢复 handle：
 
+若要尽早回收资源，可以在 settlement 前释放 observer。需要最终事实时，按示例顺序关闭并释放 writer，
+保留 observer 直到 settlement 完成，复制 snapshot，然后释放 observer 或返回 snapshot。`Stopped` outcome
+可能早于最终事实到达。
+
 ```rust,no_run
 # #[cfg(feature = "async")]
 # mod async_example {
@@ -459,8 +463,9 @@ let close = if let Some(mut writer) = writer {
 } else {
     None
 };
-drop(fact_observer);
 let settlement = opening.wait_settlement().await;
+let _snapshot = fact_observer.snapshot();
+drop(fact_observer);
 let recoveries = settlement.recoveries.to_vec();
 Ok(AsyncOpenReport { outcome, close, traversal: None, observer: None, settlement, recoveries })
 // END executable async writer open example
@@ -1149,9 +1154,13 @@ observer 会记录已确认的父目录事实，并在 publication 状态推进�
 部分字节，调用方应按返回的字节数推进缓冲区。当同时启用 `create_parent` 与 Required 耐久性时，
 atomic writer 会创建缺失的祖先目录，并在发布后逐一同步新建目录；该阶段失败会以 `Published` 和
 不完整发布错误报告。
-启用 `with_create_parent()` 后，打开普通 writer 也可能在目标发布前创建缺失的父目录；之后的打开失败会
-报告 `PartiallyApplied`。异步 commit observer 会保留已确认的父目录事实和最新 publication 状态，
-包括发布前停止后的 `NotPublished`。取消时应等待 settlement 再读取最终快照。
+启用 `with_create_parent()` 后，打开普通 writer 也可能在目标发布前创建缺失的父目录。仅当本次打开确实
+创建了父目录后又失败，才报告 `PartiallyApplied`。父目录已存在或目标冲突时，失败可能没有局部效果。
+异步 writer observer 会保留已确认的父目录事实和最新 publication 状态，包括发布前停止后的
+`NotPublished`。`Stopped` outcome 可能早于这些最终事实到达。若要尽早回收资源，可以释放 observer；
+若要检查最终事实，则按示例原顺序关闭并释放 writer，保留 observer 直到 settlement 完成，复制 snapshot，
+然后释放 observer 或返回 snapshot。
+若管理器拒绝登记 effect，`effect_record_error` 会报告该失败，observer 仍保留已确认的本地事实。
 Windows Rooted writer 若在安装前最后一次 identity 检查中发现目标已被替换，会返回
 `NotPublished`，保留 staging 并保持竞争目标不变。native rename 已经尝试后的错误应按类型化
 commit failure 中记录的发布状态处理，不能套用这个结论。
