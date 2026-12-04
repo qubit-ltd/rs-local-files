@@ -1857,6 +1857,11 @@ An open operation returns both the writer and the operation handle. Close and
 drop the writer before waiting for settlement, then retain reported recovery
 handles:
 
+With `with_create_parent()`, an open failure is `PartiallyApplied` only when
+this operation actually created parent directories before failing. If the
+parents already existed or the target conflicts, the failure may have no local
+effect.
+
 For early resource cleanup, the observer may be released before settlement.
 To inspect final facts, close and drop the writer in that order, retain the
 observer through settlement, copy its snapshot, then drop the observer or
