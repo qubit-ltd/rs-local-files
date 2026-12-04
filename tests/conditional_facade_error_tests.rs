@@ -25,6 +25,19 @@ use sha2::Digest;
 use sha2::Sha256;
 use sha2::digest::Output;
 
+fn overlong_component() -> String {
+    "x".repeat(256)
+}
+
+fn assert_native_name_too_long(error: &std::io::Error) {
+    #[cfg(target_os = "linux")]
+    assert_eq!(Some(36), error.raw_os_error(), "{error:?}");
+    #[cfg(target_os = "macos")]
+    assert_eq!(Some(63), error.raw_os_error(), "{error:?}");
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    assert_eq!(std::io::ErrorKind::InvalidFilename, error.kind(), "{error:?}");
+}
+
 fn compare_facades(
     filesystem: &LocalFileSystem,
     directory: &LocalDirectoryHandle,
@@ -110,4 +123,54 @@ fn test_conditional_facades_share_static_errors_without_creating_resources() {
         "static errors must not stage or create parents"
     );
     assert!(!fixture.path().join("missing-parent").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn test_host_conditional_open_error_preserves_native_name_limit_and_parent_effect() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let outer = fixture.path().join("missing-outer");
+    let long_inner = overlong_component();
+    let target = outer.join(&long_inner).join("target");
+    let mut filesystem = LocalFileSystem::host().expect("Host filesystem");
+    filesystem
+        .set_symlink_policy(LocalSymlinkPolicy::Reject)
+        .expect("set Host symlink policy");
+    let options = LocalWriteOptions::new(LocalWriteMode::CreateNew).with_create_parent();
+
+    let error = filesystem
+        .open_conditional_writer::<Sha256>(&target, LocalWritePrecondition::Absent, &options)
+        .expect_err("the overlong parent component must fail during open");
+
+    assert!(outer.is_dir(), "the outer parent must have been created");
+    assert!(!target.exists(), "the target must remain unpublished");
+    assert_eq!(LocalFileErrorKind::Io, error.kind());
+    assert_eq!(
+        Some(qubit_local_files::error::LocalFileEffectState::PartiallyApplied),
+        error.effect_state()
+    );
+    assert_eq!(Some(target.as_path()), error.path());
+    assert_native_name_too_long(error.io_error().expect("native source"));
+
+    let existing_outer = fixture.path().join("existing-outer");
+    std::fs::create_dir(&existing_outer).expect("create existing outer");
+    let existing_target = existing_outer.join(&long_inner).join("target");
+    let error = filesystem
+        .open_conditional_writer::<Sha256>(
+            &existing_target,
+            LocalWritePrecondition::Absent,
+            &options,
+        )
+        .expect_err("the overlong parent component must fail during open");
+
+    assert!(existing_outer.is_dir(), "the existing parent must remain");
+    assert!(
+        !existing_outer.join(&long_inner).exists(),
+        "no new parent may be created"
+    );
+    assert!(!existing_target.exists(), "the target must remain unpublished");
+    assert_eq!(LocalFileErrorKind::Io, error.kind());
+    assert_eq!(None, error.effect_state());
+    assert_eq!(Some(existing_target.as_path()), error.path());
+    assert_native_name_too_long(error.io_error().expect("native source"));
 }

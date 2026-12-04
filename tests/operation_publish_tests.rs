@@ -2391,6 +2391,87 @@ fn test_conditional_writer_open_failure_does_not_claim_a_destination_change() {
     assert_eq!(facts.modified_count, 0);
     assert_eq!(facts.modified_bytes, 0);
 }
+
+#[cfg(all(feature = "digest", unix))]
+#[test]
+fn test_conditional_writer_open_error_preserves_native_name_limit_and_parent_effect() {
+    use qubit_local_files::error::LocalFileEffectState;
+    use qubit_local_files::error::LocalFileErrorKind;
+    use qubit_local_files::operation::LocalPublicationState;
+    use qubit_local_files::operation::publish::LocalConditionalWriterCommandError;
+    use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
+    use qubit_local_files::options::LocalWritePrecondition;
+    use sha2::Sha256;
+
+    fn assert_native_name_too_long(error: &std::io::Error) {
+        #[cfg(target_os = "linux")]
+        assert_eq!(Some(36), error.raw_os_error(), "{error:?}");
+        #[cfg(target_os = "macos")]
+        assert_eq!(Some(63), error.raw_os_error(), "{error:?}");
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        assert_eq!(std::io::ErrorKind::InvalidFilename, error.kind(), "{error:?}");
+    }
+
+    fn run_open_failure(
+        target: PathBuf,
+        outer: &std::path::Path,
+    ) -> qubit_local_files::error::LocalFileError {
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let filesystem = facade(&manager)
+            .with_symlink_policy(qubit_local_files::policy::LocalSymlinkPolicy::Reject)
+            .unwrap();
+        let (mut operation, observer) = filesystem
+            .submit_conditional_writer_commit::<Sha256>(
+                &manager,
+                Default::default(),
+                LocalConditionalWriterCommitRequest {
+                    path: target.clone(),
+                    precondition: LocalWritePrecondition::Absent,
+                    options: LocalWriteOptions::new(LocalWriteMode::CreateNew).with_create_parent(),
+                    bytes: b"candidate".to_vec(),
+                },
+                LocalOperationOptions::default(),
+            )
+            .unwrap();
+        let error = match operation.wait_outcome().unwrap() {
+            OperationOutcome::Failed(LocalConditionalWriterCommandError::Open(error)) => error,
+            other => panic!("expected conditional open error, got {other:?}"),
+        };
+        assert!(!target.exists(), "the target must remain unpublished");
+        assert_eq!(
+            LocalPublicationState::NotPublished,
+            observer.snapshot().publication
+        );
+        assert!(outer.is_dir(), "the outer parent must exist");
+        error
+    }
+
+    let fixture = tempfile::tempdir().unwrap();
+    let outer = fixture.path().join("missing-outer");
+    let long_inner = "x".repeat(256);
+    let target = outer.join(&long_inner).join("target");
+    let error = run_open_failure(target.clone(), &outer);
+    assert_eq!(LocalFileErrorKind::Io, error.kind());
+    assert_eq!(
+        Some(LocalFileEffectState::PartiallyApplied),
+        error.effect_state()
+    );
+    assert_eq!(Some(target.as_path()), error.path());
+    assert_native_name_too_long(error.io_error().expect("native source"));
+
+    let existing_outer = fixture.path().join("existing-outer");
+    std::fs::create_dir(&existing_outer).unwrap();
+    let existing_target = existing_outer.join(&long_inner).join("target");
+    let error = run_open_failure(existing_target.clone(), &existing_outer);
+    assert_eq!(LocalFileErrorKind::Io, error.kind());
+    assert_eq!(None, error.effect_state());
+    assert_eq!(Some(existing_target.as_path()), error.path());
+    assert_native_name_too_long(error.io_error().expect("native source"));
+    assert!(
+        !existing_outer.join(&long_inner).exists(),
+        "no new parent may be created"
+    );
+}
 #[test]
 fn test_staged_tree_publish_preserves_caller_validation_limits_and_recovery() {
     use qubit_local_files::directory::LocalTreeValidationOptions;
