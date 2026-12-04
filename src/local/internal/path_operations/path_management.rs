@@ -7,11 +7,7 @@
 // =============================================================================
 //! Private path resolution, preparation, and cleanup operations.
 
-#[cfg(feature = "digest")]
-use std::error::Error as StdError;
 use std::ffi::OsString;
-#[cfg(feature = "digest")]
-use std::fmt;
 use std::fs;
 use std::io::Error;
 use std::io::ErrorKind;
@@ -24,31 +20,8 @@ use std::path::PathBuf;
 #[cfg(windows)]
 use super::super::file_move::remove_directory_symlink;
 use super::super::path_io_error::PathIoError;
-
-/// Native I/O failure retaining the source error after parent creation.
-///
-/// This wrapper lets an API boundary distinguish a failed parent preparation
-/// that already changed the namespace from one that failed without changes.
-#[derive(Debug)]
 #[cfg(feature = "digest")]
-pub(crate) struct ParentCreationError {
-    /// Original native error, preserving its kind and causal chain.
-    source: Error,
-}
-
-#[cfg(feature = "digest")]
-impl fmt::Display for ParentCreationError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.source.fmt(formatter)
-    }
-}
-
-#[cfg(feature = "digest")]
-impl StdError for ParentCreationError {
-    fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        Some(&self.source)
-    }
-}
+use super::parent_creation_error::ParentCreationError;
 
 /// Retains an I/O error with evidence of confirmed parent creation.
 ///
@@ -312,6 +285,12 @@ pub(crate) fn ensure_parent_path_with_sync_dirs_and_progress(
     missing.reverse();
     let mut created = Vec::new();
     for directory in missing {
+        #[cfg(feature = "test-support")]
+        if crate::local::take_test_support("host-sync-parent-created-after-preflight")
+            && let Err(error) = fs::create_dir(&directory)
+        {
+            return Err((error, created.clone()));
+        }
         match fs::create_dir(&directory) {
             Ok(()) => {
                 created.push(directory);
@@ -321,7 +300,11 @@ pub(crate) fn ensure_parent_path_with_sync_dirs_and_progress(
                 }
             }
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                if !fs::metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
+                let metadata_is_directory = match fs::metadata(&directory) {
+                    Ok(metadata) => metadata.is_dir(),
+                    Err(_) => false,
+                };
+                if !metadata_is_directory {
                     return Err((error, created));
                 }
             }
@@ -385,6 +368,12 @@ pub(crate) fn ensure_parent_path_with_budget(
     let mut created = Vec::new();
     for directory in &missing {
         budget.check_deadline().map_err(|error| (error, created.clone()))?;
+        #[cfg(feature = "test-support")]
+        if crate::local::take_repeated_test_support("host-copy-parent-created-after-preflight")
+            && let Err(error) = fs::create_dir(directory)
+        {
+            return Err((error, created.clone()));
+        }
         let creation = fs::create_dir(directory);
         if creation.is_ok() {
             created.push(directory.clone());
@@ -396,17 +385,33 @@ pub(crate) fn ensure_parent_path_with_budget(
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                 let metadata = fs::metadata(directory);
-                budget
-                    .check_deadline_with_test_fault("host-copy-parent-preflight-after-inspection")
-                    .map_err(|error| (error, created.clone()))?;
-                if !metadata.is_ok_and(|metadata| metadata.is_dir()) {
+                let post_race_deadline = budget.check_deadline();
+                if let Err(error) = post_race_deadline {
+                    return Err((error, created.clone()));
+                }
+                #[cfg(feature = "test-support")]
+                let post_inspection_deadline =
+                    if crate::local::take_repeated_test_support("host-copy-parent-created-after-preflight") {
+                        Err(Error::new(ErrorKind::TimedOut, "local copy deadline exceeded"))
+                    } else {
+                        budget.check_deadline_with_test_fault("host-copy-parent-preflight-after-inspection")
+                    };
+                #[cfg(not(feature = "test-support"))]
+                let post_inspection_deadline =
+                    budget.check_deadline_with_test_fault("host-copy-parent-preflight-after-inspection");
+                post_inspection_deadline.map_err(|error| (error, created.clone()))?;
+                let metadata_is_directory = match metadata {
+                    Ok(metadata) => metadata.is_dir(),
+                    Err(_) => false,
+                };
+                if !metadata_is_directory {
                     return Err((error, created));
                 }
             }
             Err(error) => return Err((error, created)),
         }
         #[cfg(test)]
-        if created.last().is_some_and(|created_path| created_path == directory) {
+        if matches!(created.last(), Some(created_path) if created_path == directory) {
             crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
                 crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyParentCreated,
             );
@@ -482,15 +487,49 @@ mod deadline_tests {
     use crate::local::CopyBudget;
 
     #[test]
+    fn test_parent_preflight_timeout_precedes_metadata_inspection() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let target = fixture.path().join("missing").join("target");
+        let _fault = crate::test_support::install_test_fault("host-copy-parent-preflight-before-inspection")
+            .expect("fault should install");
+        let budget = CopyBudget::new(LocalCopyDirOptions::new());
+
+        let (error, created) = ensure_parent_path_with_budget(&target, &budget)
+            .expect_err("preflight timeout should stop before inspecting the parent");
+
+        assert_eq!(ErrorKind::TimedOut, error.kind());
+        assert!(created.is_empty());
+        assert!(!fixture.path().join("missing").exists());
+    }
+
+    #[test]
+    fn test_parent_creation_timeout_reports_confirmed_directory() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let parent = fixture.path().join("created");
+        let target = parent.join("target");
+        let _fault = crate::test_support::install_test_fault("host-copy-parent-after-first-create")
+            .expect("fault should install");
+        let budget = CopyBudget::new(LocalCopyDirOptions::new());
+
+        let (error, created) = ensure_parent_path_with_budget(&target, &budget)
+            .expect_err("timeout after creation should preserve the native failure");
+
+        assert_eq!(ErrorKind::TimedOut, error.kind());
+        assert_eq!(
+            created.iter().map(std::path::PathBuf::as_path).collect::<Vec<_>>(),
+            [parent.as_path()]
+        );
+        assert!(parent.is_dir(), "confirmed directory creation should remain visible");
+    }
+
+    #[test]
     fn test_parent_metadata_timeout_precedes_non_directory_error() {
         let fixture = tempfile::tempdir().expect("fixture");
         let parent = fixture.path().join("file");
         std::fs::write(&parent, b"not a directory").expect("parent file");
         let target = parent.join("target");
-        let _fault = crate::test_support::install_test_fault(
-            "host-copy-parent-preflight-after-inspection",
-        )
-        .expect("fault should install");
+        let _fault = crate::test_support::install_test_fault("host-copy-parent-preflight-after-inspection")
+            .expect("fault should install");
         let budget = CopyBudget::new(LocalCopyDirOptions::new());
 
         let (error, created) = ensure_parent_path_with_budget(&target, &budget)
@@ -498,5 +537,124 @@ mod deadline_tests {
 
         assert_eq!(ErrorKind::TimedOut, error.kind());
         assert!(created.is_empty());
+    }
+}
+
+#[cfg(all(test, feature = "digest"))]
+mod parent_creation_progress_tests {
+    use std::io::Error;
+
+    use super::error_created_parent;
+    use super::with_parent_creation_progress;
+
+    #[test]
+    fn test_parent_creation_progress_marks_only_confirmed_changes() {
+        let unchanged = with_parent_creation_progress(Error::other("native failure"), false);
+        assert!(!error_created_parent(&unchanged));
+        assert_eq!("native failure", unchanged.to_string());
+
+        let changed = with_parent_creation_progress(Error::other("native failure"), true);
+        assert!(error_created_parent(&changed));
+        assert_eq!("native failure", changed.to_string());
+        assert_eq!(
+            "native failure",
+            std::error::Error::source(&changed)
+                .expect("wrapped error should retain the native source")
+                .to_string()
+        );
+    }
+}
+
+#[cfg(test)]
+mod path_management_tests {
+    use super::clean_dir_path;
+    use super::ensure_dir_path;
+    use super::ensure_parent_path;
+    use super::ensure_parent_path_with_sync_dirs;
+    use super::remove_any_path;
+
+    #[test]
+    fn test_parent_creation_failure_does_not_claim_created_directories() {
+        let fixture = tempfile::tempdir().expect("fixture should be created");
+        let parent = fixture.path().join("not-a-directory");
+        std::fs::write(&parent, b"file").expect("parent file should be created");
+        let target = parent.join("payload");
+
+        let error =
+            ensure_parent_path_with_sync_dirs(&target).expect_err("a file cannot be used as a parent directory");
+
+        assert_eq!(std::io::ErrorKind::AlreadyExists, error.kind());
+        assert_eq!(
+            b"file",
+            std::fs::read(parent).expect("parent file should remain").as_slice()
+        );
+
+        #[cfg(feature = "test-support")]
+        {
+            let raced_root = fixture.path().join("raced-parent");
+            let raced_parent = raced_root.join("nested");
+            let raced_target = raced_parent.join("payload");
+            let _race = crate::local::install_test_fault_repeated("host-copy-parent-created-after-preflight", 1)
+                .expect("race should install");
+            let budget = crate::local::CopyBudget::new(crate::LocalCopyDirOptions::new());
+            let created = super::ensure_parent_path_with_budget(&raced_target, &budget)
+                .expect("a concurrently created directory should be accepted");
+            assert_eq!(
+                created,
+                vec![raced_parent.clone()],
+                "the helper must claim only the nested directory it created itself"
+            );
+            assert!(raced_root.is_dir(), "the externally created parent should remain");
+            assert!(raced_parent.is_dir());
+            drop(_race);
+
+            let timed_parent = fixture.path().join("timed-race-parent");
+            let timed_target = timed_parent.join("payload");
+            let _race_and_timeout =
+                crate::local::install_test_fault_repeated("host-copy-parent-created-after-preflight", 2)
+                    .expect("race and post-inspection timeout should install");
+            let budget = crate::local::CopyBudget::new(crate::LocalCopyDirOptions::new());
+            let (error, created) = super::ensure_parent_path_with_budget(&timed_target, &budget)
+                .expect_err("deadline after race inspection should be returned");
+            assert_eq!(std::io::ErrorKind::TimedOut, error.kind());
+            assert!(
+                created.is_empty(),
+                "external creation must not be reported as local progress"
+            );
+            assert!(timed_parent.is_dir());
+            drop(_race_and_timeout);
+
+            let sync_parent = fixture.path().join("sync-race-parent");
+            let sync_target = sync_parent.join("payload");
+            let _sync_race = crate::test_support::install_test_fault("host-sync-parent-created-after-preflight")
+                .expect("sync race should install");
+            let created = ensure_parent_path_with_sync_dirs(&sync_target)
+                .expect("sync helper should accept a concurrently created directory");
+            assert!(created.is_empty(), "sync helper must not claim external creation");
+            assert!(sync_parent.is_dir());
+        }
+    }
+
+    #[test]
+    fn test_path_creation_and_cleanup_helpers() {
+        let fixture = tempfile::tempdir().expect("fixture should be created");
+        let nested = fixture.path().join("nested").join("directory");
+        ensure_dir_path(&nested).expect("nested directory should be created");
+
+        let target = nested.join("target");
+        ensure_parent_path(&target).expect("target parent should exist");
+        std::fs::write(&target, b"temporary").expect("target should be written");
+        clean_dir_path(&nested).expect("nested directory should be emptied");
+        assert_eq!(
+            0,
+            std::fs::read_dir(&nested)
+                .expect("nested directory should remain")
+                .count()
+        );
+
+        let removable = fixture.path().join("removable");
+        std::fs::write(&removable, b"temporary").expect("removable file should be written");
+        remove_any_path(&removable).expect("file should be removed");
+        assert!(!removable.exists());
     }
 }

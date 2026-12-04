@@ -49,9 +49,7 @@ fn test_atomic_writer_accepts_vectored_input() {
     let buffers = [IoSlice::new(b"first"), IoSlice::new(b" second")];
 
     let expected = b"first second";
-    let accepted = writer
-        .write_vectored(&buffers)
-        .expect("vectored write should succeed");
+    let accepted = writer.write_vectored(&buffers).expect("vectored write should succeed");
     assert!(accepted > 0 && accepted <= expected.len());
     writer
         .write_fully(&expected[accepted..])
@@ -113,6 +111,7 @@ fn test_atomic_writer_temporary_creation_failure_reports_created_parent() {
 
 /// Verifies the unified host writer retains the parent-creation fact after a
 /// successful staged open.
+#[cfg(all(feature = "async", feature = "test-support"))]
 #[test]
 fn test_host_staged_writer_reports_created_parent() {
     use crate::options::LocalWriteMode;

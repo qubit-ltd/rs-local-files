@@ -115,3 +115,28 @@ impl std::error::Error for LocalTempSealError {
         Some(&self.cause)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error as StdError;
+    use std::io;
+
+    use super::LocalTempSealError;
+    use crate::LocalFileError;
+    use crate::LocalTempAccessState;
+    use crate::error::LocalFileOperation;
+
+    #[test]
+    fn test_seal_error_exposes_structured_cause_as_source() {
+        let cause = LocalFileError::from_io(LocalFileOperation::Commit, None, None, io::Error::other("seal cause"));
+        let error = LocalTempSealError::new(cause, LocalTempAccessState::Writable);
+
+        let source = StdError::source(&error).expect("seal error should expose its cause");
+        assert!(source.to_string().contains("seal cause"));
+        assert!(
+            source
+                .downcast_ref::<LocalFileError>()
+                .is_some_and(|source| std::ptr::eq(source, error.cause()))
+        );
+    }
+}

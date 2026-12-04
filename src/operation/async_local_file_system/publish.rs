@@ -358,10 +358,7 @@ impl AsyncLocalFileSystem {
                     &destination,
                 );
                 #[cfg(feature = "test-support")]
-                crate::test_support::hit_test_gate_for_authority(
-                    "lf7-writer-before-publish",
-                    test_gate_authority,
-                );
+                crate::test_support::hit_test_gate_for_authority("lf7-writer-before-publish", test_gate_authority);
                 if let Some(stop) = stop_report(scope) {
                     return abort_managed_writer_after_stop(
                         &writer_resource,

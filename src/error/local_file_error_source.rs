@@ -142,3 +142,20 @@ impl Error for LocalFileErrorSource {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::LocalFileErrorSource;
+
+    #[test]
+    fn test_invalid_encoding_debug_redacts_input_bytes() {
+        let secret = b"private payload\xff";
+        let error = String::from_utf8(secret.to_vec()).expect_err("payload must be invalid UTF-8");
+        let source = LocalFileErrorSource::InvalidEncoding(error);
+
+        let debug = format!("{source:?}");
+        assert!(debug.contains("InvalidEncoding"));
+        assert!(debug.contains("byte_len"));
+        assert!(!debug.contains("private payload"));
+    }
+}

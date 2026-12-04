@@ -811,6 +811,7 @@ mod tests {
     use std::task::Context;
     use std::task::Poll;
 
+    use super::super::super::LocalNativeStream;
     use super::super::super::LocalStreamCommand;
     use super::super::super::LocalStreamCompletion;
     use super::super::super::LocalStreamDriver;
@@ -819,6 +820,7 @@ mod tests {
     use super::super::super::native_stream_writer::NativeStreamWriter;
     use super::Direction;
     use super::StreamState;
+    use crate::LocalFileSystem;
 
     struct ReadOnce {
         bytes: Mutex<Option<Vec<u8>>>,
@@ -1039,6 +1041,38 @@ mod tests {
                 .extend_from_slice(&bytes[offset..offset + count]);
             Poll::Ready(Ok(LocalStreamCompletion::Written(count)))
         }
+    }
+
+    #[test]
+    fn test_native_writer_install_rejects_unsupported_mock_owners() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let filesystem = LocalFileSystem::host().expect("Host filesystem should open");
+        let make_native_writer = || {
+            filesystem
+                .open_writer(&directory.path().join("payload"))
+                .expect("native writer should open")
+        };
+        let controlled = ControlledNativeWriter {
+            calls: std::sync::Arc::new(Mutex::new(Vec::new())),
+            attempts: Mutex::new(std::collections::HashMap::new()),
+            written: std::sync::Arc::new(Mutex::new(Vec::new())),
+            close_requests: std::sync::Arc::new(Mutex::new(Vec::new())),
+        };
+        let failing = FailingNativeWriter {
+            zero_progress: false,
+            attempts: Mutex::new(std::collections::HashMap::new()),
+            events: std::sync::Arc::new(Mutex::new(Vec::new())),
+        };
+
+        for error in [
+            NativeStreamWriter::install_native(&controlled, LocalNativeStream::Writer(Box::new(make_native_writer())))
+                .expect_err("controlled mock owner should reject native installation"),
+            NativeStreamWriter::install_native(&failing, LocalNativeStream::Writer(Box::new(make_native_writer())))
+                .expect_err("failing mock owner should reject native installation"),
+        ] {
+            assert_eq!("local stream owner cannot accept a native handle", error.to_string());
+        }
+        assert!(!directory.path().join("payload").exists());
     }
 
     #[test]

@@ -46,6 +46,7 @@ mod lf3_tree_publish_tests;
 mod local;
 mod local_file_metadata_tests;
 mod local_native_file_details_tests;
+mod local_snapshot_options_tests;
 pub(crate) mod native_io_fault_tests;
 #[cfg(unix)]
 mod native_publish_failure_tests;

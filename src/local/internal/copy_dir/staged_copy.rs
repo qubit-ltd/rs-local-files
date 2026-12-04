@@ -908,12 +908,7 @@ fn stage_copy_file(
             &mut staged_file,
         ));
     }
-    let source_result = OpenedCopySource::open(
-        src,
-        options.symlink_policy(),
-        options.open_retry_timeout(),
-        budget,
-    );
+    let source_result = OpenedCopySource::open(src, options.symlink_policy(), options.open_retry_timeout(), budget);
     let opened_source = match source_result {
         Ok(source) => source,
         Err(source) => {
@@ -1123,6 +1118,7 @@ mod error_contract_tests {
     use crate::LocalSymlinkPolicy;
     use crate::local::CopyBudget;
 
+    #[cfg(feature = "test-support")]
     #[test]
     fn test_source_open_timeout_overrides_native_error_and_cleans_staging() {
         let fixture = tempfile::tempdir().expect("fixture");
@@ -1132,8 +1128,8 @@ mod error_contract_tests {
         let options = LocalCopyDirOptions::new();
         let stats = LocalCopyDirStats::default();
         let mut budget = CopyBudget::new(options);
-        let _fault = crate::test_support::install_test_fault("host-copy-source-open-complete")
-            .expect("fault should install");
+        let _fault =
+            crate::test_support::install_test_fault("host-copy-source-open-complete").expect("fault should install");
 
         let error = stage_copy_file(&source, &destination, options, &stats, &mut budget)
             .expect_err("open checkpoint timeout must precede missing-source interpretation");

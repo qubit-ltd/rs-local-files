@@ -25,6 +25,8 @@ use qubit_local_files::options::LocalCopyOptions;
 use qubit_local_files::options::LocalCopyTypeConflictPolicy;
 use qubit_local_files::outcome::LocalCopyFailure;
 use qubit_local_files::outcome::LocalCopyFailureState;
+#[cfg(feature = "test-support")]
+use qubit_local_files::test_support::install_test_fault;
 use tempfile::TempDir;
 use tempfile::tempdir;
 
@@ -244,6 +246,34 @@ fn test_copy_budget_matrix_enforces_deadline() {
         assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
         assert_eq!(Some(ErrorKind::TimedOut), failure.error().io_error().map(Error::kind),);
     }
+}
+
+/// A raced parent is accepted, and later parents created by this copy are
+/// tracked.
+#[cfg(feature = "test-support")]
+#[test]
+fn test_host_copy_accepts_parent_created_after_preflight() {
+    let directory = tempdir().expect("temporary directory should be created");
+    let source = directory.path().join("source");
+    fs::write(&source, b"payload").expect("source file should be written");
+    let first_parent = directory.path().join("created");
+    let second_parent = first_parent.join("nested");
+    let destination = second_parent.join("target");
+    let filesystem = LocalFileSystem::host().expect("Host filesystem should open");
+    let _race = install_test_fault("host-copy-parent-created-after-preflight")
+        .expect("external parent creation should be injected once");
+
+    let outcome = filesystem
+        .copy_with_options(&source, &destination, &LocalCopyOptions::new().with_create_parent())
+        .expect("copy should accept the raced parent and create its remaining parent");
+
+    assert_eq!(1, outcome.stats().files());
+    assert!(first_parent.is_dir(), "the externally created parent should remain");
+    assert!(second_parent.is_dir(), "the copy should create the next parent");
+    assert_eq!(
+        b"payload",
+        fs::read(destination).expect("copied payload should read").as_slice()
+    );
 }
 
 #[test]

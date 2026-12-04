@@ -41,14 +41,14 @@ use self::windows_handle::verify_directory_no_reparse;
 use self::windows_handle::verify_regular_no_reparse;
 use super::super::ConditionalEntry;
 use crate::LocalRelativePath;
-use crate::local::internal::windows_rooted::create_rooted_directory_with_progress;
 use crate::local::internal::ensure_parent_path_with_sync_dirs_and_progress;
-use crate::local::internal::with_parent_creation_progress;
+use crate::local::internal::windows_rooted::create_rooted_directory_with_progress;
 use crate::local::internal::windows_rooted::native::nt_open_at_with_share_mode;
 use crate::local::internal::windows_rooted::open_conditional_entry_at;
 use crate::local::internal::windows_rooted::open_conditional_parent;
 use crate::local::internal::windows_rooted::open_root_directory;
 use crate::local::internal::windows_rooted::rename_conditional_entry_at;
+use crate::local::internal::with_parent_creation_progress;
 use crate::options::LocalWriteOptions;
 use crate::recovery::LocalRecoveryFileRole;
 mod entry_access;
@@ -123,8 +123,8 @@ impl Namespace {
                 )
             })?
             .to_os_string();
-        let parent = open_root_directory(&parent_path)
-            .map_err(|error| with_parent_creation_progress(error, created_parent))?;
+        let parent =
+            open_root_directory(&parent_path).map_err(|error| with_parent_creation_progress(error, created_parent))?;
         Ok(Self {
             scope: Scope::Host {
                 parent_path: parent_path.clone(),
@@ -176,15 +176,8 @@ impl Namespace {
             let diagnostic_path = Some(namespace_absolute.join(parent.as_path()));
             #[cfg(not(feature = "test-support"))]
             let diagnostic_path = None;
-            create_rooted_directory_with_progress(
-                &root,
-                diagnostic_path,
-                &parent,
-                true,
-                true,
-                &mut created_parent,
-            )
-            .map_err(|error| with_parent_creation_progress(error, created_parent))?;
+            create_rooted_directory_with_progress(&root, diagnostic_path, &parent, true, true, &mut created_parent)
+                .map_err(|error| with_parent_creation_progress(error, created_parent))?;
         }
         let (parent, target_name) = open_conditional_parent(&root, &relative)
             .map_err(|error| with_parent_creation_progress(error, created_parent))?;

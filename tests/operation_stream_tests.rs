@@ -3061,11 +3061,7 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
             ));
             let target = directory.path().join(&relative);
             let submission_path = if rooted { relative } else { target.clone() };
-            let gate = install_test_gate_for_filesystem(
-                "async-open-writer-after-native-open",
-                &filesystem,
-            )
-            .unwrap();
+            let gate = install_test_gate_for_filesystem("async-open-writer-after-native-open", &filesystem).unwrap();
             let (mut opening, facts) = filesystem
                 .submit_open_writer(
                     &manager,
@@ -3100,10 +3096,7 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
                 "created parent must be reported for rooted={rooted}, mode={mode:?}"
             );
             assert_eq!(snapshot.publication, LocalPublicationState::NotPublished);
-            assert_eq!(
-                snapshot.effect_record_error,
-                Some(EffectRecordError::Stopped)
-            );
+            assert_eq!(snapshot.effect_record_error, Some(EffectRecordError::Stopped));
             assert!(
                 settlement.effects.is_empty(),
                 "late parent effect must not be registered"
@@ -3321,9 +3314,7 @@ fn test_staged_writer_parent_preparation_failure_retains_actual_progress() {
         let selector_path = if rooted {
             target.clone()
         } else {
-            std::fs::canonicalize(directory.path())
-                .unwrap()
-                .join(&relative)
+            std::fs::canonicalize(directory.path()).unwrap().join(&relative)
         };
         let fault = install_test_fault_shared_for_path(selector, &selector_path).unwrap();
         let (mut opening, facts) = filesystem
@@ -3362,7 +3353,7 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
     use qubit_local_files::operation::LocalExecutionConfig;
     use qubit_local_files::operation::LocalIoExecutor;
     use qubit_local_files::options::LocalListOptions;
-    use qubit_local_files::test_support::install_test_fault_shared;
+    use qubit_local_files::test_support::install_test_fault_shared_for_path;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
     use qubit_operation::OperationOutcome;
@@ -3394,7 +3385,7 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
         _ => panic!("walker open failed"),
     };
     let observer = walker.close_observer();
-    let fault = install_test_fault_shared("walker-cleanup-panic").unwrap();
+    let fault = install_test_fault_shared_for_path("walker-cleanup-panic", directory.path()).unwrap();
     let close_error = poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap_err();
     assert!(
         close_error

@@ -305,9 +305,14 @@ mod error_contract_tests {
             .expect("final link must not open");
         assert_eq!(error.kind(), ErrorKind::InvalidInput);
         assert!(error.to_string().contains("copy source is not a regular file"));
-        let error = OpenedCopySource::open(&fixture.path().join("missing"), LocalSymlinkPolicy::Reject, None, &budget)
-            .err()
-            .expect("missing source");
+        let error = OpenedCopySource::open(
+            &fixture.path().join("missing"),
+            LocalSymlinkPolicy::Reject,
+            None,
+            &budget,
+        )
+        .err()
+        .expect("missing source");
         assert_eq!(error.kind(), ErrorKind::NotFound);
         let error = OpenedCopySource::open(fixture.path(), LocalSymlinkPolicy::Reject, None, &budget)
             .err()

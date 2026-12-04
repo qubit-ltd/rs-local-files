@@ -136,7 +136,7 @@ impl LocalAtomicWriter {
     /// # Returns
     ///
     /// `true` when parent preparation created at least one directory.
-    #[cfg(any(test, feature = "async"))]
+    #[cfg(feature = "async")]
     pub(crate) fn created_parent(&self) -> bool {
         !self.parent_dirs_to_sync.is_empty()
     }

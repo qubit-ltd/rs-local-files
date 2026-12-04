@@ -233,6 +233,67 @@ fn test_local_file_writer_creates_missing_parent_when_requested() {
     );
 }
 
+/// A host writer accepts a parent directory created after its metadata
+/// preflight.
+#[cfg(feature = "test-support")]
+#[test]
+fn test_local_file_writer_accepts_parent_created_after_preflight() {
+    let directory = tempdir().expect("temporary directory should be created");
+    let parent = directory.path().join("raced-parent");
+    let target = parent.join("payload");
+    let filesystem = LocalFileSystem::host().expect("Host filesystem should open");
+    let _race = install_test_fault("host-sync-parent-created-after-preflight")
+        .expect("external parent creation should be injected once");
+
+    let mut writer = filesystem
+        .open_writer_with_options(
+            &target,
+            &LocalWriteOptions::new(LocalWriteMode::CreateNew).with_create_parent(),
+        )
+        .expect("writer should accept the externally created parent");
+    Output::write_fully(&mut writer, b"payload").expect("writer should accept bytes");
+    let outcome = writer.commit().expect("writer should publish the payload");
+
+    assert_eq!(LocalWriterState::Committed, outcome.state());
+    assert!(parent.is_dir(), "the raced parent should remain a directory");
+    assert_eq!(
+        b"payload",
+        fs::read(target).expect("published payload should read").as_slice()
+    );
+}
+
+/// A native writer failure after parent creation preserves the changed
+/// namespace and the original I/O error in its causal chain.
+#[cfg(unix)]
+#[test]
+fn test_local_file_writer_preserves_error_after_parent_creation() {
+    let directory = tempdir().expect("temporary directory should be created");
+    let parent = directory.path().join("created-parent");
+    let target = parent.join("x".repeat(256));
+    let filesystem = LocalFileSystem::host().expect("Host filesystem should open");
+
+    let error = filesystem
+        .open_writer_with_options(
+            &target,
+            &LocalWriteOptions::new(LocalWriteMode::CreateNew).with_create_parent(),
+        )
+        .expect_err("overlong filename should fail after creating its parent");
+
+    assert!(parent.is_dir(), "the successfully created parent should remain");
+    let rendered = error.to_string();
+    assert!(!rendered.is_empty(), "the writer error should remain printable");
+    let wrapper = StdError::source(&error).expect("writer error should retain its source");
+    assert!(
+        !wrapper.to_string().is_empty(),
+        "the parent creation error should be printable"
+    );
+    let native = StdError::source(wrapper).expect("parent creation error should retain native cause");
+    assert!(
+        !native.to_string().is_empty(),
+        "the native failure should remain printable"
+    );
+}
+
 /// Verifies host staged writers synchronize a newly created parent chain when
 /// the caller requires durable publication.
 #[cfg(not(windows))]

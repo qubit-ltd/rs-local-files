@@ -9,6 +9,8 @@
 use std::any::Any;
 use std::collections::HashMap;
 use std::io;
+#[cfg(feature = "test-support")]
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -77,6 +79,9 @@ pub(super) struct WorkerWalkInner {
     pub(super) close_state: Arc<Mutex<WorkerWalkCloseState>>,
     /// Reserved capacity for worker-side cleanup.
     pub(super) cleanup_permit: Mutex<Option<super::super::internal::permits::Permit>>,
+    /// Namespace root used to scope cleanup fault injection to this walker.
+    #[cfg(feature = "test-support")]
+    pub(super) cleanup_test_path: PathBuf,
     /// 512 KiB reservation held until walker closure for one batch and one
     /// deferred lookahead, each bounded by `LOCAL_WALK_BATCH_BYTES` (256 KiB).
     pub(super) _buffer_budget: Arc<Mutex<super::super::internal::permits::Permit>>,

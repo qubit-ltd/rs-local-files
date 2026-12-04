@@ -83,16 +83,14 @@ impl Namespace {
         } else {
             Vec::new()
         };
-        let parent = File::open(parent_path)
-            .map_err(|error| with_parent_creation_progress(error, !created.is_empty()))?;
+        let parent =
+            File::open(parent_path).map_err(|error| with_parent_creation_progress(error, !created.is_empty()))?;
         let created_parent = !created.is_empty();
         let mut sync_dirs = Vec::new();
         for directory in created {
             if let Some(parent) = directory.parent() {
-                sync_dirs.push(
-                    File::open(parent)
-                        .map_err(|error| with_parent_creation_progress(error, created_parent))?,
-                );
+                sync_dirs
+                    .push(File::open(parent).map_err(|error| with_parent_creation_progress(error, created_parent))?);
             }
         }
         Ok(Self {

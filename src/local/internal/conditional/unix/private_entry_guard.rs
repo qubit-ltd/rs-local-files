@@ -193,6 +193,7 @@ mod tests {
             sync_dirs: Vec::new(),
             namespace_path: directory.join("target"),
             diagnostic_path: Some(directory.join("target")),
+            created_parent: false,
         }
     }
 

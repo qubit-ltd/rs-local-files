@@ -390,8 +390,8 @@ fn test_host_copy_deadline_after_staging_creation_cleans_temporary_file() {
     let source = fixture.path().join("source");
     let target = fixture.path().join("target");
     fs::write(&source, b"source").expect("source should exist");
-    let _fault = crate::test_support::install_test_fault("host-copy-staging-created")
-        .expect("fault should be installed");
+    let _fault =
+        crate::test_support::install_test_fault("host-copy-staging-created").expect("fault should be installed");
 
     let failure = LocalFileSystem::host()
         .expect("host filesystem should open")

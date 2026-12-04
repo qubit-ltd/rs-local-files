@@ -158,13 +158,13 @@ pub(crate) use path_operations::ensure_parent_path;
 pub(crate) use path_operations::ensure_parent_path_with_budget;
 #[cfg(test)]
 pub(crate) use path_operations::ensure_parent_path_with_sync_dirs;
-#[cfg(feature = "digest")]
-pub(crate) use path_operations::error_created_parent;
 pub(crate) use path_operations::ensure_parent_path_with_sync_dirs_and_progress;
 #[cfg(feature = "digest")]
-pub(crate) use path_operations::with_parent_creation_progress;
+pub(crate) use path_operations::error_created_parent;
 #[cfg(test)]
 pub(crate) use path_operations::remove_any_path;
+#[cfg(feature = "digest")]
+pub(crate) use path_operations::with_parent_creation_progress;
 pub(crate) use publication_state::copy_failure_indeterminate;
 pub(crate) use publication_state::copy_failure_published;
 pub(crate) use publication_state::copy_failure_unchanged;

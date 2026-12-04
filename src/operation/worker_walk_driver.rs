@@ -162,6 +162,8 @@ impl WorkerWalkDriver {
         buffer_budget: Arc<Mutex<super::super::internal::permits::Permit>>,
         handle_budget: Arc<super::super::internal::permits::Permit>,
     ) -> io::Result<ResourceRef<LocalWalkResource>> {
+        #[cfg(feature = "test-support")]
+        let cleanup_test_path = walker.root().to_path_buf();
         let resources = scope
             .resource_scope(qubit_operation::ResourceScopeOptions { capacity: 1 })
             .map_err(|error| {
@@ -185,6 +187,8 @@ impl WorkerWalkDriver {
             stop_requested: AtomicBool::new(false),
             close_state: Arc::clone(&close_state),
             cleanup_permit: Mutex::new(Some(cleanup_permit)),
+            #[cfg(feature = "test-support")]
+            cleanup_test_path,
             _buffer_budget: buffer_budget,
             _handle_budget: Mutex::new(Some(handle_budget)),
             #[cfg(test)]
@@ -470,7 +474,7 @@ fn schedule_cleanup_attempt(inner: Arc<WorkerWalkInner>) {
     let job: Box<dyn FnOnce() + Send> = Box::new(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> io::Result<()> {
             #[cfg(feature = "test-support")]
-            if crate::local::take_test_support("walker-cleanup-panic") {
+            if crate::local::take_test_support_for_path("walker-cleanup-panic", &job_inner.cleanup_test_path) {
                 panic!("injected walker cleanup task panic");
             }
             {
@@ -862,6 +866,8 @@ mod tests {
         let walker = filesystem
             .list_with_options(list_path, &LocalListOptions::default())
             .unwrap();
+        #[cfg(feature = "test-support")]
+        let cleanup_test_path = walker.root().to_path_buf();
         let cleanup_permit = executor.reserve_cleanup().unwrap();
         let buffer_budget = Arc::new(Mutex::new(PermitPool::new(1).try_acquire(1).unwrap()));
         WorkerWalkDriver(Arc::new(WorkerWalkInner {
@@ -875,6 +881,8 @@ mod tests {
             stop_requested: AtomicBool::new(false),
             close_state: Arc::new(Mutex::new(WorkerWalkCloseState::default())),
             cleanup_permit: Mutex::new(Some(cleanup_permit)),
+            #[cfg(feature = "test-support")]
+            cleanup_test_path,
             _buffer_budget: buffer_budget,
             _handle_budget: Mutex::new(Some(handle_budget)),
             batch_transfer_test_gate: Mutex::new(None),

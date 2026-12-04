@@ -124,11 +124,11 @@ impl LocalFileSystem {
                 ConditionalWriterBackend::host(&host_path, options).map_err(|error| {
                     let created_parent = crate::local::internal::error_created_parent(&error);
                     let error = LocalFileError::from_io(
-                            LocalFileOperation::OpenWriter,
-                            Some(resolved.namespace_absolute().to_path_buf()),
-                            None,
-                            error,
-                        );
+                        LocalFileOperation::OpenWriter,
+                        Some(resolved.namespace_absolute().to_path_buf()),
+                        None,
+                        error,
+                    );
                     let error = if created_parent {
                         error.with_effect_state(crate::error::LocalFileEffectState::PartiallyApplied)
                     } else {
