@@ -21,6 +21,18 @@ pub(super) struct ParentCreationError {
     pub(super) source: Error,
 }
 
+impl ParentCreationError {
+    /// Recovers the original native error and confirms parent creation.
+    ///
+    /// # Returns
+    ///
+    /// The unwrapped I/O error and `true`, because this wrapper is created
+    /// only after at least one parent directory was created.
+    pub(super) fn into_parts(self) -> (Error, bool) {
+        (self.source, true)
+    }
+}
+
 impl fmt::Display for ParentCreationError {
     /// Formats the underlying I/O error.
     ///

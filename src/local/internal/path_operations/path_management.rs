@@ -65,6 +65,36 @@ pub(crate) fn error_created_parent(error: &Error) -> bool {
         .is_some()
 }
 
+/// Removes the owned parent-progress wrapper while retaining native error data.
+///
+/// Ordinary I/O errors are returned unchanged with no confirmed progress.
+///
+/// # Parameters
+///
+/// - `error`: Native I/O failure returned by a parent-aware operation.
+///
+/// # Returns
+///
+/// The original I/O error and whether this call created a parent directory.
+#[cfg(feature = "digest")]
+pub(crate) fn into_parent_creation_progress(error: Error) -> (Error, bool) {
+    let contains_parent_progress = error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<ParentCreationError>())
+        .is_some();
+    if !contains_parent_progress {
+        return (error, false);
+    }
+
+    let source = error
+        .into_inner()
+        .expect("a recognized ParentCreationError is stored as the I/O error source");
+    let parent_error = source
+        .downcast::<ParentCreationError>()
+        .expect("the owned I/O error source remains the recognized ParentCreationError");
+    parent_error.into_parts()
+}
+
 /// Resolves `path` to a lexical absolute path at the current point in time.
 ///
 /// # Parameters
@@ -545,6 +575,7 @@ mod parent_creation_progress_tests {
     use std::io::Error;
 
     use super::error_created_parent;
+    use super::into_parent_creation_progress;
     use super::with_parent_creation_progress;
 
     #[test]
@@ -562,6 +593,27 @@ mod parent_creation_progress_tests {
                 .expect("wrapped error should retain the native source")
                 .to_string()
         );
+    }
+
+    #[test]
+    fn test_unwrap_parent_creation_progress_restores_owned_native_error() {
+        let original = Error::from_raw_os_error(36);
+        let wrapped = with_parent_creation_progress(original, true);
+
+        let (error, created) = into_parent_creation_progress(wrapped);
+
+        assert!(created);
+        assert_eq!(Some(36), error.raw_os_error());
+    }
+
+    #[test]
+    fn test_unwrap_parent_creation_progress_leaves_ordinary_error_unchanged() {
+        let original = Error::from_raw_os_error(13);
+
+        let (error, created) = into_parent_creation_progress(original);
+
+        assert!(!created);
+        assert_eq!(Some(13), error.raw_os_error());
     }
 }
 
