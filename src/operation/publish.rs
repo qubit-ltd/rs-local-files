@@ -396,6 +396,28 @@ pub(super) fn abort_managed_writer_after_stop(
     }
 }
 
+/// Records that opening a local writer created its parent directory.
+///
+/// The target remains unpublished; a later commit records its own publication
+/// fact independently.
+pub(super) fn record_writer_parent_creation(
+    scope: &qubit_operation::OperationScope,
+    observer: &LocalFactObserver,
+) {
+    record_local_effect_with_fact(
+        scope,
+        observer,
+        LocalFactSnapshot {
+            modified_count: 1,
+            publication: LocalPublicationState::NotPublished,
+            durability: LocalDurabilityState::Unknown,
+            ..LocalFactSnapshot::default()
+        },
+        EffectFact::Known,
+        "local writer parent creation",
+    );
+}
+
 /// Records publication and durability facts for a completed writer action.
 ///
 /// # Parameters

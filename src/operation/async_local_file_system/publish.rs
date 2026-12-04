@@ -65,6 +65,7 @@ use crate::operation::publish::record_local_effect;
 use crate::operation::publish::record_stage_write;
 use crate::operation::publish::record_temp_failure;
 use crate::operation::publish::record_writer_effect;
+use crate::operation::publish::record_writer_parent_creation;
 use crate::operation::publish::stop_report;
 use crate::operation::publish::transition_temp_native;
 use crate::operation::publish::update_writer_effect_observer;
@@ -231,34 +232,20 @@ impl AsyncLocalFileSystem {
                             )
                         );
                         if created_parent {
-                            record_local_effect(
-                                scope,
-                                &observer,
-                                1,
-                                0,
-                                LocalPublicationState::NotPublished,
-                                LocalDurabilityState::Unknown,
-                            );
+                            record_writer_parent_creation(scope, &observer);
                         }
                         return OperationOutcome::Failed(LocalWriterCommandError::Open(error));
                     }
                 };
                 let created_parent = writer.created_parent();
                 if created_parent {
-                    record_local_effect(
-                        scope,
-                        &observer,
-                        1,
-                        0,
-                        LocalPublicationState::NotPublished,
-                        LocalDurabilityState::Unknown,
-                    );
+                    record_writer_parent_creation(scope, &observer);
                 }
                 let parent_effect_recorded = created_parent;
                 *lock_publication_state(&writer_resource.native) = Some(writer);
                 let submitted_bytes = request.bytes.len() as u64;
                 let append_mode = request.options.mode() == crate::LocalWriteMode::Append;
-                let mut append_effect_recorded = parent_effect_recorded;
+                let mut append_effect_recorded = false;
                 let mut offset = 0;
                 while offset < request.bytes.len() {
                     if let Some(stop) = stop_report(scope) {
@@ -345,7 +332,9 @@ impl AsyncLocalFileSystem {
                     ));
                 }
                 #[cfg(feature = "test-support")]
-                if append_effect_recorded && crate::local::test_support_enabled("lf7-append-panic-after-write") {
+                if append_effect_recorded
+                    && crate::local::test_support_enabled_for_path("lf7-append-panic-after-write", &destination)
+                {
                     let _ = crate::local::test_fault_error();
                     panic!("injected panic after direct append");
                 }
@@ -379,7 +368,15 @@ impl AsyncLocalFileSystem {
                         } else {
                             LocalDurabilityState::Unknown
                         };
-                        if append_effect_recorded || parent_effect_recorded {
+                        if parent_effect_recorded && !append_mode {
+                            record_writer_effect(
+                                scope,
+                                &observer,
+                                outcome.bytes_written(),
+                                LocalPublicationState::Published,
+                                durability,
+                            );
+                        } else if append_effect_recorded || parent_effect_recorded {
                             update_writer_effect_observer(
                                 &observer,
                                 0,
@@ -413,15 +410,22 @@ impl AsyncLocalFileSystem {
                                 LocalPublicationState::Published,
                                 durability,
                             );
+                        } else if parent_effect_recorded && publication == LocalPublicationState::Published {
+                            record_local_effect(
+                                scope,
+                                &observer,
+                                1,
+                                if append_mode { 0 } else { submitted_bytes },
+                                publication,
+                                writer_durability,
+                            );
+                        } else if parent_effect_recorded && publication == LocalPublicationState::Unknown {
+                            record_writer_effect(scope, &observer, 0, publication, writer_durability);
                         } else if parent_effect_recorded {
                             update_writer_effect_observer(
                                 &observer,
                                 0,
-                                if publication == LocalPublicationState::Published && !append_mode {
-                                    submitted_bytes
-                                } else {
-                                    0
-                                },
+                                0,
                                 publication,
                                 writer_durability,
                             );
@@ -903,28 +907,14 @@ impl AsyncLocalFileSystem {
                                 )
                             );
                             if created_parent {
-                                record_local_effect(
-                                    scope,
-                                    &observer,
-                                    1,
-                                    0,
-                                    LocalPublicationState::NotPublished,
-                                    LocalDurabilityState::Unknown,
-                                );
+                                record_writer_parent_creation(scope, &observer);
                             }
                             return OperationOutcome::Failed(LocalConditionalWriterCommandError::Open(error));
                         }
                     };
                 let parent_effect_recorded = writer.created_parent();
                 if parent_effect_recorded {
-                    record_local_effect(
-                        scope,
-                        &observer,
-                        1,
-                        0,
-                        LocalPublicationState::NotPublished,
-                        LocalDurabilityState::Unknown,
-                    );
+                    record_writer_parent_creation(scope, &observer);
                 }
                 *lock_publication_state(&writer_resource.native) = Some(writer);
                 let mut offset = 0;
@@ -998,9 +988,9 @@ impl AsyncLocalFileSystem {
                             LocalDurabilityState::Unknown
                         };
                         if parent_effect_recorded {
-                            update_writer_effect_observer(
+                            record_writer_effect(
+                                scope,
                                 &observer,
-                                0,
                                 outcome.write_outcome().bytes_written(),
                                 LocalPublicationState::Published,
                                 durability,
@@ -1020,10 +1010,10 @@ impl AsyncLocalFileSystem {
                         match error.publication() {
                             crate::outcome::LocalConditionalPublicationState::Published => {
                                 if parent_effect_recorded {
-                                    update_writer_effect_observer(
+                                    record_writer_effect(
+                                        scope,
                                         &observer,
-                                        0,
-                                        0,
+                                        request.bytes.len() as u64,
                                         LocalPublicationState::Published,
                                         LocalDurabilityState::Failed,
                                     );
@@ -1040,9 +1030,9 @@ impl AsyncLocalFileSystem {
                             }
                             crate::outcome::LocalConditionalPublicationState::Indeterminate => {
                                 if parent_effect_recorded {
-                                    update_writer_effect_observer(
+                                    record_writer_effect(
+                                        scope,
                                         &observer,
-                                        0,
                                         0,
                                         LocalPublicationState::Unknown,
                                         LocalDurabilityState::Unknown,
