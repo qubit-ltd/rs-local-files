@@ -1013,7 +1013,7 @@ impl AsyncLocalFileSystem {
                                     record_writer_effect(
                                         scope,
                                         &observer,
-                                        0,
+                                        request.bytes.len() as u64,
                                         LocalPublicationState::Published,
                                         LocalDurabilityState::Failed,
                                     );
