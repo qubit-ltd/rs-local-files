@@ -38,10 +38,15 @@ mod publish;
 /// record permit across the caller's value and internal clones. Dropping the
 /// caller's observer releases only that reference; the permit returns when the
 /// last holder is dropped. In
-/// the writer-open path, local facts can be updated even when the manager
-/// rejects the corresponding effect record after a stop request. The rejected
-/// record is exposed as `effect_record_error`; it does not erase the observed
-/// local facts. Read the observer after settlement to see the final snapshot.
+/// the writer-open path, local facts can include parent creation and target
+/// publication even when the manager rejects a corresponding effect record
+/// after a stop request. The rejected record is exposed as
+/// `effect_record_error`; it does not erase the observed local facts. A
+/// `Stopped` outcome may arrive before final facts. For early resource cleanup,
+/// the observer may be released. To inspect final facts, close and drop the
+/// writer in that order, wait for settlement while retaining the observer,
+/// copy its snapshot, then drop the observer or return the snapshot. Existing
+/// parents or a target conflict can leave an open failure with no local effect.
 /// A writer resource already admitted to the manager is still cleaned up
 /// during settlement even if its late effect record is rejected. In the
 /// complete-read path shown below, the task's observer clone is dropped
@@ -434,8 +439,14 @@ impl AsyncLocalFileSystem {
         }
     }
     /// Submits a worker-backed writer open. Accepted bytes are sent to the
-    /// native writer on the executor; the returned observer reports the final
-    /// commit fact.
+    /// native writer on the executor; the returned observer reports confirmed
+    /// parent creation and target publication facts. An open failure is
+    /// `PartiallyApplied` only if this request created parent directories
+    /// before failing; an existing parent or target conflict may have no local
+    /// effect. If manager registration fails, `effect_record_error` reports
+    /// it without erasing local facts. A stopped outcome may precede final
+    /// facts, so retain the observer through settlement and then read its
+    /// snapshot when those facts are needed.
     /// Admission is bound to this executor's operation group; a draining group
     /// rejects new opens while accepted resources retain their cleanup path.
     ///
