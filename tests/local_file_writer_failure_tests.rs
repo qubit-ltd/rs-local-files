@@ -40,7 +40,7 @@ use qubit_local_files::outcome::LocalWriterState;
 use qubit_local_files::policy::LocalDurabilityRequirement;
 #[cfg(all(feature = "test-support", unix))]
 use qubit_local_files::policy::LocalFileSyncRequirement;
-#[cfg(all(feature = "test-support", unix))]
+#[cfg(feature = "test-support")]
 use qubit_local_files::test_support::install_test_fault;
 use tempfile::tempdir;
 
