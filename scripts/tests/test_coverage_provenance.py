@@ -634,9 +634,56 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 continue
         return members
 
+    def _start_registered_wrapper(self, script, env, *, args=(), timeout=10):
+        """Start a wrapper whose collector reports its group before it can run."""
+        control_parent, control_child = socket.socketpair()
+        wrapper = subprocess.Popen(
+            [sys.executable, str(script), *args], text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            stdin=control_child, start_new_session=True,
+        )
+        control_child.close()
+        registered_group = None
+        try:
+            handshake = bytearray()
+            deadline = time.monotonic() + timeout
+            while b"\n" not in handshake and time.monotonic() < deadline:
+                ready = select.select([control_parent], [], [], 0.05)[0]
+                if ready:
+                    chunk = control_parent.recv(64)
+                    if not chunk:
+                        break
+                    handshake.extend(chunk)
+                if wrapper.poll() is not None:
+                    break
+            line = bytes(handshake).splitlines()[0]
+            group_id = int(line)
+            if group_id <= 1 or os.getpgid(group_id) != group_id:
+                raise AssertionError(f"launcher reported an unowned process group: {group_id}")
+            registered_group = group_id
+            control_parent.sendall(b"go\n")
+            return wrapper, group_id
+        except BaseException:
+            # EOF on the inherited control channel makes a waiting launcher exit.
+            control_parent.close()
+            self._stop_owned_fixture(wrapper, registered_group)
+            raise
+        finally:
+            if not control_parent._closed:
+                control_parent.close()
+
     def _stop_owned_fixture(self, wrapper, collector_group=None, child_pid=None):
-        """Reclaim only groups recorded at fixture launch boundaries, then witness exit."""
-        groups = {group for group in (collector_group, wrapper.pid) if group is not None}
+        """Reclaim only fixture Popen groups and explicitly registered groups."""
+        groups = {wrapper.pid}
+        owned_processes = []
+        if collector_group is not None:
+            if isinstance(collector_group, subprocess.Popen):
+                groups.add(collector_group.pid)
+                owned_processes.append(collector_group)
+            elif isinstance(collector_group, int) and collector_group > 1:
+                groups.add(collector_group)
+            else:
+                raise TypeError("collector ownership must be a Popen or registered process-group id")
         for group_id in groups:
             try:
                 os.killpg(group_id, signal.SIGTERM)
@@ -661,6 +708,9 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 except ProcessLookupError:
                     wrapper.kill()
                 wrapper.communicate(timeout=5)
+        for process in owned_processes:
+            if process.poll() is None:
+                process.wait(timeout=5)
         for stream in (wrapper.stdout, wrapper.stderr):
             if stream is not None and not stream.closed:
                 stream.close()
@@ -678,27 +728,12 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         self.assertEqual(remaining, {group_id: [] for group_id in groups},
                          f"owned fixture process groups remain after bounded cleanup: {remaining}")
 
-    def _stop_zombie_fixture(self, wrapper, collector_owner, child_pid):
-        # Existing lifecycle fixtures supply either their launch Popen or a
-        # diagnostic marker. Keep that path for the legacy checks; the
-        # marker-failure regression below uses its independent socket record.
-        try:
-            collector_group = (collector_owner.pid if isinstance(collector_owner, subprocess.Popen)
-                               else int(Path(collector_owner).read_text(encoding="ascii")))
-        except (OSError, ValueError, FileNotFoundError):
-            collector_group = None
-        if collector_group is not None:
-            try:
-                os.killpg(collector_group, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        if isinstance(collector_owner, subprocess.Popen):
-            collector_owner.wait(timeout=5)
+    def _stop_zombie_fixture(self, wrapper, collector_group, child_pid):
         self._stop_owned_fixture(wrapper, collector_group, child_pid)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process groups")
     def test_zombie_fixture_cleanup_stops_wrapper_after_signaling_collector_group(self):
-        command = [sys.executable, "-c", "import time; time.sleep(60)"]
+        command = [sys.executable, "-c", "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"]
         with subprocess.Popen(command, start_new_session=True) as wrapper:
             with subprocess.Popen(command, start_new_session=True) as collector:
                 started = self.root / "collector-process-group"
@@ -706,7 +741,7 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 try:
                     self._stop_zombie_fixture(wrapper, collector, None)
                     self.assertIsNotNone(wrapper.poll())
-                    self.assertEqual(collector.wait(timeout=5), -signal.SIGKILL)
+                    self.assertIn(collector.wait(timeout=5), (-signal.SIGTERM, -signal.SIGKILL))
                 finally:
                     for process in (wrapper, collector):
                         if process.poll() is None:
@@ -717,7 +752,9 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         outputs = self.write_old_outputs()
         group_control = self.root / "collector-group-control"
         self.coverage.write_text(
-            "import os,pathlib,time\n"
+            "import os,pathlib,socket,time\n"
+            "control=socket.socket(fileno=0); control.sendall((str(os.getpid())+'\\n').encode())\n"
+            "if control.recv(16) != b'go\\n': raise SystemExit(91)\n"
             f"pathlib.Path({str(group_control)!r}).write_text(str(os.getpid()), encoding='ascii')\n"
             "while True: time.sleep(1)\n",
             encoding="utf-8",
@@ -725,22 +762,20 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         env = os.environ.copy()
         env["RLF_COVERAGE_COMMAND"] = str(self.coverage)
         env["RLF_COVERAGE_TEST_MODE"] = "1"
-        wrapper = subprocess.Popen(
-            [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, start_new_session=True,
-        )
+        wrapper, registered_group = self._start_registered_wrapper(
+            SCRIPT, env, args=("--project-root", str(self.root)))
         try:
             self._wait_for_path(group_control, wrapper)
             self.assertTrue(wrapper.poll() is None, "wrapper must still own the unready collector")
             self.assertFalse((self.root / "collector-ready").exists())
             self.assertFalse((self.root / "zombie-child-pid").exists())
-            self._stop_zombie_fixture(wrapper, group_control, None)
+            self._stop_zombie_fixture(wrapper, registered_group, None)
             self.assertIsNotNone(wrapper.poll())
             self.assertEqual((self.root / "coverage-summary.md").read_bytes(),
                              outputs["coverage-summary.md"])
             self.assertFalse((self.root / "coverage-metadata.json").exists())
         finally:
-            self._stop_zombie_fixture(wrapper, group_control, None)
+            self._stop_zombie_fixture(wrapper, registered_group, None)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux collector process groups")
     def test_collector_group_cleanup_does_not_depend_on_diagnostic_marker(self):
@@ -804,7 +839,6 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                     marker.unlink(missing_ok=True)
                     child_pid_path.unlink(missing_ok=True)
                     collector_ready.unlink(missing_ok=True)
-                    control_parent, control_child = socket.socketpair()
                     env = os.environ.copy()
                     env.update({
                         "RLF_COVERAGE_COMMAND": str(launcher),
@@ -823,29 +857,12 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                         env.pop("FAKE_GROUP_CONTROL", None)
                         env.pop("FAKE_COLLECTOR_GROUP_CONTROL", None)
                         env.pop("FAKE_INVALID_GROUP_CONTROL", None)
-                    wrapper = subprocess.Popen(
-                        [sys.executable, str(wrapper_script), "--project-root", str(self.root)],
-                        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-                        stdin=control_child, start_new_session=True,
-                    )
-                    control_child.close()
-                    group_id = None
+                    wrapper, group_id = self._start_registered_wrapper(
+                        wrapper_script, env, args=("--project-root", str(self.root)))
                     owned_child = None
                     stdout = stderr = ""
                     wrapper_reclaimed_group = False
                     try:
-                        handshake = b""
-                        deadline = time.monotonic() + 10
-                        while b"\n" not in handshake and time.monotonic() < deadline:
-                            ready = select.select([control_parent], [], [], 0.05)[0]
-                            if ready:
-                                handshake += control_parent.recv(64)
-                            if wrapper.poll() is not None:
-                                break
-                        self.assertIn(b"\n", handshake, "launcher did not publish its group identity")
-                        group_id = int(handshake.splitlines()[0])
-                        self.assertEqual(os.getpgid(group_id), group_id)
-                        control_parent.sendall(b"go\n")
                         if start_child:
                             self._wait_for_path(child_pid_path, wrapper)
                             owned_child = int(child_pid_path.read_text(encoding="ascii"))
@@ -907,10 +924,63 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                         self.assertEqual(group_members, [], "confirmed collector group was not fully reclaimed")
                         wrapper_reclaimed_group = True
                     finally:
-                        control_parent.close()
                         self._stop_owned_fixture(wrapper, group_id, owned_child)
                     self.assertIsNotNone(group_id)
                     self.assertIsNotNone(wrapper.returncode)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process groups")
+    def test_unregistered_group_is_not_signaled_when_startup_handshake_fails(self):
+        launcher = self.root / "invalid-collector-launcher.py"
+        launcher.write_text(
+            "import socket\n"
+            "control=socket.socket(fileno=0)\n"
+            "control.sendall(b'invalid-group\\n')\n"
+            "control.recv(16)\n",
+            encoding="utf-8",
+        )
+        signal_seen = self.root / "unowned-group-signaled"
+        unrelated = subprocess.Popen(
+            [sys.executable, "-c",
+             "import pathlib,signal,time; p=pathlib.Path(%r); "
+             "signal.signal(signal.SIGTERM,lambda *_:p.touch()); time.sleep(60)" % str(signal_seen)],
+            start_new_session=True,
+        )
+        try:
+            with self.assertRaises(ValueError):
+                self._start_registered_wrapper(launcher, os.environ.copy())
+            self.assertIsNone(unrelated.poll(), "unregistered process group must remain alive")
+            self.assertFalse(signal_seen.exists(), "cleanup signaled a group without registered ownership")
+        finally:
+            if unrelated.poll() is None:
+                unrelated.terminate()
+                try:
+                    unrelated.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    unrelated.kill()
+            unrelated.wait(timeout=5)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process groups")
+    def test_registered_group_is_reclaimed_after_post_start_exception(self):
+        ready = self.root / "post-start-ready"
+        self.coverage.write_text(
+            "import pathlib,socket,time\n"
+            "control=socket.socket(fileno=0); control.sendall((str(__import__('os').getpid())+'\\n').encode())\n"
+            "if control.recv(16) != b'go\\n': raise SystemExit(91)\n"
+            f"pathlib.Path({str(ready)!r}).touch()\n"
+            "while True: time.sleep(1)\n",
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        env.update({"RLF_COVERAGE_COMMAND": str(self.coverage), "RLF_COVERAGE_TEST_MODE": "1"})
+        wrapper, registered_group = self._start_registered_wrapper(
+            SCRIPT, env, args=("--project-root", str(self.root)))
+        try:
+            self._wait_for_path(ready, wrapper)
+            with self.assertRaisesRegex(RuntimeError, "injected post-start failure"):
+                raise RuntimeError("injected post-start failure")
+        finally:
+            self._stop_owned_fixture(wrapper, registered_group)
+        self.assertEqual(self._process_group_members(registered_group), [])
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux subreaper behavior")
     def test_linux_subreaper_state_is_restored_after_collector_spawn_failure(self):
@@ -1269,8 +1339,11 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
         fifo = self.root.with_suffix(".grandchild-gate")
         os.mkfifo(fifo)
         self.coverage.write_text(
-            """import os, pathlib, signal, subprocess, sys, time
+            """import os, pathlib, signal, socket, subprocess, sys, time
 root = pathlib.Path.cwd()
+control = socket.socket(fileno=0)
+control.sendall((str(os.getpid()) + '\\n').encode())
+if control.recv(16) != b'go\\n': raise SystemExit(91)
 started = pathlib.Path(os.environ['FAKE_GRANDCHILD_STARTED'])
 stop_seen = pathlib.Path(os.environ['FAKE_GRANDCHILD_STOP'])
 fifo = os.environ['FAKE_GRANDCHILD_FIFO']
@@ -1292,11 +1365,8 @@ while True:
         env["FAKE_GRANDCHILD_STOP"] = str(stop_seen)
         env["FAKE_GRANDCHILD_FIFO"] = str(fifo)
         env["GITHUB_STEP_SUMMARY"] = str(github_summary)
-        wrapper = subprocess.Popen(
-            [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-            start_new_session=True,
-        )
+        wrapper, registered_group = self._start_registered_wrapper(
+            SCRIPT, env, args=("--project-root", str(self.root)))
         gate = None
         try:
             self._wait_for_path(started, wrapper)
@@ -1315,17 +1385,7 @@ while True:
             with load_script().output_root_lock(self.root):
                 pass
         finally:
-            if started.exists():
-                try:
-                    os.killpg(int(started.read_text()), signal.SIGKILL)
-                except (ProcessLookupError, ValueError):
-                    pass
-            if wrapper.poll() is None:
-                try:
-                    os.killpg(wrapper.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                wrapper.communicate(timeout=10)
+            self._stop_owned_fixture(wrapper, registered_group)
             if gate is not None:
                 os.close(gate)
             fifo.unlink(missing_ok=True)
@@ -1355,7 +1415,9 @@ while True:
             "while True: time.sleep(1)\n"
         )
         collector_code = (
-            "import os,pathlib,signal,subprocess,sys,time\n"
+            "import os,pathlib,signal,socket,subprocess,sys,time\n"
+            "control=socket.socket(fileno=0); control.sendall((str(os.getpid())+'\\n').encode())\n"
+            "if control.recv(16) != b'go\\n': raise SystemExit(91)\n"
             f"pathlib.Path({str(collector_group_control)!r}).write_text(str(os.getpid()), encoding='ascii')\n"
             f"child_code={child_code!r}\n"
             f"child=subprocess.Popen([sys.executable,'-c',child_code], cwd={str(self.root)!r})\n"
@@ -1373,13 +1435,11 @@ while True:
         # Behavior fixture preserves the unreaped-zombie implementation from 4fc6a118.
         baseline_script = Path(__file__).parent / "fixtures" / "coverage-provenance-4fc6a118.py"
         baseline = None
+        baseline_group = None
         baseline_child_pid = None
         try:
-            baseline = subprocess.Popen(
-                [sys.executable, str(baseline_script), "--project-root", str(self.root)],
-                text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-                start_new_session=True,
-            )
+            baseline, baseline_group = self._start_registered_wrapper(
+                baseline_script, env, args=("--project-root", str(self.root)))
             self._wait_for_path(started, baseline)
             baseline_child_pid = int(child_pid_path.read_text(encoding="ascii"))
             baseline.send_signal(signal.SIGINT)
@@ -1409,15 +1469,12 @@ while True:
                     self.assertEqual((self.root / relative).read_bytes(), content)
         finally:
             if baseline is not None:
-                self._stop_zombie_fixture(baseline, collector_group_control, baseline_child_pid)
+                self._stop_zombie_fixture(baseline, baseline_group, baseline_child_pid)
 
         for marker in (started, child_pid_path, child_exited, child_ready, collector_group_control):
             marker.unlink(missing_ok=True)
-        wrapper = subprocess.Popen(
-            [sys.executable, str(SCRIPT), "--project-root", str(self.root)],
-            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-            start_new_session=True,
-        )
+        wrapper, collector_group = self._start_registered_wrapper(
+            SCRIPT, env, args=("--project-root", str(self.root)))
         child_pid = None
         try:
             self._wait_for_path(started, wrapper)
@@ -1436,7 +1493,7 @@ while True:
                 else:
                     self.assertEqual((self.root / relative).read_bytes(), content)
         finally:
-            self._stop_zombie_fixture(wrapper, collector_group_control, child_pid)
+            self._stop_zombie_fixture(wrapper, collector_group, child_pid)
 
     @unittest.skipIf(os.name == "nt", "POSIX baseline process behavior")
     def test_baseline_interrupt_can_leave_a_late_report_writer(self):
