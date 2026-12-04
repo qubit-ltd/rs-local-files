@@ -815,9 +815,25 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
         )
         failed_child.close()
-        failed_parent.recv(64)
-        failed_parent.close()
         try:
+            try:
+                handshake_deadline = time.monotonic() + 3
+                handshake = bytearray()
+                while b"\n" not in handshake and time.monotonic() < handshake_deadline:
+                    ready = select.select(
+                        [failed_parent], [], [], max(0, handshake_deadline - time.monotonic())
+                    )[0]
+                    if not ready:
+                        break
+                    chunk = failed_parent.recv(64)
+                    if not chunk:
+                        break
+                    handshake.extend(chunk)
+                self.assertIn(b"\n", handshake,
+                              "launcher did not publish its group identity before the registration deadline")
+            finally:
+                # Closing the channel releases a launcher even when registration fails.
+                failed_parent.close()
             failed_stdout, failed_stderr = failed_launcher.communicate(timeout=3)
             self.assertEqual(failed_launcher.returncode, 91,
                              f"failed handshake must close the launcher within a bound: {failed_stdout}{failed_stderr}")
