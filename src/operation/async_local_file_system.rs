@@ -578,14 +578,7 @@ impl AsyncLocalFileSystem {
                                     | crate::error::LocalFileEffectState::Applied
                             )
                         ) {
-                            super::publish::record_local_effect(
-                                scope,
-                                &effect_observer,
-                                1,
-                                0,
-                                super::LocalPublicationState::NotPublished,
-                                super::LocalDurabilityState::Unknown,
-                            );
+                            super::publish::record_writer_parent_creation(scope, &effect_observer);
                         }
                         drop(resource);
                         return OperationOutcome::Failed(error);
@@ -598,14 +591,7 @@ impl AsyncLocalFileSystem {
                 );
                 let created_parent = writer.created_parent();
                 if created_parent {
-                    super::publish::record_local_effect(
-                        scope,
-                        &effect_observer,
-                        1,
-                        0,
-                        super::LocalPublicationState::NotPublished,
-                        super::LocalDurabilityState::Unknown,
-                    );
+                    super::publish::record_writer_parent_creation(scope, &effect_observer);
                 }
                 if let Err(error) = resource.install_native(super::stream::LocalNativeStream::Writer(Box::new(writer)))
                 {

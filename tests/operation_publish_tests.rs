@@ -112,7 +112,12 @@ fn assert_publication_matrix_completion<T, E>(
     let outcome = operation.wait_outcome().unwrap();
     if stop_before_publish {
         assert!(matches!(outcome, OperationOutcome::Stopped(_)), "{outcome:?}");
-        operation.wait_settlement().unwrap();
+        let settlement = operation.wait_settlement().unwrap();
+        assert_eq!(
+            settlement.effects.iter().map(|effect| effect.description.as_str()).collect::<Vec<_>>(),
+            ["local writer parent creation"],
+            "stopped writer retains the accepted parent effect in order"
+        );
         assert!(root.join("outer/inner").is_dir());
         assert!(!target.exists());
         assert_eq!(
@@ -126,7 +131,12 @@ fn assert_publication_matrix_completion<T, E>(
         );
     } else {
         assert!(matches!(outcome, OperationOutcome::Succeeded(_)), "{outcome:?}");
-        operation.wait_settlement().unwrap();
+        let settlement = operation.wait_settlement().unwrap();
+        assert_eq!(
+            settlement.effects.iter().map(|effect| effect.description.as_str()).collect::<Vec<_>>(),
+            ["local writer parent creation", "local writer publication"],
+            "parent creation precedes target publication deterministically"
+        );
         assert_eq!(std::fs::read(target).unwrap(), b"payload");
         assert_eq!(
             observer.snapshot().publication,
@@ -2019,7 +2029,7 @@ fn test_failed_abort_after_stop_returns_retryable_writer_and_cleanup_error() {
 #[cfg(feature = "test-support")]
 #[test]
 fn test_append_effect_is_published_before_worker_panic_and_cleanup_releases_writer() {
-    use qubit_local_files::test_support::install_test_fault_shared;
+    use qubit_local_files::test_support::install_test_fault_shared_for_path;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
@@ -2029,7 +2039,7 @@ fn test_append_effect_is_published_before_worker_panic_and_cleanup_releases_writ
     std::fs::write(&destination, b"prefix:").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
-    let fault = install_test_fault_shared("lf7-append-panic-after-write").unwrap();
+    let fault = install_test_fault_shared_for_path("lf7-append-panic-after-write", &destination).unwrap();
     let (mut operation, observer) = filesystem
         .submit_writer_commit(
             &manager,
@@ -2058,6 +2068,28 @@ fn test_append_effect_is_published_before_worker_panic_and_cleanup_releases_writ
     let settlement = operation.wait_settlement().unwrap();
     assert_eq!(settlement.released_count, 1);
     assert_eq!(settlement.recovery_count, 0);
+
+    let staged = directory.path().join("new-parent/nested/staged");
+    let (mut staged_operation, staged_observer) = filesystem
+        .submit_writer_commit(
+            &manager,
+            Default::default(),
+            LocalWriterCommitRequest {
+                path: staged.clone(),
+                options: LocalWriteOptions::new(LocalWriteMode::CreateOrReplace).with_create_parent(),
+                bytes: b"staged".to_vec(),
+            },
+            LocalOperationOptions::default(),
+        )
+        .unwrap();
+    assert!(matches!(staged_operation.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+    let staged_settlement = staged_operation.wait_settlement().unwrap();
+    assert_eq!(std::fs::read(staged).unwrap(), b"staged");
+    assert_eq!(staged_observer.snapshot().modified_count, 2);
+    assert_eq!(
+        staged_settlement.effects.iter().map(|effect| effect.description.as_str()).collect::<Vec<_>>(),
+        ["local writer parent creation", "local writer publication"]
+    );
 }
 
 #[cfg(all(feature = "test-support", unix))]
