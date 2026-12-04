@@ -101,9 +101,9 @@ fn conditional_matrix_filesystem(
     } else {
         qubit_local_files::LocalFileSystem::host().unwrap()
     };
-    let filesystem = hooks
-        .into_iter()
-        .fold(filesystem, |filesystem, hooks| filesystem.with_conditional_test_hooks(hooks));
+    let filesystem = hooks.into_iter().fold(filesystem, |filesystem, hooks| {
+        filesystem.with_conditional_test_hooks(hooks)
+    });
     filesystem
         .into_async(executor)
         .unwrap()
@@ -137,7 +137,11 @@ fn assert_publication_matrix_completion<T, E>(
         assert!(matches!(outcome, OperationOutcome::Stopped(_)), "{outcome:?}");
         let settlement = operation.wait_settlement().unwrap();
         assert_eq!(
-            settlement.effects.iter().map(|effect| effect.description.as_str()).collect::<Vec<_>>(),
+            settlement
+                .effects
+                .iter()
+                .map(|effect| effect.description.as_str())
+                .collect::<Vec<_>>(),
             ["local writer parent creation"],
             "stopped writer retains the accepted parent effect in order"
         );
@@ -156,7 +160,11 @@ fn assert_publication_matrix_completion<T, E>(
         assert!(matches!(outcome, OperationOutcome::Succeeded(_)), "{outcome:?}");
         let settlement = operation.wait_settlement().unwrap();
         assert_eq!(
-            settlement.effects.iter().map(|effect| effect.description.as_str()).collect::<Vec<_>>(),
+            settlement
+                .effects
+                .iter()
+                .map(|effect| effect.description.as_str())
+                .collect::<Vec<_>>(),
             ["local writer parent creation", "local writer publication"],
             "parent creation precedes target publication deterministically"
         );
@@ -228,7 +236,11 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
                 );
                 let settlement = operation.wait_settlement().unwrap();
                 assert_eq!(
-                    settlement.effects.iter().map(|effect| (effect.description.as_str(), effect.fact)).collect::<Vec<_>>(),
+                    settlement
+                        .effects
+                        .iter()
+                        .map(|effect| (effect.description.as_str(), effect.fact))
+                        .collect::<Vec<_>>(),
                     [("local writer parent creation", qubit_operation::EffectFact::Known)],
                     "open failure records the confirmed parent only"
                 );
@@ -272,7 +284,11 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
                 );
                 let settlement = operation.wait_settlement().unwrap();
                 assert_eq!(
-                    settlement.effects.iter().map(|effect| (effect.description.as_str(), effect.fact)).collect::<Vec<_>>(),
+                    settlement
+                        .effects
+                        .iter()
+                        .map(|effect| (effect.description.as_str(), effect.fact))
+                        .collect::<Vec<_>>(),
                     [("local writer parent creation", qubit_operation::EffectFact::Known)],
                     "open failure records the confirmed parent only"
                 );
@@ -307,9 +323,9 @@ fn test_writer_parent_effect_published_after_error_matrix() {
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWritePrecondition;
     use qubit_local_files::policy::LocalDurabilityRequirement;
-    use qubit_local_files::test_support::install_test_fault_shared;
     use qubit_local_files::test_support::TestConditionalHooks;
     use qubit_local_files::test_support::TestConditionalPoint;
+    use qubit_local_files::test_support::install_test_fault_shared;
     use qubit_operation::EffectFact;
     use sha2::Sha256;
 
@@ -340,11 +356,14 @@ fn test_writer_parent_effect_published_after_error_matrix() {
                 publication_matrix_filesystem(&manager, &root, rooted)
             };
             let _fault = if !conditional {
-                Some(install_test_fault_shared(if rooted {
-                    "rooted-preferred-parent-sync"
-                } else {
-                    "atomic-writer-created-parent-sync"
-                }).unwrap())
+                Some(
+                    install_test_fault_shared(if rooted {
+                        "rooted-preferred-parent-sync"
+                    } else {
+                        "atomic-writer-created-parent-sync"
+                    })
+                    .unwrap(),
+                )
             } else {
                 None
             };
@@ -393,13 +412,23 @@ fn test_writer_parent_effect_published_after_error_matrix() {
                 let settlement = operation.wait_settlement().unwrap();
                 (published, observer, settlement, format!("{outcome:?}"))
             };
-            assert!(published_after_error, "rooted={rooted}, conditional={conditional}, outcome={outcome_debug}");
+            assert!(
+                published_after_error,
+                "rooted={rooted}, conditional={conditional}, outcome={outcome_debug}"
+            );
             assert_eq!(std::fs::read(&target).unwrap(), b"payload");
-            assert_eq!(observer.snapshot().publication, qubit_local_files::operation::LocalPublicationState::Published);
+            assert_eq!(
+                observer.snapshot().publication,
+                qubit_local_files::operation::LocalPublicationState::Published
+            );
             assert_eq!(observer.snapshot().modified_count, 2);
             assert_eq!(observer.snapshot().modified_bytes, 7);
             assert_eq!(
-                settlement.effects.iter().map(|effect| (effect.description.as_str(), effect.fact)).collect::<Vec<_>>(),
+                settlement
+                    .effects
+                    .iter()
+                    .map(|effect| (effect.description.as_str(), effect.fact))
+                    .collect::<Vec<_>>(),
                 [
                     ("local writer parent creation", EffectFact::Known),
                     ("local writer publication", EffectFact::Known),
@@ -412,7 +441,10 @@ fn test_writer_parent_effect_published_after_error_matrix() {
             cases += 1;
         }
     }
-    assert_eq!(cases, 4, "Host/Rooted × ordinary/conditional Published-after-error cases ran");
+    assert_eq!(
+        cases, 4,
+        "Host/Rooted × ordinary/conditional Published-after-error cases ran"
+    );
 }
 
 #[cfg(all(feature = "digest", feature = "test-support", unix))]
@@ -483,11 +515,22 @@ fn test_conditional_writer_parent_effect_indeterminate_publish_matrix() {
         assert_eq!(std::fs::read(&target).unwrap(), b"candidate");
         assert_eq!(std::fs::read(&external).unwrap(), b"external");
         assert_eq!(std::fs::read(&displaced).unwrap(), b"original");
-        assert_eq!(observer.snapshot().publication, qubit_local_files::operation::LocalPublicationState::Unknown);
-        assert_eq!(observer.snapshot().modified_count, 1, "only the parent is confirmed modified");
+        assert_eq!(
+            observer.snapshot().publication,
+            qubit_local_files::operation::LocalPublicationState::Unknown
+        );
+        assert_eq!(
+            observer.snapshot().modified_count,
+            1,
+            "only the parent is confirmed modified"
+        );
         assert_eq!(observer.snapshot().modified_bytes, 0);
         assert_eq!(
-            settlement.effects.iter().map(|effect| (effect.description.as_str(), effect.fact)).collect::<Vec<_>>(),
+            settlement
+                .effects
+                .iter()
+                .map(|effect| (effect.description.as_str(), effect.fact))
+                .collect::<Vec<_>>(),
             [
                 ("local writer parent creation", EffectFact::Known),
                 ("local writer publication", EffectFact::Unknown),
@@ -2327,12 +2370,19 @@ fn test_append_effect_is_published_before_worker_panic_and_cleanup_releases_writ
             LocalOperationOptions::default(),
         )
         .unwrap();
-    assert!(matches!(staged_operation.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+    assert!(matches!(
+        staged_operation.wait_outcome().unwrap(),
+        OperationOutcome::Succeeded(_)
+    ));
     let staged_settlement = staged_operation.wait_settlement().unwrap();
     assert_eq!(std::fs::read(staged).unwrap(), b"staged");
     assert_eq!(staged_observer.snapshot().modified_count, 2);
     assert_eq!(
-        staged_settlement.effects.iter().map(|effect| effect.description.as_str()).collect::<Vec<_>>(),
+        staged_settlement
+            .effects
+            .iter()
+            .map(|effect| effect.description.as_str())
+            .collect::<Vec<_>>(),
         ["local writer parent creation", "local writer publication"]
     );
 }
@@ -2689,10 +2739,7 @@ fn test_conditional_writer_open_error_preserves_native_name_limit_and_parent_eff
         assert_eq!(std::io::ErrorKind::InvalidFilename, error.kind(), "{error:?}");
     }
 
-    fn run_open_failure(
-        target: PathBuf,
-        outer: &std::path::Path,
-    ) -> qubit_local_files::error::LocalFileError {
+    fn run_open_failure(target: PathBuf, outer: &std::path::Path) -> qubit_local_files::error::LocalFileError {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = facade(&manager)
             .with_symlink_policy(qubit_local_files::policy::LocalSymlinkPolicy::Reject)
@@ -2715,10 +2762,7 @@ fn test_conditional_writer_open_error_preserves_native_name_limit_and_parent_eff
             other => panic!("expected conditional open error, got {other:?}"),
         };
         assert!(!target.exists(), "the target must remain unpublished");
-        assert_eq!(
-            LocalPublicationState::NotPublished,
-            observer.snapshot().publication
-        );
+        assert_eq!(LocalPublicationState::NotPublished, observer.snapshot().publication);
         assert!(outer.is_dir(), "the outer parent must exist");
         error
     }
@@ -2729,10 +2773,7 @@ fn test_conditional_writer_open_error_preserves_native_name_limit_and_parent_eff
     let target = outer.join(&long_inner).join("target");
     let error = run_open_failure(target.clone(), &outer);
     assert_eq!(LocalFileErrorKind::Io, error.kind());
-    assert_eq!(
-        Some(LocalFileEffectState::PartiallyApplied),
-        error.effect_state()
-    );
+    assert_eq!(Some(LocalFileEffectState::PartiallyApplied), error.effect_state());
     assert_eq!(Some(target.as_path()), error.path());
     assert_native_name_too_long(error.io_error().expect("native source"));
 

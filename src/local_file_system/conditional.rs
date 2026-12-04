@@ -122,8 +122,7 @@ impl LocalFileSystem {
                             )
                         })?;
                 ConditionalWriterBackend::host(&host_path, options).map_err(|error| {
-                    let (error, created_parent) =
-                        crate::local::internal::into_parent_creation_progress(error);
+                    let (error, created_parent) = crate::local::internal::into_parent_creation_progress(error);
                     let error = LocalFileError::from_io(
                         LocalFileOperation::OpenWriter,
                         Some(resolved.namespace_absolute().to_path_buf()),

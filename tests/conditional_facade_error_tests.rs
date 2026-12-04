@@ -156,11 +156,7 @@ fn test_host_conditional_open_error_preserves_native_name_limit_and_parent_effec
     std::fs::create_dir(&existing_outer).expect("create existing outer");
     let existing_target = existing_outer.join(&long_inner).join("target");
     let error = filesystem
-        .open_conditional_writer::<Sha256>(
-            &existing_target,
-            LocalWritePrecondition::Absent,
-            &options,
-        )
+        .open_conditional_writer::<Sha256>(&existing_target, LocalWritePrecondition::Absent, &options)
         .expect_err("the overlong parent component must fail during open");
 
     assert!(existing_outer.is_dir(), "the existing parent must remain");

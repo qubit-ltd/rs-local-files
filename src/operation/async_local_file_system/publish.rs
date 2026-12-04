@@ -422,13 +422,7 @@ impl AsyncLocalFileSystem {
                         } else if parent_effect_recorded && publication == LocalPublicationState::Unknown {
                             record_writer_effect(scope, &observer, 0, publication, writer_durability);
                         } else if parent_effect_recorded {
-                            update_writer_effect_observer(
-                                &observer,
-                                0,
-                                0,
-                                publication,
-                                writer_durability,
-                            );
+                            update_writer_effect_observer(&observer, 0, 0, publication, writer_durability);
                         } else if publication != LocalPublicationState::NotPublished {
                             record_writer_effect(scope, &observer, 0, publication, writer_durability);
                         }
@@ -987,23 +981,13 @@ impl AsyncLocalFileSystem {
                         } else {
                             LocalDurabilityState::Unknown
                         };
-                        if parent_effect_recorded {
-                            record_writer_effect(
-                                scope,
-                                &observer,
-                                outcome.write_outcome().bytes_written(),
-                                LocalPublicationState::Published,
-                                durability,
-                            );
-                        } else {
-                            record_writer_effect(
-                                scope,
-                                &observer,
-                                outcome.write_outcome().bytes_written(),
-                                LocalPublicationState::Published,
-                                durability,
-                            );
-                        }
+                        record_writer_effect(
+                            scope,
+                            &observer,
+                            outcome.write_outcome().bytes_written(),
+                            LocalPublicationState::Published,
+                            durability,
+                        );
                         OperationOutcome::Succeeded(outcome)
                     }
                     Err(error) => {

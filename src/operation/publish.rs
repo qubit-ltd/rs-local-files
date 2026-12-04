@@ -400,10 +400,12 @@ pub(super) fn abort_managed_writer_after_stop(
 ///
 /// The target remains unpublished; a later commit records its own publication
 /// fact independently.
-pub(super) fn record_writer_parent_creation(
-    scope: &qubit_operation::OperationScope,
-    observer: &LocalFactObserver,
-) {
+///
+/// # Parameters
+///
+/// * `scope` - Operation scope receiving the parent-creation effect record.
+/// * `observer` - Snapshot updated with the confirmed parent-creation fact.
+pub(super) fn record_writer_parent_creation(scope: &qubit_operation::OperationScope, observer: &LocalFactObserver) {
     record_local_effect_with_fact(
         scope,
         observer,

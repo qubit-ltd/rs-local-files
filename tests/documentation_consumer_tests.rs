@@ -87,7 +87,10 @@ static DOCUMENTATION_CONSUMER_LOCK: Mutex<()> = Mutex::new(());
 
 fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     use std::sync::Arc;
-    use std::task::{Context, Poll, Wake, Waker};
+    use std::task::Context;
+    use std::task::Poll;
+    use std::task::Wake;
+    use std::task::Waker;
 
     struct ThreadWake(std::thread::Thread);
     impl Wake for ThreadWake {
@@ -154,7 +157,10 @@ fn test_documented_writer_and_walker_open_failures_keep_typed_errors_and_settlem
         let settlement = writer
             .find("opening.wait_settlement().await")
             .expect("writer example waits for settlement");
-        assert!(writer.contains("OperationOutcome::Stopped(report)"), "{language} preserves the typed stopped outcome");
+        assert!(
+            writer.contains("OperationOutcome::Stopped(report)"),
+            "{language} preserves the typed stopped outcome"
+        );
         let snapshot = writer
             .find("fact_observer.snapshot()")
             .expect("writer example copies the final observer snapshot");
@@ -164,10 +170,17 @@ fn test_documented_writer_and_walker_open_failures_keep_typed_errors_and_settlem
         assert!(writer_close < settlement && settlement < snapshot && snapshot < observer_release);
         let guide_design = include_str!("../doc/local_file_system_design.md");
         let guide_design_zh = include_str!("../doc/local_file_system_design.zh_CN.md");
-        let design = if language == "English" { guide_design } else { guide_design_zh };
+        let design = if language == "English" {
+            guide_design
+        } else {
+            guide_design_zh
+        };
         assert!(design.contains("Stopped") || design.contains("停止"));
         assert!(design.contains("effect_record_error") || design.contains("登记错误"));
-        assert!(guide.contains("target conflict can fail with no local effect") || guide.contains("目标冲突时，失败可能没有局部效果"));
+        assert!(
+            guide.contains("target conflict can fail with no local effect")
+                || guide.contains("目标冲突时，失败可能没有局部效果")
+        );
         assert!(guide.contains("Existing parents") || guide.contains("父目录已存在"));
         assert!(guide.contains("effect_record_error") || guide.contains("登记错误"));
     }
@@ -181,19 +194,27 @@ fn test_documented_late_stop_writer_consumer_retains_final_parent_facts() {
     use qubit_local_files::operation::LocalIoExecutor;
     use qubit_local_files::operation::LocalOperationOptions;
     use qubit_local_files::operation::publish::LocalWriterCommitRequest;
-    use qubit_local_files::options::{LocalWriteMode, LocalWriteOptions};
+    use qubit_local_files::options::LocalWriteMode;
+    use qubit_local_files::options::LocalWriteOptions;
     use qubit_local_files::test_support::install_test_gate_for_filesystem;
-    use qubit_operation::{ManagerOptions, OperationManager, OperationOptions, OperationOutcome, StopReason};
+    use qubit_operation::ManagerOptions;
+    use qubit_operation::OperationManager;
+    use qubit_operation::OperationOptions;
+    use qubit_operation::OperationOutcome;
+    use qubit_operation::StopReason;
 
     let _guard = lock_documentation_consumer();
     let directory = tempdir().expect("writer consumer directory is created");
-    let root = directory.path().canonicalize().expect("writer consumer root is canonicalized");
+    let root = directory
+        .path()
+        .canonicalize()
+        .expect("writer consumer root is canonicalized");
     let target = root.join("created-parent/inner/output.txt");
     let manager = OperationManager::new(ManagerOptions::default()).expect("manager is created");
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor is created");
     let filesystem = block_on(AsyncLocalFileSystem::host(executor)).expect("host facade is opened");
-    let gate = install_test_gate_for_filesystem("lf7-writer-before-publish", &filesystem)
-        .expect("publish gate is installed");
+    let gate =
+        install_test_gate_for_filesystem("lf7-writer-before-publish", &filesystem).expect("publish gate is installed");
     let mut options = OperationOptions::default();
     options.limits.effect_records = 1;
     let (mut operation, observer) = filesystem
@@ -208,23 +229,45 @@ fn test_documented_late_stop_writer_consumer_retains_final_parent_facts() {
             LocalOperationOptions::default(),
         )
         .expect("writer operation is admitted");
-    assert!(gate.wait_until_entered_timeout(std::time::Duration::from_secs(5)), "writer reaches the publication gate");
+    assert!(
+        gate.wait_until_entered_timeout(std::time::Duration::from_secs(5)),
+        "writer reaches the publication gate"
+    );
     operation.request_stop(StopReason::UserCancelled);
     gate.release();
 
-    assert!(matches!(operation.wait_outcome().expect("typed outcome is available"), OperationOutcome::Stopped(_)));
+    assert!(matches!(
+        operation.wait_outcome().expect("typed outcome is available"),
+        OperationOutcome::Stopped(_)
+    ));
     let settlement = operation.wait_settlement().expect("writer cleanup reaches settlement");
     let facts = observer.snapshot();
     assert_eq!(
-        settlement.effects.iter().map(|effect| (effect.description.as_str(), effect.fact)).collect::<Vec<_>>(),
+        settlement
+            .effects
+            .iter()
+            .map(|effect| (effect.description.as_str(), effect.fact))
+            .collect::<Vec<_>>(),
         [("local writer parent creation", qubit_operation::EffectFact::Known)],
         "the accepted parent effect is final and known"
     );
-    assert!(root.join("created-parent/inner").is_dir(), "the final parent effect remains visible");
+    assert!(
+        root.join("created-parent/inner").is_dir(),
+        "the final parent effect remains visible"
+    );
     assert!(!target.exists(), "the target remains unpublished after the late stop");
-    assert_eq!(facts.publication, qubit_local_files::operation::LocalPublicationState::NotPublished);
-    assert!(facts.modified_count >= 1, "parent mutation remains in the final fact snapshot: {facts:?}");
-    assert!(settlement.all_released(), "writer cleanup resources are closed before settlement completes");
+    assert_eq!(
+        facts.publication,
+        qubit_local_files::operation::LocalPublicationState::NotPublished
+    );
+    assert!(
+        facts.modified_count >= 1,
+        "parent mutation remains in the final fact snapshot: {facts:?}"
+    );
+    assert!(
+        settlement.all_released(),
+        "writer cleanup resources are closed before settlement completes"
+    );
     drop(observer);
     drop(gate);
 
@@ -245,12 +288,21 @@ fn test_documented_late_stop_writer_consumer_retains_final_parent_facts() {
             LocalOperationOptions::default(),
         )
         .expect("second writer operation is admitted");
-    assert!(matches!(operation.wait_outcome().expect("typed success outcome is available"), OperationOutcome::Succeeded(_)));
+    assert!(matches!(
+        operation.wait_outcome().expect("typed success outcome is available"),
+        OperationOutcome::Succeeded(_)
+    ));
     let settlement = operation.wait_settlement().expect("published writer cleanup settles");
     let facts = observer.snapshot();
     assert!(second_target.is_file());
-    assert_eq!(facts.publication, qubit_local_files::operation::LocalPublicationState::Published);
-    assert_eq!(facts.effect_record_error, Some(qubit_operation::EffectRecordError::CapacityExceeded));
+    assert_eq!(
+        facts.publication,
+        qubit_local_files::operation::LocalPublicationState::Published
+    );
+    assert_eq!(
+        facts.effect_record_error,
+        Some(qubit_operation::EffectRecordError::CapacityExceeded)
+    );
     assert!(settlement.all_released(), "published writer resources are closed");
     drop(observer);
 }
