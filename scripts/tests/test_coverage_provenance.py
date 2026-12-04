@@ -637,11 +637,16 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
     def _start_registered_wrapper(self, script, env, *, args=(), timeout=10):
         """Start a wrapper whose collector reports its group before it can run."""
         control_parent, control_child = socket.socketpair()
-        wrapper = subprocess.Popen(
-            [sys.executable, str(script), *args], text=True,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-            stdin=control_child, start_new_session=True,
-        )
+        try:
+            wrapper = subprocess.Popen(
+                [sys.executable, str(script), *args], text=True,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+                stdin=control_child, start_new_session=True,
+            )
+        except BaseException:
+            control_child.close()
+            control_parent.close()
+            raise
         control_child.close()
         registered_group = None
         try:
@@ -974,6 +979,15 @@ if os.environ.get('FAKE_COVERAGE_FAIL'):
                 except subprocess.TimeoutExpired:
                     unrelated.kill()
             unrelated.wait(timeout=5)
+
+    def test_registered_wrapper_closes_control_sockets_when_popen_fails(self):
+        control_parent, control_child = socket.socketpair()
+        with mock.patch.object(socket, "socketpair", return_value=(control_parent, control_child)), \
+                mock.patch.object(subprocess, "Popen", side_effect=OSError("injected Popen failure")):
+            with self.assertRaisesRegex(OSError, "injected Popen failure"):
+                self._start_registered_wrapper(self.root / "unused.py", os.environ.copy())
+        self.assertEqual(control_parent.fileno(), -1)
+        self.assertEqual(control_child.fileno(), -1)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux process groups")
     def test_registered_group_is_reclaimed_after_post_start_exception(self):
