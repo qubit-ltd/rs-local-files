@@ -57,7 +57,10 @@ impl OpenedCopySource {
     ///
     /// * `path` - Source entry to open.
     /// * `symlink_policy` - Symbolic-link policy for the final component.
-    /// * `open_retry_timeout` - Maximum time to retry opening a busy source.
+    /// * `open_retry_timeout` - Maximum time to retry opening a busy source on
+    ///   Unix; unused on other platforms.
+    /// * `budget` - Shared copy budget checked after each platform-specific
+    ///   native operation.
     ///
     /// # Returns
     ///
@@ -66,8 +69,9 @@ impl OpenedCopySource {
     /// # Errors
     ///
     /// Returns `InvalidInput` for a symbolic link that must not be followed or
-    /// for an opened non-regular resource. Other open and metadata errors are
-    /// returned unchanged.
+    /// for an opened non-regular resource. A budget check after a native
+    /// operation can return `TimedOut`, taking precedence over that operation's
+    /// error. Otherwise, open and metadata errors are returned unchanged.
     #[inline]
     pub(super) fn open(
         path: &Path,
@@ -97,7 +101,10 @@ impl OpenedCopySource {
 ///
 /// * `path` - Source entry to open.
 /// * `symlink_policy` - Whether to follow the final symbolic link.
-/// * `open_retry_timeout` - Maximum time to retry opening a busy source.
+/// * `open_retry_timeout` - Maximum time to retry acquiring the source when
+///   opening encounters a lease; this governs lease retry only.
+/// * `budget` - Shared copy budget checked after the native open, metadata, and
+///   nonblocking-flag operations.
 ///
 /// # Returns
 ///
@@ -105,8 +112,13 @@ impl OpenedCopySource {
 ///
 /// # Errors
 ///
-/// Returns an I/O error if opening, reading metadata, or clearing nonblocking
-/// mode fails, or if the opened source is not a regular file.
+/// Performs native operations in this order: open with nonblocking mode,
+/// read handle metadata, then clear nonblocking mode. The shared budget is
+/// enforced by checks after each operation; `open_retry_timeout` governs lease
+/// retry during open and does not replace those checks. A budget check can
+/// return `TimedOut` in preference to the preceding native operation's error.
+/// Otherwise, returns an I/O error if an operation fails, or if the opened
+/// source is not a regular file.
 #[cfg(unix)]
 fn open_copy_source(
     path: &Path,
@@ -161,6 +173,7 @@ fn normalize_unix_source_open_error(path: &Path, error: Error) -> Error {
 /// * `path` - Source entry to open.
 /// * `symlink_policy` - Whether to follow the final symbolic link.
 /// * `_open_retry_timeout` - Unused on Windows.
+/// * `budget` - Shared copy budget checked after each native operation.
 ///
 /// # Returns
 ///
@@ -168,8 +181,11 @@ fn normalize_unix_source_open_error(path: &Path, error: Error) -> Error {
 ///
 /// # Errors
 ///
-/// Returns an I/O error if opening, querying handle information, or reading
-/// metadata fails, or if the opened source is not a regular file.
+/// Performs native operations in this order: open, query the reparse tag, then
+/// read handle metadata. A budget check after each operation can return
+/// `TimedOut` in preference to that operation's error. Otherwise, returns an
+/// I/O error if an operation fails, or if the opened source is not a regular
+/// file.
 #[cfg(windows)]
 fn open_copy_source(
     path: &Path,
@@ -220,6 +236,7 @@ fn open_copy_source(
 /// * `path` - Source entry to open.
 /// * `_symlink_policy` - Unused on targets without specialized open flags.
 /// * `_open_retry_timeout` - Unused on targets without specialized open flags.
+/// * `budget` - Shared copy budget checked after each native operation.
 ///
 /// # Returns
 ///
@@ -227,8 +244,10 @@ fn open_copy_source(
 ///
 /// # Errors
 ///
-/// Returns an I/O error if opening or reading metadata fails, or if the opened
-/// source is not a regular file.
+/// Performs native operations in this order: open, then read handle metadata.
+/// A budget check after each operation can return `TimedOut` in preference to
+/// that operation's error. Otherwise, returns an I/O error if an operation
+/// fails, or if the opened source is not a regular file.
 #[cfg(not(any(unix, windows)))]
 fn open_copy_source(
     path: &Path,
