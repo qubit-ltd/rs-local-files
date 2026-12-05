@@ -189,7 +189,7 @@ jobs:
         run: RUSTDOCFLAGS="-D warnings -D missing-docs" cargo +1.94.0 doc --all-features --no-deps --verbose
 
   rust-ci:
-    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@067603f38a6e2f1c99ec138c5b99829501110c0d
+    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
     with:
       # Its built-in verify task includes package validation, so source CI is
       # owned by the root verify job and package validation stays in release flow.
