@@ -5,6 +5,8 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+use std::collections::HashSet;
+
 // Keep path package dependency graphs in sync with the parent lock while
 // adopting registry source/checksum data for the same pinned version.
 #[must_use]
@@ -15,6 +17,12 @@ pub(crate) fn lock_with_parent_sources(consumer: &str, parent: &str) -> String {
     let consumer = consumer.replace("\r\n", "\n");
     let parent = parent.replace("\r\n", "\n");
     let mut entries = consumer.split(PACKAGE).map(str::to_owned).collect::<Vec<_>>();
+    let packaged_identities = entries
+        .iter()
+        .skip(1)
+        .filter(|entry| entry.lines().any(|line| line.starts_with("source = ")))
+        .map(|entry| entry.lines().take(2).collect::<Vec<_>>().join("\n"))
+        .collect::<HashSet<_>>();
     for entry in entries.iter_mut().skip(1) {
         let identity = entry.lines().take(2).collect::<Vec<_>>().join("\n");
         if identity.starts_with("name = \"documentation-consumer\"\n")
@@ -31,18 +39,23 @@ pub(crate) fn lock_with_parent_sources(consumer: &str, parent: &str) -> String {
         }) else {
             continue;
         };
-        let source = parent_entry
+        let parent_source_lines = parent_entry
             .lines()
             .filter(|line| line.starts_with("source = ") || line.starts_with("checksum = "))
             .collect::<Vec<_>>();
-        if let (Some(consumer_dependencies), Some(parent_dependencies)) = (
-            lock_array(entry, "dependencies"),
-            lock_array(parent_entry, "dependencies"),
-        ) {
+        if source.is_none()
+            && let (Some(consumer_dependencies), Some(parent_dependencies)) = (
+                lock_array(entry, "dependencies"),
+                lock_array(parent_entry, "dependencies"),
+            )
+        {
             *entry = entry.replacen(consumer_dependencies, parent_dependencies, 1);
         }
-        if !source.is_empty() && !entry.lines().any(|line| line.starts_with("source = ")) {
-            *entry = entry.replacen(&header, &format!("{header}{}\n", source.join("\n")), 1);
+        if !parent_source_lines.is_empty()
+            && !entry.lines().any(|line| line.starts_with("source = "))
+            && !packaged_identities.contains(&identity)
+        {
+            *entry = entry.replacen(&header, &format!("{header}{}\n", parent_source_lines.join("\n")), 1);
         }
     }
     loop {
@@ -115,11 +128,11 @@ fn lock_array<'a>(entry: &'a str, name: &str) -> Option<&'a str> {
 
 #[test]
 fn test_consumer_lock_adopts_path_dependencies_and_packaged_sources_for_same_versions() {
-    let base_consumer = "version = 4\n\n[[package]]\nname = \"qubit-local-files\"\nversion = \"0.5.0\"\ndependencies = [\"qubit-redact\"]\n\n[[package]]\nname = \"qubit-redact\"\nversion = \"0.10.0\"\ndependencies = [\"qubit-budget 0.9.0\"]\n";
+    let base_consumer = "version = 4\n\n[[package]]\nname = \"qubit-local-files\"\nversion = \"0.5.0\"\ndependencies = [\"qubit-redact\"]\n\n[[package]]\nname = \"qubit-redact\"\nversion = \"0.11.0\"\ndependencies = [\"qubit-budget 0.9.0\"]\n";
     let source =
         "source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"reviewed-checksum\"\n";
     let base_packaged = format!(
-        "version = 4\n\n[[package]]\nname = \"qubit-local-files\"\nversion = \"0.5.0\"\n{source}dependencies = [\"criterion\"]\n\n[[package]]\nname = \"qubit-redact\"\nversion = \"0.10.0\"\n{source}dependencies = [\"qubit-budget\"]\n"
+        "version = 4\n\n[[package]]\nname = \"qubit-local-files\"\nversion = \"0.5.0\"\n{source}dependencies = [\"criterion\"]\n\n[[package]]\nname = \"qubit-redact\"\nversion = \"0.11.0\"\n{source}dependencies = [\"qubit-budget\"]\n"
     );
     let obsolete_consumer = format!(
         "\n[[package]]\nname = \"obsolete-a\"\nversion = \"0.1.0\"\n{source}dependencies = [\"obsolete-b 0.1.0\"]\n\n[[package]]\nname = \"obsolete-b\"\nversion = \"0.1.0\"\n{source}dependencies = []\n"
@@ -131,8 +144,8 @@ fn test_consumer_lock_adopts_path_dependencies_and_packaged_sources_for_same_ver
     let packaged = format!("{base_packaged}{obsolete_parent}");
     let expected = base_consumer
         .replace(
-            "name = \"qubit-redact\"\nversion = \"0.10.0\"\n",
-            &format!("name = \"qubit-redact\"\nversion = \"0.10.0\"\n{source}"),
+            "name = \"qubit-redact\"\nversion = \"0.11.0\"\n",
+            &format!("name = \"qubit-redact\"\nversion = \"0.11.0\"\n{source}"),
         )
         .replace(
             "dependencies = [\"qubit-budget 0.9.0\"]",
@@ -145,7 +158,7 @@ fn test_consumer_lock_adopts_path_dependencies_and_packaged_sources_for_same_ver
         "CRLF checkouts still synchronize package entries"
     );
     assert_eq!(lock_with_parent_sources(&consumer, &consumer), consumer);
-    let different_version = base_packaged.replace("version = \"0.10.0\"", "version = \"0.11.0\"");
+    let different_version = base_packaged.replace("version = \"0.11.0\"", "version = \"0.12.0\"");
     assert_eq!(
         lock_with_parent_sources(base_consumer, &different_version),
         base_consumer
@@ -155,7 +168,7 @@ fn test_consumer_lock_adopts_path_dependencies_and_packaged_sources_for_same_ver
 }
 
 #[test]
-fn test_consumer_lock_adopts_dependency_edges_for_registry_packages() {
+fn test_consumer_lock_preserves_dependency_edges_for_registry_packages() {
     let source =
         "source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"reviewed-checksum\"\n";
     let consumer = format!(
@@ -164,11 +177,7 @@ fn test_consumer_lock_adopts_dependency_edges_for_registry_packages() {
     let parent = format!(
         "version = 4\n\n[[package]]\nname = \"registry-package\"\nversion = \"1.0.0\"\n{source}dependencies = [\"transitive-new\"]\n\n[[package]]\nname = \"transitive-old\"\nversion = \"1.0.0\"\n{source}dependencies = []\n\n[[package]]\nname = \"transitive-new\"\nversion = \"1.0.0\"\n{source}dependencies = []\n"
     );
-    let expected = consumer.replace(
-        "dependencies = [\"transitive-old\"]",
-        "dependencies = [\"transitive-new\"]",
-    );
-    assert_eq!(lock_with_parent_sources(&consumer, &parent), expected);
+    assert_eq!(lock_with_parent_sources(&consumer, &parent), consumer);
 }
 
 #[test]

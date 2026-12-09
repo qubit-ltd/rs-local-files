@@ -44,11 +44,12 @@ digest = ["dep:digest", "qubit-io/digest"]
 
 [dependencies]
 digest = { version = "^0.11", optional = true, default-features = false }
+getrandom = "^0.4"
+
+qubit-operation = { version = "^0.3" }
 qubit-io = "^0.19"
 qubit-budget = "^0.10"
-qubit-redact = { version = "^0.10", default-features = false }
-getrandom = "^0.4"
-qubit-operation = { version = "^0.3", path = "../rs-operation" }
+qubit-redact = { version = "^0.11", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "^0.2"
