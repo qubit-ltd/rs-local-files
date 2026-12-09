@@ -17,18 +17,34 @@ use std::task::Wake;
 use std::task::Waker;
 
 use qubit_local_files::LocalExecutionConfig;
+#[cfg(all(feature = "test-support", windows))]
+use qubit_local_files::error::LocalFileErrorKind;
+#[cfg(all(feature = "test-support", windows))]
+use qubit_local_files::error::LocalFileOperation;
 use qubit_local_files::operation::AsyncLocalFileSystem;
 use qubit_local_files::operation::LocalIoExecutor;
 use qubit_local_files::operation::LocalOperationOptions;
+#[cfg(all(feature = "test-support", windows))]
+use qubit_local_files::operation::LocalPublicationState;
+#[cfg(feature = "digest")]
+use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
 use qubit_local_files::operation::publish::LocalWriterCommandError;
 use qubit_local_files::operation::publish::LocalWriterCommitRequest;
 use qubit_local_files::options::LocalWriteMode;
 use qubit_local_files::options::LocalWriteOptions;
+#[cfg(feature = "digest")]
+use qubit_local_files::options::LocalWritePrecondition;
 use qubit_local_files::outcome::LocalWriteFailureState;
 #[cfg(all(feature = "test-support", windows))]
 use qubit_local_files::policy::LocalDurabilityRequirement;
+#[cfg(all(feature = "digest", feature = "test-support"))]
+use qubit_local_files::test_support::TestConditionalHooks;
+#[cfg(all(feature = "digest", feature = "test-support"))]
+use qubit_local_files::test_support::TestConditionalPoint;
 #[cfg(all(feature = "test-support", windows))]
 use qubit_operation::EffectFact;
+#[cfg(all(feature = "test-support", windows))]
+use qubit_operation::EffectRecordError;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOutcome;
@@ -189,8 +205,6 @@ fn assert_publication_matrix_completion<T, E>(
 #[cfg(all(feature = "digest", feature = "test-support"))]
 #[test]
 fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
-    use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
-    use qubit_local_files::options::LocalWritePrecondition;
     use qubit_local_files::test_support::install_test_fault_shared;
     use sha2::Sha256;
 
@@ -324,11 +338,7 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
 #[cfg(all(feature = "digest", feature = "test-support", unix))]
 #[test]
 fn test_writer_parent_effect_published_after_error_matrix() {
-    use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
-    use qubit_local_files::options::LocalWritePrecondition;
     use qubit_local_files::policy::LocalDurabilityRequirement;
-    use qubit_local_files::test_support::TestConditionalHooks;
-    use qubit_local_files::test_support::TestConditionalPoint;
     use qubit_local_files::test_support::install_test_fault_shared;
     use qubit_operation::EffectFact;
     use sha2::Sha256;
@@ -454,12 +464,6 @@ fn test_writer_parent_effect_published_after_error_matrix() {
 #[cfg(all(feature = "digest", feature = "test-support", windows))]
 #[test]
 fn test_windows_conditional_writer_parent_effect_published_after_error() {
-    use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
-    use qubit_local_files::options::LocalWritePrecondition;
-    use qubit_local_files::policy::LocalDurabilityRequirement;
-    use qubit_local_files::test_support::TestConditionalHooks;
-    use qubit_local_files::test_support::TestConditionalPoint;
-    use qubit_operation::EffectFact;
     use sha2::Sha256;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
@@ -530,9 +534,6 @@ fn test_windows_conditional_writer_parent_effect_published_after_error() {
 #[cfg(all(feature = "test-support", windows))]
 #[test]
 fn test_windows_required_writer_durability_fails_during_open_without_mutation() {
-    use qubit_local_files::error::LocalFileErrorKind;
-    use qubit_local_files::error::LocalFileOperation;
-
     let directory = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();
     let target = root.join("outer/inner/payload");
@@ -571,7 +572,7 @@ fn test_windows_required_writer_durability_fails_during_open_without_mutation() 
     assert!(settlement.cleanup_failures.is_empty());
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
     assert_eq!(observer.snapshot().modified_count, 0);
     assert_eq!(observer.snapshot().modified_bytes, 0);
@@ -626,7 +627,7 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
     assert_eq!(std::fs::read(&target).unwrap(), b"payload");
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     assert_eq!(observer.snapshot().modified_count, 2);
     assert_eq!(observer.snapshot().modified_bytes, 7);
@@ -644,7 +645,7 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
             ],
             "successful registration records both writer effects"
         ),
-        Some(qubit_operation::EffectRecordError::Stopped) => assert_eq!(
+        Some(EffectRecordError::Stopped) => assert_eq!(
             settlement
                 .effects
                 .iter()
@@ -657,7 +658,7 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
     }
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     assert_eq!(facts.modified_count, 2);
     assert_eq!(facts.modified_bytes, 7);
@@ -669,10 +670,6 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
 #[cfg(all(feature = "digest", feature = "test-support", unix))]
 #[test]
 fn test_conditional_writer_parent_effect_indeterminate_publish_matrix() {
-    use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
-    use qubit_local_files::options::LocalWritePrecondition;
-    use qubit_local_files::test_support::TestConditionalHooks;
-    use qubit_local_files::test_support::TestConditionalPoint;
     use qubit_operation::EffectFact;
     use sha2::Digest;
     use sha2::Sha256;
