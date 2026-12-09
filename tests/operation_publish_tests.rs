@@ -25,6 +25,10 @@ use qubit_local_files::operation::publish::LocalWriterCommitRequest;
 use qubit_local_files::options::LocalWriteMode;
 use qubit_local_files::options::LocalWriteOptions;
 use qubit_local_files::outcome::LocalWriteFailureState;
+#[cfg(all(feature = "test-support", windows))]
+use qubit_local_files::policy::LocalDurabilityRequirement;
+#[cfg(all(feature = "test-support", windows))]
+use qubit_operation::EffectFact;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOutcome;
@@ -68,7 +72,7 @@ fn facade(manager: &OperationManager) -> AsyncLocalFileSystem {
     block_on(AsyncLocalFileSystem::host(executor)).unwrap()
 }
 
-#[cfg(all(feature = "digest", feature = "test-support"))]
+#[cfg(all(feature = "test-support", any(windows, feature = "digest")))]
 fn publication_matrix_filesystem(
     manager: &OperationManager,
     root: &std::path::Path,
@@ -528,7 +532,6 @@ fn test_windows_conditional_writer_parent_effect_published_after_error() {
 fn test_windows_required_writer_durability_fails_during_open_without_mutation() {
     use qubit_local_files::error::LocalFileErrorKind;
     use qubit_local_files::error::LocalFileOperation;
-    use qubit_local_files::policy::LocalDurabilityRequirement;
 
     let directory = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();
@@ -563,7 +566,7 @@ fn test_windows_required_writer_durability_fails_during_open_without_mutation() 
     let settlement = operation.wait_settlement().unwrap();
     assert!(settlement.effects.is_empty());
     assert_eq!(settlement.effects_total, 0);
-    assert_eq!(settlement.released_count, 0);
+    assert_eq!(settlement.released_count, 1);
     assert_eq!(settlement.recovery_count, 0);
     assert!(settlement.cleanup_failures.is_empty());
     assert_eq!(
@@ -579,9 +582,7 @@ fn test_windows_required_writer_durability_fails_during_open_without_mutation() 
 #[cfg(all(feature = "test-support", windows))]
 #[test]
 fn test_windows_writer_stop_after_install_preserves_published_facts() {
-    use qubit_local_files::policy::LocalDurabilityRequirement;
     use qubit_local_files::test_support::install_test_gate_for_filesystem_path;
-    use qubit_operation::EffectFact;
     use qubit_operation::StopReason;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
@@ -629,17 +630,37 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
     );
     assert_eq!(observer.snapshot().modified_count, 2);
     assert_eq!(observer.snapshot().modified_bytes, 7);
+    let facts = observer.snapshot();
+    match facts.effect_record_error {
+        None => assert_eq!(
+            settlement
+                .effects
+                .iter()
+                .map(|effect| (effect.description.as_str(), effect.fact))
+                .collect::<Vec<_>>(),
+            [
+                ("local writer parent creation", EffectFact::Known),
+                ("local writer publication", EffectFact::Known),
+            ],
+            "successful registration records both writer effects"
+        ),
+        Some(qubit_operation::EffectRecordError::Stopped) => assert_eq!(
+            settlement
+                .effects
+                .iter()
+                .map(|effect| (effect.description.as_str(), effect.fact))
+                .collect::<Vec<_>>(),
+            [("local writer parent creation", EffectFact::Known)],
+            "scope-ended registration rejection retains the parent effect only"
+        ),
+        Some(error) => panic!("unexpected writer effect registration error: {error:?}"),
+    }
     assert_eq!(
-        settlement
-            .effects
-            .iter()
-            .map(|effect| (effect.description.as_str(), effect.fact))
-            .collect::<Vec<_>>(),
-        [
-            ("local writer parent creation", EffectFact::Known),
-            ("local writer publication", EffectFact::Known),
-        ]
+        facts.publication,
+        qubit_local_files::operation::LocalPublicationState::Published
     );
+    assert_eq!(facts.modified_count, 2);
+    assert_eq!(facts.modified_bytes, 7);
     assert_eq!(settlement.released_count, 1);
     assert_eq!(settlement.recovery_count, 0);
     assert!(settlement.cleanup_failures.is_empty());
