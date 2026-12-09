@@ -85,7 +85,7 @@ const ASYNC_WALKER_CONSUMER_LOCK: &str = include_str!("fixtures/documentation_co
 // trees when the test harness runs this integration binary in parallel.
 static DOCUMENTATION_CONSUMER_LOCK: Mutex<()> = Mutex::new(());
 
-#[cfg(feature = "test-support")]
+#[cfg(all(feature = "async", feature = "test-support"))]
 fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
     use std::sync::Arc;
     use std::task::Context;
@@ -187,7 +187,7 @@ fn test_documented_writer_and_walker_open_failures_keep_typed_errors_and_settlem
     }
 }
 
-#[cfg(feature = "test-support")]
+#[cfg(all(feature = "async", feature = "test-support"))]
 #[test]
 fn test_documented_late_stop_writer_consumer_retains_final_parent_facts() {
     use qubit_local_files::LocalExecutionConfig;
