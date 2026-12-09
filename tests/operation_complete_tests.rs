@@ -192,6 +192,7 @@ fn test_staged_tree_disk_limit_rejects_invalid_values_and_accepts_tight_budget()
     };
 
     for (name, max_disk_bytes) in [("zero", 0), ("over-executor", 9), ("below-payload", 3)] {
+        let expected_request = format!("{:?}", request(name));
         let error = match filesystem.submit_staged_tree_publish(
             &manager,
             Default::default(),
@@ -206,6 +207,7 @@ fn test_staged_tree_disk_limit_rejects_invalid_values_and_accepts_tight_budget()
         };
         assert_eq!(error.rejection(), LocalSubmitRejection::CapacityExceeded);
         let returned = error.into_request();
+        assert_eq!(format!("{returned:?}"), expected_request);
         assert_eq!(returned.parent, directory.path());
         assert_eq!(returned.name, name);
         assert_eq!(returned.files.len(), 1);
