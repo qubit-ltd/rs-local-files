@@ -266,9 +266,10 @@ Host 目录复制预检可能跟随已有的最终目标链接来判断重叠。
 [当前源码 CI workflow](.github/workflows/ci.yml) 会先准备清单声明的本地 path 依赖，再通过
 `.infra/project-ci-check.local.sh` 运行普通源码套件。该入口会启动托管基础设施 hook，依次执行
 lock、build、test 和文档检查；普通源码选择器不包含 package validation。如清单声明了 path 依赖，先使用 `./.infra/bin/prepare-local-path-dependencies.sh` 准备，
-再本地运行 `./.infra/project-ci-check.local.sh` 执行这四类检查。非 GitHub-hosted 环境还要求
+再本地运行 `./.infra/project-ci-check.local.sh` 执行这四类检查；该直接入口不会获取
+`ci-check.sh` 包装器的锁。非 GitHub-hosted 环境运行 `./.infra/bin/ci-check.sh` 时，要求
 `PATH` 中有 `flock`；同一工作树已有检查持锁时，新调用会报错退出。没有 `flock` 的平台
-无法使用此本地互斥机制。workflow 还会通过
+无法使用该包装器的本地互斥机制。workflow 还会通过
 `.infra/bin/ci-source-extra.sh` 运行托管附加检查，并执行各平台专属步骤，这些不属于上述本地入口。
 package validation 仍由独立的 [`release-package.yml` workflow](.github/workflows/release-package.yml)
 负责，触发方式为 `workflow_dispatch`。历史 workflow 行为仅适用于对应 revision，详见设计文档。
