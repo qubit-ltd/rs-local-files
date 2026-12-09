@@ -441,7 +441,7 @@ cargo test
 # Run tests with all declared features
 cargo test --all-features
 
-# Project CI checks
+# Project CI checks (non-GitHub-hosted runs need flock on PATH; same-tree contention exits)
 ./.infra/bin/ci-check.sh
 
 # Check code coverage
@@ -452,7 +452,9 @@ cargo test --all-features
 ```
 
 Run `.infra` and `scripts` commands from a source checkout; those directories
-are not part of the published crate package.
+are not part of the published crate package. Outside GitHub-hosted jobs,
+`./.infra/bin/ci-check.sh` requires `flock` on `PATH`; if another check holds
+the same worktree lock, it exits with an error.
 
 The wrapper checks project inputs and the resolved local path dependencies reachable
 from the selected coverage packages at the start and end of collection, and fails if
@@ -481,6 +483,8 @@ full license text.
 Contributions are welcome. Please follow the Rust API guidelines, keep public
 API documentation and tests current, and run `./.infra/bin/align-ci.sh` to format code and
 `./.infra/bin/ci-check.sh` to satisfy CI requirements before submitting a pull request.
+Outside GitHub-hosted jobs, the command requires `flock` on `PATH` and exits
+with an error when another check holds the same worktree lock.
 
 ## Author
 

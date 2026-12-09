@@ -324,7 +324,7 @@ cargo test
 # 使用项目声明的全部 feature 运行测试
 cargo test --all-features
 
-# 运行项目 CI 检查
+# 运行项目 CI 检查（非 GitHub-hosted 环境需 flock；同一工作树争用时会退出）
 ./.infra/bin/ci-check.sh
 
 # 检查代码覆盖率
@@ -335,6 +335,7 @@ cargo test --all-features
 ```
 
 `.infra` 与 `scripts` 下的命令应在源码 checkout 中运行；它们不包含在已发布的 crate 包中。
+非 GitHub-hosted 环境运行 `./.infra/bin/ci-check.sh` 时，`PATH` 中必须有 `flock`；如果同一工作树已有检查持锁，命令会报错退出。
 
 wrapper 会在采集开始和结束时检查项目输入，以及所选覆盖率包可达的本地 path 依赖；观察到状态变化就会失败。
 依赖记录包含解析后的包目录、所属仓库及修订和源码摘要，因此同一项目修订下依赖内容不同也会产生不同记录。
@@ -353,7 +354,9 @@ Copyright (c) 2025 - 2026. Haixing Hu. All rights reserved.
 ## 贡献
 
 欢迎贡献。请遵循 Rust API 指南，及时更新公共 API 文档与测试，并在提交
-Pull Request 前运行 `./.infra/bin/align-ci.sh`格式化代码，运行`./.infra/bin/ci-check.sh`对齐CI要求。
+Pull Request 前运行 `./.infra/bin/align-ci.sh` 格式化代码，并运行
+`./.infra/bin/ci-check.sh` 对齐 CI 要求。非 GitHub-hosted 环境需在 `PATH` 中提供
+`flock`；同一工作树已有检查持锁时，命令会报错退出。
 
 ## 作者
 

@@ -1257,10 +1257,12 @@ native Android shell and writable `TMPDIR`, the configured limited suite runs
 structured-error tests and `error_tests` plus `io_reader_contract_tests`; this
 does not establish general Android runtime or protocol support. The FreeBSD job runs compilation and selected compatibility checks within the
 documented platform boundary; those checks do not establish general FreeBSD
-support. Current locked dependencies use crates.io registry sources. The FreeBSD
-job invokes shared path-dependency preparation before fetching locked dependencies;
-it prepares any path dependencies declared by the current Cargo manifests. Historical
-sibling-checkout pin instructions apply only to the revisions they name.
+support. Current locked dependencies use crates.io registry sources. On FreeBSD 14.3,
+the job installs `python311`, sets `RS_INFRA_PYTHON=/usr/local/bin/python3.11`,
+checks that `tomllib` imports, and then invokes shared path-dependency preparation
+before `cargo fetch --locked`. The preparation step resolves only path dependencies
+declared by the current Cargo manifests. Historical sibling-checkout pin instructions
+apply only to the revisions they name.
 
 Use a conditional write when an application reads document A, prepares an edit B,
 and must avoid replacing a newer version written by someone else. Add the
@@ -2649,24 +2651,19 @@ the failed native APIs and tests. Linux CI cross-checks Android's
 `armv7-linux-androideabi` target. With a native Android shell and writable
 `TMPDIR`, its limited suite runs structured-error tests and `error_tests` plus
 `io_reader_contract_tests`; these checks do not establish general Android
-runtime or protocol support. The current `Cargo.lock` records the Qubit dependency crates from crates.io. The
-FreeBSD job invokes shared path-dependency preparation before `cargo fetch --locked`;
-the CI regression checks the current registry sources and requires that preparation
-step whenever Cargo manifests declare path dependencies. Linux, Windows, and macOS
-source jobs use the same preparation entry point. Non-GitHub-hosted runs of the
-local CI check require `flock` on `PATH`; a competing run exits with an error,
-and this lock mechanism is unavailable on platforms without `flock`. Historical
-sibling-checkout pin guidance applies only to its named revisions.
+runtime or protocol support. The current `Cargo.lock` records the Qubit dependency
+crates from crates.io.
+FreeBSD 14.3 installs `python311` and explicitly selects
+`RS_INFRA_PYTHON=/usr/local/bin/python3.11`; after verifying `tomllib`, the job
+prepares any manifest-declared path dependencies before `cargo fetch --locked`.
+The CI regression checks registry sources and requires this preparation step when
+Cargo manifests declare path dependencies; Linux, Windows, and macOS source jobs
+use the same entry point. Non-GitHub-hosted local CI runs require `flock` on
+`PATH`; a competing run in the same worktree exits with an error, and platforms
+without `flock` cannot use this lock. Historical sibling-checkout pin guidance
+applies only to the named revisions.
 LF-10 sealed cleanup and the staging cleanup tests have historical Windows Server 2025 NTFS
 results at [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2): selected sealed-cleanup tests passed 7/7 in the default configuration and 11/11 with `--all-features`, and the three staging tests passed in each. Those results do not establish coverage at implementation baseline `c5639417080648da263216f698893c3a6c3c7f2d`; T3/T4 recovery, conditional-open, and LF-09 private-resource behavior remain outside that record. See the [Windows staging and cleanup evidence](review-rlf4-windows-staging-cleanup-evidence.md). Linux filters executing zero Windows tests and Windows GNU `cargo check --lib` are not runtime evidence.
-The current `Cargo.lock` records the Qubit dependency crates from crates.io. The
-FreeBSD job invokes shared path-dependency preparation before `cargo fetch --locked`;
-the CI regression checks current registry sources and requires that preparation
-step whenever Cargo manifests declare path dependencies. Linux, Windows, and macOS
-source jobs use the same preparation entry point. Non-GitHub-hosted runs of the
-local CI check require `flock` on `PATH`; a competing run exits with an error,
-and this lock mechanism is unavailable on platforms without `flock`. Historical
-sibling-checkout pin guidance applies only to its named revisions.
 The former conditional-write workflow and its separate repeated pin were
 removed at `600c02062ec5b561f1520f8b9e711306c76f48c1`; do not update or cite
 that retired workflow. Package validation runs only from the
@@ -2707,7 +2704,9 @@ infrastructure hook, which runs lock, build, test, and documentation checks;
 the ordinary source selector excludes package validation. After preparing any
 declared path dependencies with
 `./.infra/bin/prepare-local-path-dependencies.sh`, run
-`./.infra/project-ci-check.local.sh` locally to execute those suites. CI also
+`./.infra/project-ci-check.local.sh` locally to execute lock, build, test, and
+documentation checks. Non-GitHub-hosted runs require `flock` on `PATH`; a competing
+run in the same worktree exits with an error. CI also
 runs managed extra checks from `.infra/bin/ci-source-extra.sh` and platform
 specific steps outside this entry. At historical revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca), the `conditional-write.yml` workflow checked out `rs-json` and `rs-redact` only on `windows-latest` for its Windows rollback recovery contract check; that test command ran only `rs-local-files`. Other workflow steps separately prepared cross-repository sources, and the checkout used floating `ref: main`. Cross-repository source integration checks were removed
