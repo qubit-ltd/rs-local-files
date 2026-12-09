@@ -35,19 +35,13 @@ use qubit_local_files::options::LocalWriteOptions;
 #[cfg(feature = "digest")]
 use qubit_local_files::options::LocalWritePrecondition;
 use qubit_local_files::outcome::LocalWriteFailureState;
-#[cfg(all(
-    feature = "test-support",
-    any(windows, all(feature = "digest", unix))
-))]
+#[cfg(all(feature = "test-support", any(windows, all(feature = "digest", unix))))]
 use qubit_local_files::policy::LocalDurabilityRequirement;
 #[cfg(all(feature = "digest", feature = "test-support"))]
 use qubit_local_files::test_support::TestConditionalHooks;
 #[cfg(all(feature = "digest", feature = "test-support"))]
 use qubit_local_files::test_support::TestConditionalPoint;
-#[cfg(all(
-    feature = "test-support",
-    any(windows, all(feature = "digest", unix))
-))]
+#[cfg(all(feature = "test-support", any(windows, all(feature = "digest", unix))))]
 use qubit_operation::EffectFact;
 #[cfg(all(feature = "test-support", windows))]
 use qubit_operation::EffectRecordError;
