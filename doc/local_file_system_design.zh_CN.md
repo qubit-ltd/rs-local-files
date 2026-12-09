@@ -2502,7 +2502,7 @@ Host 和 Rooted 都会在创建目标 parent 前返回 `RequirementNotMet`。混
 [当前源码 CI workflow](../.github/workflows/ci.yml) 会先准备清单声明的本地 path 依赖，再通过
 `.infra/project-ci-check.local.sh` 运行普通锁定源码套件。该入口会启动托管基础设施 hook，依次执行
 lock、build、test 和文档检查；普通源码选择器排除 package validation。如清单声明 path 依赖，先运行
-`./.infra/bin/prepare-local-path-dependencies.sh` 准备，再用 `./.infra/project-ci-check.local.sh` 执行 lock、build、test 和文档检查。非 GitHub-hosted 环境要求 `PATH` 中有 `flock`；同一工作树已有检查持锁时会报错退出。workflow 还会单独运行 `.infra/bin/ci-source-extra.sh` 中的托管附加检查和平台专属步骤。
+`./.infra/bin/prepare-local-path-dependencies.sh` 准备，再用 `./.infra/project-ci-check.local.sh` 执行 lock、build、test 和文档检查；该直接入口不获取 `ci-check.sh` 包装器的锁。非 GitHub-hosted 环境运行 `./.infra/bin/ci-check.sh` 时要求 `PATH` 中有 `flock`；同一工作树已有检查持锁时会报错退出。workflow 还会单独运行 `.infra/bin/ci-source-extra.sh` 中的托管附加检查和平台专属步骤。
 历史 revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca) 中，`conditional-write.yml` 只在 `windows-latest` 为 Windows rollback recovery contract check checkout
 `rs-json` 和 `rs-redact`；该测试命令只运行 `rs-local-files`。workflow 的其他步骤会另行准备跨仓库源码，

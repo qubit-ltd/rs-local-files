@@ -2125,7 +2125,7 @@ CI 配置了 Linux、Windows 和 macOS 运行时测试；具体修改的验证�
 [源码 CI workflow](../.github/workflows/ci.yml)、[`.infra/ci/ci.toml`](../.infra/ci/ci.toml) 和
 [`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh)。本地可先用
 `./.infra/bin/prepare-local-path-dependencies.sh` 准备清单声明的 path 依赖，再运行
-`./.infra/project-ci-check.local.sh` 执行 lock、build、test 和文档检查；普通源码选择器不包含 package validation。非 GitHub-hosted 环境要求 `PATH` 中有 `flock`；同一工作树已有检查持锁时会报错退出。
+`./.infra/project-ci-check.local.sh` 执行 lock、build、test 和文档检查；普通源码选择器不包含 package validation，且该直接入口不会获取 `ci-check.sh` 包装器的锁。非 GitHub-hosted 环境运行 `./.infra/bin/ci-check.sh` 时要求 `PATH` 中有 `flock`；同一工作树已有检查持锁时会报错退出。
 workflow 还会通过 `.infra/bin/ci-source-extra.sh` 运行托管附加检查，并执行平台专属步骤。历史 `conditional-write.yml` workflow 在 revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca) 中只在 `windows-latest` 为 Windows rollback recovery contract check checkout `rs-json` 和 `rs-redact`；该测试命令只运行本 crate。其他 workflow 步骤会单独准备跨仓库源码，checkout 使用浮动的 `ref: main`，没有固定同级仓库 revision。
 跨仓库源码集成检查在
@@ -2136,7 +2136,7 @@ Linux CI 会交叉检查 Android `armv7-linux-androideabi` 目标。具备原生
 `error_tests` 和 `io_reader_contract_tests`；这些检查不构成 Android 通用运行时或协议支持声明。暂存清理及 LF-10 sealed 清理已有 Windows Server 2025 NTFS 历史原生结果，revision 为
 [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2)：默认与 `--all-features` 下各 3 项暂存测试通过；所选 sealed cleanup 测试在默认配置下 7/7、在 `--all-features` 配置下 11/11。该结果不证明实施基线 `c5639417080648da263216f698893c3a6c3c7f2d` 的覆盖；T3/T4 恢复、条件打开及 LF-09 私有资源行为不在记录范围内。详见 [Windows 暂存与清理证据](review-rlf4-windows-staging-cleanup-evidence.md)。Linux 筛选执行 0 个 Windows 测试、Windows GNU `cargo check --lib` 均不构成运行证据。
 当前 `Cargo.lock` 中的 Qubit 依赖 crate 均来自 crates.io。FreeBSD 14.3 job 安装
-`python311` 并设置 `RS_INFRA_PYTHON=/usr/local/bin/python3.11`；确认 `tomllib` 可导入后，才准备清单声明的 path 依赖并执行 `cargo fetch --locked`。Python 回归会核对 registry 来源，并要求声明了 path 依赖的 workflow 先完成准备；Linux、Windows 和 macOS 源码 job 也使用同一入口。非 GitHub-hosted 环境运行本地 CI 检查时，`PATH` 中必须有 `flock`；若同一工作树已有检查持锁，调用会报错退出。没有 `flock` 的平台无法使用此锁机制。旧版同级 checkout pin 指引仅适用于注明的 revision。
+`python311` 并设置 `RS_INFRA_PYTHON=/usr/local/bin/python3.11`；确认 `tomllib` 可导入后，才准备清单声明的 path 依赖并执行 `cargo fetch --locked`。Python 回归会核对 registry 来源，并要求声明了 path 依赖的 workflow 先完成准备；Linux、Windows 和 macOS 源码 job 也使用同一入口。非 GitHub-hosted 环境运行 `./.infra/bin/ci-check.sh` 时，`PATH` 中必须有 `flock`；若同一工作树已有检查持锁，调用会报错退出。没有 `flock` 的平台无法使用该包装器的锁机制。旧版同级 checkout pin 指引仅适用于注明的 revision。
 本 crate CI 仅验证本 crate；下游 adapter 的兼容性和集成由 adapter 仓库或独立集成负责。旧 conditional-write workflow 及其重复 pin 已在
 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。package validation 仅由
 [`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行（`workflow_dispatch`）；该 workflow 会先准备清单声明的 path 依赖，再运行 package suite。

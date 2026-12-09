@@ -2658,9 +2658,10 @@ FreeBSD 14.3 installs `python311` and explicitly selects
 prepares any manifest-declared path dependencies before `cargo fetch --locked`.
 The CI regression checks registry sources and requires this preparation step when
 Cargo manifests declare path dependencies; Linux, Windows, and macOS source jobs
-use the same entry point. Non-GitHub-hosted local CI runs require `flock` on
-`PATH`; a competing run in the same worktree exits with an error, and platforms
-without `flock` cannot use this lock. Historical sibling-checkout pin guidance
+use the same entry point. Non-GitHub-hosted runs of
+`./.infra/bin/ci-check.sh` require `flock` on `PATH`; a competing run in the
+same worktree exits with an error, and platforms without `flock` cannot use
+this wrapper lock. Historical sibling-checkout pin guidance
 applies only to the named revisions.
 LF-10 sealed cleanup and the staging cleanup tests have historical Windows Server 2025 NTFS
 results at [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2): selected sealed-cleanup tests passed 7/7 in the default configuration and 11/11 with `--all-features`, and the three staging tests passed in each. Those results do not establish coverage at implementation baseline `c5639417080648da263216f698893c3a6c3c7f2d`; T3/T4 recovery, conditional-open, and LF-09 private-resource behavior remain outside that record. See the [Windows staging and cleanup evidence](review-rlf4-windows-staging-cleanup-evidence.md). Linux filters executing zero Windows tests and Windows GNU `cargo check --lib` are not runtime evidence.
@@ -2705,8 +2706,10 @@ the ordinary source selector excludes package validation. After preparing any
 declared path dependencies with
 `./.infra/bin/prepare-local-path-dependencies.sh`, run
 `./.infra/project-ci-check.local.sh` locally to execute lock, build, test, and
-documentation checks. Non-GitHub-hosted runs require `flock` on `PATH`; a competing
-run in the same worktree exits with an error. CI also
+documentation checks. This direct entry runs the four source suites without
+acquiring the `ci-check.sh` wrapper lock. For non-GitHub-hosted runs,
+`./.infra/bin/ci-check.sh` requires `flock` on `PATH` and exits with an error
+if another check holds the same worktree lock. CI also
 runs managed extra checks from `.infra/bin/ci-source-extra.sh` and platform
 specific steps outside this entry. At historical revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca), the `conditional-write.yml` workflow checked out `rs-json` and `rs-redact` only on `windows-latest` for its Windows rollback recovery contract check; that test command ran only `rs-local-files`. Other workflow steps separately prepared cross-repository sources, and the checkout used floating `ref: main`. Cross-repository source integration checks were removed

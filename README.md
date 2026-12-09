@@ -368,9 +368,10 @@ infrastructure hook, which runs lock, build, test, and documentation checks;
 the ordinary source selector does not run package validation. Reproduce those
 four suites locally with `./.infra/project-ci-check.local.sh` after preparing
 any declared path dependencies with
-`./.infra/bin/prepare-local-path-dependencies.sh`. Non-GitHub-hosted runs also
-require `flock` on `PATH`; a concurrent run in the same working tree exits with
-an error, and platforms without `flock` cannot use this local lock. The workflow also runs
+`./.infra/bin/prepare-local-path-dependencies.sh`. This direct entry runs the
+four source suites without acquiring the `ci-check.sh` wrapper lock. For
+non-GitHub-hosted runs, `./.infra/bin/ci-check.sh` requires `flock` on `PATH`
+and exits with an error if another check holds the same working-tree lock. The workflow also runs
 managed extra checks from `.infra/bin/ci-source-extra.sh` and platform-specific
 steps outside that entry. Package validation remains separate in the
 [`release-package.yml` workflow](.github/workflows/release-package.yml),
