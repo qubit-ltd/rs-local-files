@@ -69,7 +69,7 @@ fn test_recursive_worker_walker_returns_native_entry_error() {
             Err(error) => break error,
         }
     };
-    assert_eq!(error.kind(), qubit_local_files::error::LocalFileErrorKind::Io);
+    assert_eq!(error.kind(), LocalFileErrorKind::Io);
     assert!(error.to_string().contains("injected walker directory entry failure"));
     drop(walker);
     opening.wait_settlement().unwrap();
