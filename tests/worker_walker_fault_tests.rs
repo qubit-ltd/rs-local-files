@@ -8,12 +8,19 @@
 
 #![cfg(feature = "async")]
 
+#[cfg(feature = "test-support")]
 use qubit_local_files::LocalFileSystem;
+#[cfg(feature = "test-support")]
 use qubit_local_files::operation::LocalExecutionConfig;
+#[cfg(feature = "test-support")]
 use qubit_local_files::operation::LocalIoExecutor;
+#[cfg(feature = "test-support")]
 use qubit_local_files::options::LocalListOptions;
+#[cfg(feature = "test-support")]
 use qubit_operation::ManagerOptions;
+#[cfg(feature = "test-support")]
 use qubit_operation::OperationManager;
+#[cfg(feature = "test-support")]
 use qubit_operation::OperationOutcome;
 #[cfg(feature = "test-support")]
 use qubit_local_files::error::LocalFileErrorKind;
