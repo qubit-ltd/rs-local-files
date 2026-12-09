@@ -1693,8 +1693,14 @@ changes do not rewrite queued work.
 
 `LocalExecutionConfig` supplies the worker, queue, waiter, owned-byte, native
 handle, temporary-disk, and fact-record ceilings. `LocalOperationOptions`
-may tighten byte, handle, and disk ceilings; it cannot exceed or reserve beyond
-the executor's shared pools. Queue/waiter permits are acquired before
+may tighten byte and handle ceilings for their applicable operations. Its
+`max_disk_bytes` field applies to staged-tree publication only; reads and
+metadata observation do not consume this per-operation disk limit. For a staged
+tree, the limit must be nonzero, no greater than the executor limit, and large
+enough for the complete staged payload. An invalid or insufficient limit
+rejects submission with the original request. A valid operation still competes
+for currently available capacity in the executor's shared disk pool. No
+per-operation limit reserves capacity by itself. Queue/waiter permits are acquired before
 submission and released as work starts or is rejected. A successful operation
 result is distinct from settlement: returned resources and cleanup owners must
 be closed or transferred before callers wait for their final release. A
@@ -2410,12 +2416,12 @@ well as eight all-features doctest failures. FreeBSD is now temporarily
 unsupported; the failure inventory and revised native checks are recorded in
 the [FreeBSD compatibility report](freebsd-compatibility.md).
 
-The [current source CI workflow](../.github/workflows/ci.yml) prepares pinned
+The [current source CI workflow](../.github/workflows/ci.yml) prepares declared
 local path dependencies and runs the ordinary locked source suites through
 `.infra/project-ci-check.local.sh`. That entry bootstraps the managed
 infrastructure hook, which runs lock, build, test, and documentation checks;
 the ordinary source selector excludes package validation. After preparing any
-required sibling checkout with
+declared path dependencies with
 `./.infra/bin/prepare-local-path-dependencies.sh`, run
 `./.infra/project-ci-check.local.sh` locally to execute those suites. CI also
 runs managed extra checks from `.infra/bin/ci-source-extra.sh` and platform
@@ -2508,4 +2514,4 @@ Snapshot builders start from `LocalReadOptions::new()` rather than filesystem de
 
 RLF2-Q02 was confirmed and fixed using no-follow identity validation through the retained parent. Windows staging cleanup and selected sealed-cleanup tests have historical Windows Server 2025 NTFS results at [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2): three staging tests passed in each feature configuration; sealed cleanup passed 7/7 in the default configuration and 11/11 with `--all-features`. Target-revision native coverage is not established by this historical result; see [the detailed Windows staging and cleanup evidence](review-rlf4-windows-staging-cleanup-evidence.md). RLF2-Q03/RLF3-Q01 follow the current fail-closed Windows enumeration contract: if an independent directory handle cannot be reopened, enumeration returns `Unsupported`. A separate historical record reports the exact test passing natively on Windows at source revision `daa0e0282a575885c904182cc1c456ba2e28329f` in both feature configurations (one test each). The job did not record volume type or relevant account permissions, and no current-revision native run was obtained; see [the detailed Windows enumeration evidence](review-rlf3-windows-evidence.md). The historical six-fallback cursor test is not required by the current contract. The existing FreeBSD temporary unsupported status and Windows Rooted Content unsupported status remain unchanged.
 
-RLF3-001 carries one copy start time through fixed-handle path validation and the copy backend; source and destination resolution use the tighter copy or binding deadline. RLF3-002 now pins `qubit-operation` to `../rs-operation` at the recorded SHA. FreeBSD prepares and verifies that full-history checkout before `cargo fetch --locked` or any other locked Cargo command; the Linux, Windows, and macOS source jobs use the shared preparation script. The Python CI check validates the FreeBSD remote, fetch, and checked-out HEAD against the TSV. Historical pin guidance applies only to its named revisions. The former conditional-write workflow and its separate pin copy were removed at `600c02062ec5b561f1520f8b9e711306c76f48c1`; do not update or cite that retired workflow. RLF3-003 adds executable type-level examples to the three named options types. RLF3-Q01 continues RLF2-Q03 under the current fail-closed contract; the exact test is reported as passing at the historical source revision in both feature configurations. No current-revision native evidence was obtained, and volume type and relevant account permissions were unrecorded. See [Windows enumeration evidence](review-rlf3-windows-evidence.md) for the distinction and limits. The historical six-fallback cursor test is not required.
+RLF3-001 carries one copy start time through fixed-handle path validation and the copy backend; source and destination resolution use the tighter copy or binding deadline. RLF3-002 historically pinned `qubit-operation` to `../rs-operation` at the recorded SHA. Current locked Qubit dependencies use crates.io registry sources. FreeBSD invokes shared path-dependency preparation before fetching locked dependencies; the Python CI check validates current registry sources and requires preparation when manifests declare path dependencies. Historical sibling-checkout pin guidance applies only to its named revisions. The former conditional-write workflow and its separate pin copy were removed at `600c02062ec5b561f1520f8b9e711306c76f48c1`; do not update or cite that retired workflow. RLF3-003 adds executable type-level examples to the three named options types. RLF3-Q01 continues RLF2-Q03 under the current fail-closed contract; the exact test is reported as passing at the historical source revision in both feature configurations. No current-revision native evidence was obtained, and volume type and relevant account permissions were unrecorded. See [Windows enumeration evidence](review-rlf3-windows-evidence.md) for the distinction and limits. The historical six-fallback cursor test is not required.

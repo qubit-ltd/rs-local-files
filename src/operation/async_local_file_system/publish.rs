@@ -443,6 +443,11 @@ impl AsyncLocalFileSystem {
     /// default synchronous validation options, publication checks the stage
     /// root without a recursive tree walk. Async publication always validates
     /// its generated exact manifest, including when that manifest is empty.
+    /// `limits.max_disk_bytes` applies to this operation: it must be nonzero,
+    /// no greater than the executor's disk limit, and large enough for the
+    /// complete staged tree (at least one byte for an empty tree). An invalid
+    /// limit or insufficient shared disk capacity rejects submission and
+    /// returns the original request.
     /// Its handle reservation covers the
     /// parent and stage roots,
     /// one transient tree-validation handle, retained entry handles needed by

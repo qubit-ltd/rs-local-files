@@ -43,12 +43,6 @@ jobs:
           release: "14.3"
           prepare: |
             pkg install -y bash ca_root_nss git
-            mkdir -p ../rs-operation
-            git -C ../rs-operation init
-            git -C ../rs-operation remote add origin https://github.com/qubit-ltd/rs-operation.git
-            git -C ../rs-operation fetch origin c9c4f9c5ded948d250cd930b45a8ae93263e5be0
-            git -C ../rs-operation checkout --detach FETCH_HEAD
-            test "$(git -C ../rs-operation rev-parse HEAD)" = c9c4f9c5ded948d250cd930b45a8ae93263e5be0
             toolchain_dir=$(mktemp -d)
             trap 'rm -rf "$toolchain_dir"' EXIT
             fetch -qo "$toolchain_dir/rust.tar.xz" https://static.rust-lang.org/dist/rust-1.94.0-x86_64-unknown-freebsd.tar.xz
@@ -59,6 +53,7 @@ jobs:
             chown -R ci-runner:ci-runner /tmp/ci-home /tmp/ci-cargo /tmp/ci-target
           run: |
             cargo --version
+            ./.infra/bin/prepare-local-path-dependencies.sh
             CARGO_HOME=/tmp/ci-cargo cargo fetch --locked
             chown -R ci-runner:ci-runner /tmp/ci-cargo
             su -m ci-runner -c 'id && cd "$GITHUB_WORKSPACE" && HOME=/tmp/ci-home CARGO_HOME=/tmp/ci-cargo CARGO_TARGET_DIR=/tmp/ci-target cargo check --locked --all-targets --no-default-features'
@@ -189,7 +184,7 @@ jobs:
         run: RUSTDOCFLAGS="-D warnings -D missing-docs" cargo +1.94.0 doc --all-features --no-deps --verbose
 
   rust-ci:
-    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
+    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@2f0f16318afdab08ec121f76c0076737d32e5b16
     with:
       # Its built-in verify task includes package validation, so source CI is
       # owned by the root verify job and package validation stays in release flow.

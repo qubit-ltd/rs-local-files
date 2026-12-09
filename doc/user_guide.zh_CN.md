@@ -1026,7 +1026,7 @@ Windows 不支持 Rooted `Content` 和 Host `Content` 配合 `UseStaging`。Host
 `LocalDirectoryHandle::conditional_support`，但仍须处理打开和提交错误。Linux CI 会交叉检查 Android
 `armv7-linux-androideabi` 目标，这是 Linux 主机上的编译检查。具备原生 Android shell 和可写临时目录时，有限套件还可运行结构化错误测试以及
 `error_tests` 和 `io_reader_contract_tests`；这些测试不声明 Android 通用运行时或协议支持。FreeBSD 暂不支持；其 CI 只检查编译和少量兼容性合同，
-不再运行完整行为测试套件。FreeBSD job 会按 `.infra/ci/local-path-dependencies.tsv` 将 `qubit-operation` 固定检出到 `../rs-operation`，并在锁定 Cargo 命令前断言准确 SHA；随后用 `cargo fetch --locked` 获取 registry 依赖。pin 检查器核对 remote、fetch 与检出后的 HEAD。历史 pin 指引仅适用于注明的 revision。各 API 的失败用例和观察到的原因见[FreeBSD 兼容性说明](freebsd-compatibility.zh_CN.md)。
+不再运行完整行为测试套件。当前锁定依赖使用 crates.io registry 来源。FreeBSD job 会在获取锁定依赖前调用共享 path 依赖准备入口；该入口只准备当前 Cargo 清单声明的 path 依赖。历史同级 checkout pin 指引仅适用于注明的 revision。各 API 的失败用例和观察到的原因见[FreeBSD 兼容性说明](freebsd-compatibility.zh_CN.md)。
 
 当应用读取文档 A、基于它准备新内容 B，并且不能覆盖其他人后来保存的版本时，使用
 条件写入。Content 成功与竞态测试仅在 Linux 和 macOS 启用，符合当前实现的平台范围；其他 Unix 的 Content
@@ -2123,7 +2123,7 @@ Rooted metadata 等操作对不含链接的普通路径使用一个私有的解�
 CI 配置了 Linux、Windows 和 macOS 运行时测试；具体修改的验证状态以实际 CI 结果为准。当前配置见
 [源码 CI workflow](../.github/workflows/ci.yml)、[`.infra/ci/ci.toml`](../.infra/ci/ci.toml) 和
 [`.infra/bin/ci-check.sh`](../.infra/bin/ci-check.sh)。本地可先用
-`./.infra/bin/prepare-local-path-dependencies.sh` 准备所需源码，再运行
+`./.infra/bin/prepare-local-path-dependencies.sh` 准备清单声明的 path 依赖，再运行
 `./.infra/project-ci-check.local.sh` 执行 lock、build、test 和文档检查；普通源码选择器不包含 package validation。
 workflow 还会通过 `.infra/bin/ci-source-extra.sh` 运行托管附加检查，并执行平台专属步骤。历史 `conditional-write.yml` workflow 在 revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca) 中只在 `windows-latest` 为 Windows rollback recovery contract check checkout `rs-json` 和 `rs-redact`；该测试命令只运行本 crate。其他 workflow 步骤会单独准备跨仓库源码，checkout 使用浮动的 `ref: main`，没有固定同级仓库 revision。
@@ -2134,10 +2134,12 @@ FreeBSD 暂不支持；原生 workflow 只做编译和少量合同检查，不�
 Linux CI 会交叉检查 Android `armv7-linux-androideabi` 目标。具备原生 Android shell 和可写 `TMPDIR` 时，有限套件运行结构化错误测试以及
 `error_tests` 和 `io_reader_contract_tests`；这些检查不构成 Android 通用运行时或协议支持声明。暂存清理及 LF-10 sealed 清理已有 Windows Server 2025 NTFS 历史原生结果，revision 为
 [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2)：默认与 `--all-features` 下各 3 项暂存测试通过；所选 sealed cleanup 测试在默认配置下 7/7、在 `--all-features` 配置下 11/11。该结果不证明实施基线 `c5639417080648da263216f698893c3a6c3c7f2d` 的覆盖；T3/T4 恢复、条件打开及 LF-09 私有资源行为不在记录范围内。详见 [Windows 暂存与清理证据](review-rlf4-windows-staging-cleanup-evidence.md)。Linux 筛选执行 0 个 Windows 测试、Windows GNU `cargo check --lib` 均不构成运行证据。
-当前 `.infra/ci/local-path-dependencies.tsv` 将 `qubit-operation` 固定到 `../rs-operation` 的指定 SHA。FreeBSD job 在锁定 Cargo 命令前准备并验证 checkout；Linux、Windows 和 macOS 源码 job 使用共享准备脚本。pin 检查器按 TSV 校验 FreeBSD workflow 的 remote、fetch 和 HEAD。旧版 pin 指引仅适用于注明的 revision。
+当前 `Cargo.lock` 中的 Qubit 依赖 crate 均来自 crates.io。FreeBSD job 在 `cargo fetch --locked` 前调用共享 path 依赖准备入口；Python 回归核对当前 registry 来源，并在 Cargo 清单声明 path 依赖时要求 workflow 先准备。Linux、Windows 和 macOS 源码 job 使用同一准备入口。非 GitHub-hosted 环境运行本地 CI 检查时，
+`PATH` 中必须有 `flock`；并发调用会报错退出，不支持 `flock` 的平台无法使用此锁机制。
+旧版同级 checkout pin 指引仅适用于注明的 revision。
 本 crate CI 仅验证本 crate；下游 adapter 的兼容性和集成由 adapter 仓库或独立集成负责。旧 conditional-write workflow 及其重复 pin 已在
 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。package validation 仅由
-[`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行（`workflow_dispatch`）；该 workflow 会先准备 TSV 固定的同级 checkout，再运行 package suite。
+[`release-package.yml` workflow](../.github/workflows/release-package.yml) 执行（`workflow_dispatch`）；该 workflow 会先准备清单声明的 path 依赖，再运行 package suite。
 `capabilities()` 返回所选 authority 的 build capability 快照；Rooted 实例在打开
 authority 时缓存该快照。`scope()` 供集成层区分两种命名空间；Rooted 实例的诊断锚点通过
 `diagnostic_root()` 单独读取。Host 命名空间的 `limits()` 返回 `SizeLimit::VariesByPath`；使用
