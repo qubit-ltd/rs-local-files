@@ -24,6 +24,13 @@ class FreeBsdDependencyPinsTests(unittest.TestCase):
         preparation = "./.infra/bin/prepare-local-path-dependencies.sh"
         self.assertIn(preparation, freebsd_job)
         self.assertLess(freebsd_job.index(preparation), freebsd_job.index("cargo fetch --locked"))
+        python_install = "pkg install -y bash ca_root_nss git python311"
+        python_selection = "export RS_INFRA_PYTHON=/usr/local/bin/python3.11"
+        self.assertIn(python_install, freebsd_job)
+        self.assertIn(python_selection, freebsd_job)
+        self.assertLess(freebsd_job.index(python_install), freebsd_job.index(python_selection))
+        self.assertLess(freebsd_job.index(python_selection), freebsd_job.index(preparation))
+        self.assertLess(freebsd_job.index("\"$RS_INFRA_PYTHON\" -c 'import tomllib'"), freebsd_job.index(preparation))
         self.assertNotIn("../rs-operation", freebsd_job)
 
     def test_declared_path_dependency_requires_preparation_before_fetch(self):

@@ -42,7 +42,7 @@ jobs:
         with:
           release: "14.3"
           prepare: |
-            pkg install -y bash ca_root_nss git
+            pkg install -y bash ca_root_nss git python311
             toolchain_dir=$(mktemp -d)
             trap 'rm -rf "$toolchain_dir"' EXIT
             fetch -qo "$toolchain_dir/rust.tar.xz" https://static.rust-lang.org/dist/rust-1.94.0-x86_64-unknown-freebsd.tar.xz
@@ -52,6 +52,8 @@ jobs:
             mkdir -p /tmp/ci-home /tmp/ci-cargo /tmp/ci-target
             chown -R ci-runner:ci-runner /tmp/ci-home /tmp/ci-cargo /tmp/ci-target
           run: |
+            export RS_INFRA_PYTHON=/usr/local/bin/python3.11
+            "$RS_INFRA_PYTHON" -c 'import tomllib'
             cargo --version
             ./.infra/bin/prepare-local-path-dependencies.sh
             CARGO_HOME=/tmp/ci-cargo cargo fetch --locked
