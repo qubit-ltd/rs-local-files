@@ -317,7 +317,7 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
     assert_eq!(cases, 4, "every Host/Rooted × ordinary/conditional cell ran");
 }
 
-#[cfg(all(feature = "digest", feature = "test-support"))]
+#[cfg(all(feature = "digest", feature = "test-support", unix))]
 #[test]
 fn test_writer_parent_effect_published_after_error_matrix() {
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
@@ -445,6 +445,207 @@ fn test_writer_parent_effect_published_after_error_matrix() {
         cases, 4,
         "Host/Rooted × ordinary/conditional Published-after-error cases ran"
     );
+}
+
+#[cfg(all(feature = "digest", feature = "test-support", windows))]
+#[test]
+fn test_windows_conditional_writer_parent_effect_published_after_error() {
+    use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
+    use qubit_local_files::options::LocalWritePrecondition;
+    use qubit_local_files::policy::LocalDurabilityRequirement;
+    use qubit_local_files::test_support::TestConditionalHooks;
+    use qubit_local_files::test_support::TestConditionalPoint;
+    use qubit_operation::EffectFact;
+    use sha2::Sha256;
+
+    let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let directory = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(directory.path()).unwrap();
+    let target = root.join("outer/inner/payload");
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let filesystem = conditional_matrix_filesystem(
+        &manager,
+        &root,
+        false,
+        vec![TestConditionalHooks::once(TestConditionalPoint::AfterPublish, || {
+            Err(std::io::Error::other("injected error after conditional publication"))
+        })],
+    );
+    let options = LocalWriteOptions::new(LocalWriteMode::CreateOrReplace)
+        .with_create_parent()
+        .with_durability(LocalDurabilityRequirement::NotRequired);
+    let (mut operation, observer) = filesystem
+        .submit_conditional_writer_commit::<Sha256>(
+            &manager,
+            Default::default(),
+            LocalConditionalWriterCommitRequest {
+                path: target.clone(),
+                precondition: LocalWritePrecondition::Absent,
+                options,
+                bytes: b"payload".to_vec(),
+            },
+            LocalOperationOptions::default(),
+        )
+        .unwrap();
+    let outcome = operation.wait_outcome().unwrap();
+    assert!(
+        matches!(
+            &outcome,
+            OperationOutcome::Failed(
+                qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(error)
+            ) if error.publication() == qubit_local_files::outcome::LocalConditionalPublicationState::Published
+        ),
+        "outcome={outcome:?}"
+    );
+    let settlement = operation.wait_settlement().unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"payload");
+    assert_eq!(
+        observer.snapshot().publication,
+        qubit_local_files::operation::LocalPublicationState::Published
+    );
+    assert_eq!(observer.snapshot().modified_count, 2);
+    assert_eq!(observer.snapshot().modified_bytes, 7);
+    assert_eq!(
+        settlement
+            .effects
+            .iter()
+            .map(|effect| (effect.description.as_str(), effect.fact))
+            .collect::<Vec<_>>(),
+        [
+            ("local writer parent creation", EffectFact::Known),
+            ("local writer publication", EffectFact::Known),
+        ]
+    );
+    assert_eq!(settlement.released_count, 1);
+    assert_eq!(settlement.recovery_count, 0);
+    assert!(settlement.cleanup_failures.is_empty());
+}
+
+#[cfg(all(feature = "test-support", windows))]
+#[test]
+fn test_windows_required_writer_durability_fails_during_open_without_mutation() {
+    use qubit_local_files::error::LocalFileErrorKind;
+    use qubit_local_files::error::LocalFileOperation;
+    use qubit_local_files::policy::LocalDurabilityRequirement;
+
+    let directory = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(directory.path()).unwrap();
+    let target = root.join("outer/inner/payload");
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let filesystem = publication_matrix_filesystem(&manager, &root, false);
+    let options = LocalWriteOptions::new(LocalWriteMode::CreateOrReplace)
+        .with_create_parent()
+        .with_durability(LocalDurabilityRequirement::Required);
+    let (mut operation, observer) = filesystem
+        .submit_writer_commit(
+            &manager,
+            Default::default(),
+            LocalWriterCommitRequest {
+                path: target.clone(),
+                options,
+                bytes: b"payload".to_vec(),
+            },
+            LocalOperationOptions::default(),
+        )
+        .unwrap();
+    let outcome = operation.wait_outcome().unwrap();
+    assert!(
+        matches!(
+            &outcome,
+            OperationOutcome::Failed(LocalWriterCommandError::Open(error))
+                if error.kind() == LocalFileErrorKind::RequirementNotMet
+                    && error.operation() == LocalFileOperation::OpenWriter
+        ),
+        "Required durability must be rejected while opening: {outcome:?}"
+    );
+    let settlement = operation.wait_settlement().unwrap();
+    assert!(settlement.effects.is_empty());
+    assert_eq!(settlement.effects_total, 0);
+    assert_eq!(settlement.released_count, 0);
+    assert_eq!(settlement.recovery_count, 0);
+    assert!(settlement.cleanup_failures.is_empty());
+    assert_eq!(
+        observer.snapshot().publication,
+        qubit_local_files::operation::LocalPublicationState::NotPublished
+    );
+    assert_eq!(observer.snapshot().modified_count, 0);
+    assert_eq!(observer.snapshot().modified_bytes, 0);
+    assert!(!root.join("outer").exists());
+    assert!(!target.exists());
+}
+
+#[cfg(all(feature = "test-support", windows))]
+#[test]
+fn test_windows_writer_stop_after_install_preserves_published_facts() {
+    use qubit_local_files::policy::LocalDurabilityRequirement;
+    use qubit_local_files::test_support::install_test_gate_for_filesystem_path;
+    use qubit_operation::EffectFact;
+    use qubit_operation::StopReason;
+
+    let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let directory = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(directory.path()).unwrap();
+    let target = root.join("outer/inner/payload");
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let filesystem = publication_matrix_filesystem(&manager, &root, false);
+    let gate = install_test_gate_for_filesystem_path(
+        "atomic-writer-after-install-before-parent-sync",
+        &filesystem,
+        &target,
+    )
+    .unwrap();
+    let options = LocalWriteOptions::new(LocalWriteMode::CreateOrReplace)
+        .with_create_parent()
+        .with_durability(LocalDurabilityRequirement::NotRequired);
+    let (mut operation, observer) = filesystem
+        .submit_writer_commit(
+            &manager,
+            Default::default(),
+            LocalWriterCommitRequest {
+                path: target.clone(),
+                options,
+                bytes: b"payload".to_vec(),
+            },
+            LocalOperationOptions::default(),
+        )
+        .unwrap();
+    gate.wait_until_entered();
+    assert_eq!(
+        operation.request_stop(StopReason::UserCancelled),
+        qubit_operation::StopRequestStatus::Accepted
+    );
+    gate.release();
+    let outcome = operation.wait_outcome().unwrap();
+    assert!(
+        matches!(&outcome, OperationOutcome::Stopped(report) if report.reason == StopReason::UserCancelled),
+        "outcome={outcome:?}"
+    );
+    let settlement = operation.wait_settlement().unwrap();
+    assert_eq!(std::fs::read(&target).unwrap(), b"payload");
+    assert_eq!(
+        observer.snapshot().publication,
+        qubit_local_files::operation::LocalPublicationState::Published
+    );
+    assert_eq!(observer.snapshot().modified_count, 2);
+    assert_eq!(observer.snapshot().modified_bytes, 7);
+    assert_eq!(
+        settlement
+            .effects
+            .iter()
+            .map(|effect| (effect.description.as_str(), effect.fact))
+            .collect::<Vec<_>>(),
+        [
+            ("local writer parent creation", EffectFact::Known),
+            ("local writer publication", EffectFact::Known),
+        ]
+    );
+    assert_eq!(settlement.released_count, 1);
+    assert_eq!(settlement.recovery_count, 0);
+    assert!(settlement.cleanup_failures.is_empty());
 }
 
 #[cfg(all(feature = "digest", feature = "test-support", unix))]
@@ -2115,7 +2316,8 @@ fn test_queued_temp_persist_observes_stop_before_publishing() {
         OperationOutcome::Succeeded(access) => access,
         _ => panic!("temp creation failed"),
     };
-    let gate = install_test_gate_for_resource("lf7-temp-before-persist-primitive", access.resource_id()).unwrap();
+    let resource_id = access.resource_id();
+    let gate = install_test_gate_for_resource("lf7-temp-before-persist-primitive", resource_id).unwrap();
     let (mut operation, same_access, _) = async_filesystem
         .submit_temp_lifecycle(
             &manager,
@@ -2139,6 +2341,7 @@ fn test_queued_temp_persist_observes_stop_before_publishing() {
         block_on(operation.wait_outcome()).unwrap(),
         OperationOutcome::Stopped(report) if report.reason == StopReason::UserCancelled
     ));
+    assert_eq!(same_access.resource_id(), resource_id);
     let settlement = block_on(operation.wait_settlement());
     assert!(settlement.cleanup_failures.is_empty());
     assert!(!target.exists(), "queued stop must prevent temp publication");
