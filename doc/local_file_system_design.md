@@ -872,8 +872,14 @@ Both policies observe destination type/identity and revalidate before install.
 Check and install remain separate, not atomic compare-and-swap. Commit applies
 selected metadata before staging sync, then validates identity, installs, and
 syncs parents. A metadata failure is pre-publication; a parent-sync failure
-can be `Published`. CreateNew has no old metadata to copy and retains atomic
+can be `Published`. A staged write that passes preflight can still fail
+during synchronization after installation and report `Published`; inspect its
+typed commit result. CreateNew has no old metadata to copy and retains atomic
 no-replace installation; Append performs direct writes under either policy.
+On Windows, an ordinary non-append writer with `Required` durability returns
+`RequirementNotMet` for Host and Rooted before path resolution or parent
+directory creation. Append and conditional writers retain their separate
+contracts.
 For Windows Rooted staged writers, a destination identity conflict detected at
 the final pre-install check is `NotPublished`; staging remains available for
 recovery and the competing destination is left intact. Errors after a native
@@ -1128,10 +1134,11 @@ success-only rule must not be inferred from zero statistics on a failure.
 
 ### 16.4 File publication
 
-When a writer creates missing parents with required durability, it synchronizes
-each newly created ancestor after publication. Failure in that chain is reported
-as `Published` with an incomplete publication error; the target bytes remain
-observable and callers must inspect the typed state.
+When a backend supports the required-durability parent-sync protocol and
+publication reaches its post-install ancestor-sync phase, a writer that created
+missing parents synchronizes each newly created ancestor. Failure in that phase
+is reported as `Published` with an incomplete publication error; the target
+bytes remain observable and callers must inspect the typed state.
 
 `LocalCopyOptions` defaults to no source metadata preservation. When portable
 permissions are requested for a file copy, the source permissions are applied

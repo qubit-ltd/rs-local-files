@@ -1150,18 +1150,23 @@ observer 会记录已确认的父目录事实，并在 publication 状态推进�
 `Published`，否则为 `NotPublished`。append abort 会结束会话但不回滚已写入字节：outcome 的
 `state()` 为 `LocalWriterState::Aborted`，若写入过字节则 `failure_state()` 为
 `Some(LocalWriteFailureState::Published)`；没有写入字节时仍为 `Aborted`，但没有已发布内容。
-重复 abort 会返回 `InvalidState`。仍可调用 abort 清理。提交失败仍可能报告
+重复 abort 会返回 `InvalidState`。Windows Host 与 Rooted 的普通非 append writer 若要求
+`Required` durability，会在路径解析或创建父目录前返回 `RequirementNotMet`；append 与条件 writer
+遵循各自独立的契约。通过预检的 staged write 在安装后的同步仍可能失败并报告 `Published`，
+应检查类型化提交结果。仍可调用 abort 清理。提交失败仍可能报告
 `Indeterminate`，需要恢复时应保留并检查返回的资源或错误。向量写入可能成功但只写入
-部分字节，调用方应按返回的字节数推进缓冲区。当同时启用 `create_parent` 与 Required 耐久性时，
-atomic writer 会创建缺失的祖先目录，并在发布后逐一同步新建目录；该阶段失败会以 `Published` 和
-不完整发布错误报告。
+部分字节，调用方应按返回的字节数推进缓冲区。当同时启用 `create_parent` 与 Required 耐久性时，只有支持该协议且实际到达安装后的祖先同步阶段，
+writer 才会逐一同步新建祖先目录；该阶段失败会以 `Published` 和不完整发布错误报告。
 启用 `with_create_parent()` 后，打开普通 writer 也可能在目标发布前创建缺失的父目录。仅当本次打开确实
 创建了父目录后又失败，才报告 `PartiallyApplied`。父目录已存在或目标冲突时，失败可能没有局部效果。
 异步 writer observer 会保留已确认的父目录事实和最新 publication 状态，包括发布前停止后的
 `NotPublished`。`Stopped` outcome 可能早于这些最终事实到达。若要尽早回收资源，可以释放 observer；
 若要检查最终事实，则按示例原顺序关闭并释放 writer，保留 observer 直到 settlement 完成，复制 snapshot，
 然后释放 observer 或返回 snapshot。
-若管理器拒绝登记 effect，`effect_record_error` 会报告该失败，observer 仍保留已确认的本地事实。
+若管理器拒绝登记 effect，`effect_record_error` 会报告该失败，observer 仍保留已确认的本地事实。native
+writer commit 开始后，worker 会等待其完成，但 manager 的 `wait_outcome()` 仍可能为 `Stopped`。要判断
+最终 publication，应调用 `wait_settlement()`，再检查 observer 的最终 publication state 和
+`effect_record_error`；`Stopped` 或 effect 登记失败都可能与 destination 已发布共存。
 Windows Rooted writer 若在安装前最后一次 identity 检查中发现目标已被替换，会返回
 `NotPublished`，保留 staging 并保持竞争目标不变。native rename 已经尝试后的错误应按类型化
 commit failure 中记录的发布状态处理，不能套用这个结论。

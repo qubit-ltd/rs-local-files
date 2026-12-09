@@ -151,7 +151,12 @@ temporary artifact must be private; tightening permissions after public
 creation does not meet that requirement. File sync and namespace durability
 are separate: for writers and file copies, durability requires synchronizing
 file data and relevant namespace updates; for rename, it covers namespace
-updates.
+updates. On Windows, ordinary non-append writers with `Required` durability
+return `RequirementNotMet` for Host and Rooted before path resolution or parent
+directory creation. A staged write that passes preflight can still fail
+during synchronization after installation and report `Published`; inspect its
+typed result. This preflight is specific to that writer mode; append and
+conditional writers follow their own contracts.
 Tree publication reports file synchronization through `file_sync` and its
 namespace requirement through `durability`; `Required` does not mean that
 arbitrary existing tree contents were synchronized. Tree publication preserves

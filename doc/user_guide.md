@@ -1342,7 +1342,13 @@ entry. `Content(digest)` requires `CreateOrReplace`; `Append` is invalid.
 `LocalWriteOptions` also controls atomicity and durability. For a writer,
 `Required` requires synchronization of file data and relevant namespace updates;
 for rename it applies to namespace updates. It fails with `Err` when the selected
-backend cannot meet the requirement. `Preferred` may
+backend cannot meet the requirement. On Windows, an ordinary non-append writer
+with `Required` durability returns `RequirementNotMet` for both Host and Rooted
+before path resolution or parent directory creation. This preflight is specific
+to ordinary non-append writers; append and conditional writers retain their
+separate contracts. A staged write that passes preflight can still fail during
+synchronization after installation and report `Published`; inspect its typed
+commit result. `Preferred` may
 report weaker durability when synchronization is unavailable; it never downgrades
 the requested atomic publication to an ordinary overwrite.
 
@@ -1430,14 +1436,19 @@ released. To inspect final facts, close and drop the writer in the order shown,
 retain the observer until settlement finishes, copy its snapshot, and then
 drop the observer or return the snapshot.
 If manager effect registration fails, `effect_record_error` reports the
-failure while the observer retains confirmed local facts.
+failure while the observer retains confirmed local facts. After native writer
+commit begins, its worker waits for completion, though the manager's
+`wait_outcome()` may still be `Stopped`. To determine final publication, call
+`wait_settlement()` and inspect the observer's final publication state and
+`effect_record_error`; either `Stopped` or failed effect registration can
+coexist with a published destination.
 Commit failures can still report `Indeterminate`, so retain and inspect the
 returned resource/error where recovery is required. Vectored writes may succeed
 with a short count; advance through the buffers by the returned byte count.
-When `create_parent` and required durability are selected, the atomic writer
-creates missing ancestors and synchronizes each newly created directory after
-publication; a failure at that point is reported as `Published` with an
-incomplete publication error.
+When `create_parent` and required durability are selected, a backend that
+supports this protocol and reaches the post-install ancestor-sync phase
+synchronizes each newly created directory after publication. A failure in that
+phase is reported as `Published` with an incomplete publication error.
 For Windows Rooted writers, an identity conflict found at the final check
 before installation is `NotPublished`; staging remains available and the
 competing destination is preserved. Do not infer the same state after a native
