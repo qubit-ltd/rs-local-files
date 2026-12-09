@@ -2699,9 +2699,10 @@ configuration in caller code.
 
 ## Tests and performance baselines
 
-The [current source CI workflow](../.github/workflows/ci.yml) prepares pinned
-local path dependencies and runs the ordinary locked source suites through
-`.infra/project-ci-check.local.sh`. That entry bootstraps the managed
+The [current source CI workflow](../.github/workflows/ci.yml) prepares path
+dependencies declared by the current Cargo manifests and runs the ordinary
+locked source suites through `.infra/project-ci-check.local.sh`. That entry
+bootstraps the managed
 infrastructure hook, which runs lock, build, test, and documentation checks;
 the ordinary source selector excludes package validation. After preparing any
 declared path dependencies with
