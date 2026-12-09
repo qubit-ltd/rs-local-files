@@ -684,6 +684,8 @@ impl AsyncLocalFileSystem {
     /// explicit content limit and a memory limit have the same value, the
     /// explicit content diagnostic takes precedence. The operation retains its
     /// byte permit until its result is consumed or dropped.
+    /// `limits.max_disk_bytes` does not apply to reads; read buffers use the
+    /// owned-byte limit and shared byte pool instead.
     /// Admission is bound to this executor's operation group; a draining group
     /// rejects new reads while accepted resources retain their cleanup path.
     ///
