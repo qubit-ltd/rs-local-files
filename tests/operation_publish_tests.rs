@@ -672,7 +672,6 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
 #[cfg(all(feature = "digest", feature = "test-support", unix))]
 #[test]
 fn test_conditional_writer_parent_effect_indeterminate_publish_matrix() {
-    use qubit_operation::EffectFact;
     use sha2::Digest;
     use sha2::Sha256;
 
