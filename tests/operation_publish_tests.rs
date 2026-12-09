@@ -2130,10 +2130,17 @@ fn test_queued_temp_persist_observes_stop_before_publishing() {
         )
         .unwrap();
     gate.wait_until_entered();
-    let _ = operation.request_stop(StopReason::UserCancelled);
+    assert_eq!(
+        operation.request_stop(StopReason::UserCancelled),
+        qubit_operation::StopRequestStatus::Accepted
+    );
     gate.release();
-    let _ = block_on(operation.wait_outcome()).unwrap();
-    block_on(operation.wait_settlement());
+    assert!(matches!(
+        block_on(operation.wait_outcome()).unwrap(),
+        OperationOutcome::Stopped(report) if report.reason == StopReason::UserCancelled
+    ));
+    let settlement = block_on(operation.wait_settlement());
+    assert!(settlement.cleanup_failures.is_empty());
     assert!(!target.exists(), "queued stop must prevent temp publication");
 
     let (mut kept, _, _) = async_filesystem
