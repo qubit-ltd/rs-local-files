@@ -592,12 +592,9 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
     let target = root.join("outer/inner/payload");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = publication_matrix_filesystem(&manager, &root, false);
-    let gate = install_test_gate_for_filesystem_path(
-        "atomic-writer-after-install-before-parent-sync",
-        &filesystem,
-        &target,
-    )
-    .unwrap();
+    let gate =
+        install_test_gate_for_filesystem_path("atomic-writer-after-install-before-parent-sync", &filesystem, &target)
+            .unwrap();
     let options = LocalWriteOptions::new(LocalWriteMode::CreateOrReplace)
         .with_create_parent()
         .with_durability(LocalDurabilityRequirement::NotRequired);

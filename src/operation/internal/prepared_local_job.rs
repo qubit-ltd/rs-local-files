@@ -1719,7 +1719,10 @@ mod tests {
 
         OperationControl::request_stop(&*prepared, qubit_operation::StopReason::UserCancelled);
         let stopped = OperationControl::snapshot(&*prepared);
-        assert_eq!(Some(qubit_operation::StopReason::UserCancelled), stopped.stop.map(|stop| stop.reason));
+        assert_eq!(
+            Some(qubit_operation::StopReason::UserCancelled),
+            stopped.stop.map(|stop| stop.reason)
+        );
         release.release();
         assert!(matches!(
             handle.wait_outcome().unwrap(),
@@ -1784,7 +1787,10 @@ mod tests {
 
         assert_eq!(1, counter.0.load(Ordering::SeqCst));
         let stopped = OperationControl::snapshot(&*prepared);
-        assert_eq!(Some(qubit_operation::StopReason::UserCancelled), stopped.stop.map(|stop| stop.reason));
+        assert_eq!(
+            Some(qubit_operation::StopReason::UserCancelled),
+            stopped.stop.map(|stop| stop.reason)
+        );
         let port = prepared.port.lock().unwrap();
         assert!(port.wakers[1..].iter().all(Option::is_none));
     }
