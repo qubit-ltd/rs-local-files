@@ -259,6 +259,8 @@ impl AsyncLocalFileSystem {
     /// cancellation between read blocks; use
     /// [`super::AsyncLocalFileSystem::submit_read_all_with_observer`] for the
     /// ordinary full-read behavior without those cancellation checkpoints.
+    /// `limits.max_disk_bytes` does not apply to reads; read buffers use the
+    /// owned-byte limits and shared byte pool instead.
     ///
     /// # Parameters
     /// - `manager` — operation manager that owns the admission scope.
@@ -339,6 +341,8 @@ impl AsyncLocalFileSystem {
     /// limits produce `resource_limit_error()` with resource `OwnedBytes`;
     /// callers checking the latter should use `resource_limit_error()` rather
     /// than `read_limit_error()`.
+    /// `limits.max_disk_bytes` does not apply to reads; returned text is
+    /// accounted against the owned-byte limits and shared byte pool.
     ///
     /// # Parameters
     /// - `manager` — operation manager that owns the admission scope.
@@ -413,6 +417,7 @@ impl AsyncLocalFileSystem {
     /// than the executor limit; the read is also subject to the shared executor
     /// byte pool. Other per-operation limits further restrict, rather than
     /// reserve, shared capacity.
+    /// `limits.max_disk_bytes` does not apply to reads.
     ///
     /// # Parameters
     /// - `manager` — operation manager that owns the admission scope.
@@ -532,6 +537,7 @@ impl AsyncLocalFileSystem {
     /// result if opening and seeking succeed. The operation limit must be
     /// nonzero and no greater than the executor limit; accepted reads also
     /// compete for the shared executor byte pool.
+    /// `limits.max_disk_bytes` does not apply to reads.
     ///
     /// # Parameters
     /// - `manager` — operation manager that owns the admission scope.
@@ -641,6 +647,10 @@ impl AsyncLocalFileSystem {
         )
     }
     /// Submits final-entry metadata observation.
+    ///
+    /// Metadata observation does not reserve temporary disk, so
+    /// `limits.max_disk_bytes` does not apply. The applicable handle and owned
+    /// byte limits still constrain admission and retained operation state.
     ///
     /// # Parameters
     /// - `manager` — operation manager that owns the admission scope.

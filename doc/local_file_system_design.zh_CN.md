@@ -1833,8 +1833,11 @@ handle、规范化路径、Options 和 PWD snapshot，因此可以在 filesystem
 authority。已接纳请求持有自己的输入和提交时 options，之后修改 facade 配置不会改写排队任务。
 
 `LocalExecutionConfig` 为 worker、队列、waiter、自有字节、原生句柄、临时磁盘和事实记录
-设置上限。`LocalOperationOptions` 可以收紧字节、句柄和磁盘额度，但不能超过 executor 的
-总额度，也不会预留共享池之外的资源。提交前获取 queue/waiter permit，任务开始或被拒绝时
+设置上限。`LocalOperationOptions` 可收紧适用操作的字节和句柄额度。其 `max_disk_bytes` 仅用于
+staged tree 发布；读取和 metadata 观测不使用该单操作磁盘上限。对 staged tree，该额度必须大于零、
+不超过 executor 总额度，并足以容纳完整 staged payload。额度无效或不足时，提交会连同原 request
+一起拒绝。额度有效的操作仍会竞争 executor 磁盘共享池中当时可用的容量；单操作额度本身不预留共享资源。
+提交前获取 queue/waiter permit，任务开始或被拒绝时
 释放。operation result 与 settlement 是两个阶段：等待最终释放前，调用方须关闭或转交返回资源
 及清理 owner。取消或停止操作不代表已经开始的原生调用会被中断；清理尚未确认时，恢复 owner
 仍可继续提供核查与重试入口。

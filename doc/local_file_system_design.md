@@ -1693,8 +1693,14 @@ changes do not rewrite queued work.
 
 `LocalExecutionConfig` supplies the worker, queue, waiter, owned-byte, native
 handle, temporary-disk, and fact-record ceilings. `LocalOperationOptions`
-may tighten byte, handle, and disk ceilings; it cannot exceed or reserve beyond
-the executor's shared pools. Queue/waiter permits are acquired before
+may tighten byte and handle ceilings for their applicable operations. Its
+`max_disk_bytes` field applies to staged-tree publication only; reads and
+metadata observation do not consume this per-operation disk limit. For a staged
+tree, the limit must be nonzero, no greater than the executor limit, and large
+enough for the complete staged payload. An invalid or insufficient limit
+rejects submission with the original request. A valid operation still competes
+for currently available capacity in the executor's shared disk pool. No
+per-operation limit reserves capacity by itself. Queue/waiter permits are acquired before
 submission and released as work starts or is rejected. A successful operation
 result is distinct from settlement: returned resources and cleanup owners must
 be closed or transferred before callers wait for their final release. A

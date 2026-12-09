@@ -13,6 +13,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use qubit_local_files::LocalExecutionConfig;
+use qubit_local_files::LocalOperationOptions;
 use qubit_local_files::LocalReadRequest;
 use qubit_local_files::error::LocalFileErrorSource;
 use qubit_local_files::operation::AsyncLocalFileSystem;
@@ -111,6 +112,127 @@ fn test_complete_read_reports_limit_error_without_returning_truncated_success() 
     let outcome = operation.wait_outcome().unwrap();
     assert!(matches!(outcome, qubit_operation::OperationOutcome::Failed(error)
         if error.read_limit_error().is_some()));
+}
+
+#[test]
+fn test_disk_byte_limit_does_not_apply_to_reads_or_metadata() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("payload");
+    std::fs::write(&path, b"four").unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let executor = LocalIoExecutor::new(
+        manager.clone(),
+        LocalExecutionConfig {
+            max_disk_bytes: 8,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let filesystem = block_on(AsyncLocalFileSystem::host(executor)).unwrap();
+
+    for max_disk_bytes in [Some(0), Some(9), Some(5)] {
+        let limits = LocalOperationOptions {
+            max_disk_bytes,
+            ..LocalOperationOptions::default()
+        };
+        let (mut read, _) = filesystem
+            .submit_read_all(
+                &manager,
+                Default::default(),
+                LocalReadRequest {
+                    path: path.clone(),
+                    read: Default::default(),
+                },
+                limits,
+            )
+            .unwrap();
+        assert!(matches!(
+            read.wait_outcome().unwrap(),
+            qubit_operation::OperationOutcome::Succeeded(bytes) if bytes == b"four"
+        ));
+
+        let (mut metadata, _) = filesystem
+            .submit_metadata(&manager, Default::default(), path.clone(), limits)
+            .unwrap();
+        assert!(matches!(
+            metadata.wait_outcome().unwrap(),
+            qubit_operation::OperationOutcome::Succeeded(_)
+        ));
+    }
+}
+
+#[test]
+fn test_staged_tree_disk_limit_rejects_invalid_values_and_accepts_tight_budget() {
+    use qubit_local_files::operation::LocalSubmitRejection;
+    use qubit_local_files::operation::publish::LocalStagedTreeFile;
+    use qubit_local_files::operation::publish::LocalStagedTreePublishRequest;
+    use qubit_local_files::options::LocalTempDirectoryOptions;
+    use qubit_local_files::options::LocalTreePublishOptions;
+
+    let directory = tempfile::tempdir().unwrap();
+    let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+    let executor = LocalIoExecutor::new(
+        manager.clone(),
+        LocalExecutionConfig {
+            max_disk_bytes: 8,
+            ..LocalExecutionConfig::default()
+        },
+    )
+    .unwrap();
+    let filesystem = block_on(AsyncLocalFileSystem::host(executor)).unwrap();
+    let request = |name: &str| LocalStagedTreePublishRequest {
+        parent: directory.path().to_path_buf(),
+        name: name.into(),
+        stage_options: LocalTempDirectoryOptions::new(),
+        files: vec![LocalStagedTreeFile {
+            path: PathBuf::from("payload"),
+            bytes: b"four".to_vec(),
+        }],
+        publish_options: LocalTreePublishOptions::new(),
+    };
+
+    for (name, max_disk_bytes) in [("zero", 0), ("over-executor", 9), ("below-payload", 3)] {
+        let error = match filesystem.submit_staged_tree_publish(
+            &manager,
+            Default::default(),
+            request(name),
+            LocalOperationOptions {
+                max_disk_bytes: Some(max_disk_bytes),
+                ..LocalOperationOptions::default()
+            },
+        ) {
+            Err(error) => error,
+            Ok(_) => panic!("invalid staged-tree disk limit {max_disk_bytes} should reject admission"),
+        };
+        assert_eq!(error.rejection(), LocalSubmitRejection::CapacityExceeded);
+        let returned = error.into_request();
+        assert_eq!(returned.parent, directory.path());
+        assert_eq!(returned.name, name);
+        assert_eq!(returned.files.len(), 1);
+        assert_eq!(returned.files[0].path, Path::new("payload"));
+        assert_eq!(returned.files[0].bytes, b"four");
+        assert!(!directory.path().join(name).exists());
+    }
+
+    let (mut operation, _) = filesystem
+        .submit_staged_tree_publish(
+            &manager,
+            Default::default(),
+            request("tight-but-sufficient"),
+            LocalOperationOptions {
+                max_disk_bytes: Some(5),
+                ..LocalOperationOptions::default()
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        operation.wait_outcome().unwrap(),
+        qubit_operation::OperationOutcome::Succeeded(_)
+    ));
+    assert_eq!(
+        std::fs::read(directory.path().join("tight-but-sufficient/payload")).unwrap(),
+        b"four"
+    );
 }
 
 #[test]
