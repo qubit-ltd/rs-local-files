@@ -35,17 +35,19 @@ use qubit_local_files::options::LocalWriteOptions;
 #[cfg(feature = "digest")]
 use qubit_local_files::options::LocalWritePrecondition;
 use qubit_local_files::outcome::LocalWriteFailureState;
-#[cfg(all(feature = "test-support", windows))]
-use qubit_local_files::policy::LocalDurabilityRequirement;
-#[cfg(all(feature = "digest", feature = "test-support", unix))]
+#[cfg(all(
+    feature = "test-support",
+    any(windows, all(feature = "digest", unix))
+))]
 use qubit_local_files::policy::LocalDurabilityRequirement;
 #[cfg(all(feature = "digest", feature = "test-support"))]
 use qubit_local_files::test_support::TestConditionalHooks;
 #[cfg(all(feature = "digest", feature = "test-support"))]
 use qubit_local_files::test_support::TestConditionalPoint;
-#[cfg(all(feature = "test-support", windows))]
-use qubit_operation::EffectFact;
-#[cfg(all(feature = "digest", feature = "test-support", unix))]
+#[cfg(all(
+    feature = "test-support",
+    any(windows, all(feature = "digest", unix))
+))]
 use qubit_operation::EffectFact;
 #[cfg(all(feature = "test-support", windows))]
 use qubit_operation::EffectRecordError;
@@ -572,10 +574,7 @@ fn test_windows_required_writer_durability_fails_during_open_without_mutation() 
     assert_eq!(settlement.released_count, 1);
     assert_eq!(settlement.recovery_count, 0);
     assert!(settlement.cleanup_failures.is_empty());
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
     assert_eq!(observer.snapshot().modified_count, 0);
     assert_eq!(observer.snapshot().modified_bytes, 0);
     assert!(!root.join("outer").exists());
@@ -627,10 +626,7 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
     );
     let settlement = operation.wait_settlement().unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), b"payload");
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     assert_eq!(observer.snapshot().modified_count, 2);
     assert_eq!(observer.snapshot().modified_bytes, 7);
     let facts = observer.snapshot();
@@ -658,10 +654,7 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
         ),
         Some(error) => panic!("unexpected writer effect registration error: {error:?}"),
     }
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(facts.publication, LocalPublicationState::Published);
     assert_eq!(facts.modified_count, 2);
     assert_eq!(facts.modified_bytes, 7);
     assert_eq!(settlement.released_count, 1);
