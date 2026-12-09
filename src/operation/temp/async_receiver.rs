@@ -26,6 +26,7 @@ pub(super) struct AsyncReceiver<T>(
     pub(super) Arc<AsyncResult<T>>,
 );
 impl<T> Drop for AsyncReceiver<T> {
+    /// Releases the registered wakeup when this future is abandoned.
     fn drop(&mut self) {
         let waker = self.0.waker.lock().unwrap_or_else(|e| e.into_inner()).take();
         safe_drop_waker(waker);
@@ -154,9 +155,8 @@ mod tests {
         std::task::RawWaker::new(data, &RECEIVER_DROP_VTABLE)
     }
 
-    const RECEIVER_DROP_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
-        clone_receiver_drop_waker, |_| {}, |_| {}, drop_receiver_waker,
-    );
+    const RECEIVER_DROP_VTABLE: std::task::RawWakerVTable =
+        std::task::RawWakerVTable::new(clone_receiver_drop_waker, |_| {}, |_| {}, drop_receiver_waker);
 
     struct ClonePublishProbe {
         sender: std::sync::Mutex<Option<super::super::AsyncSender<u8>>>,
@@ -394,7 +394,8 @@ mod tests {
         };
         let waker = unsafe {
             Waker::from_raw(std::task::RawWaker::new(
-                &probe as *const _ as *const (), &RECEIVER_DROP_VTABLE,
+                &probe as *const _ as *const (),
+                &RECEIVER_DROP_VTABLE,
             ))
         };
         let mut context = std::task::Context::from_waker(&waker);

@@ -1201,9 +1201,9 @@ mod missing_path_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn test_tree_validation_checks_the_exact_owner_access_policy_for_root_and_entries() {
-        use crate::policy::LocalOwnerAccessPolicy;
-
         use std::os::unix::fs::PermissionsExt;
+
+        use crate::policy::LocalOwnerAccessPolicy;
 
         let fixture = tempfile::tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());

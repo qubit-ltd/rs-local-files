@@ -20,7 +20,8 @@ pub struct LocalOperationOptions {
     pub max_owned_bytes: Option<usize>,
     /// Maximum native handles this operation may retain, if overridden.
     pub max_open_handles: Option<usize>,
-    /// Maximum temporary disk bytes reserved by staged-tree publication, if overridden.
+    /// Maximum temporary disk bytes reserved by staged-tree publication, if
+    /// overridden.
     ///
     /// This field does not limit reads or metadata operations. For staged-tree
     /// publication, `Some` must be nonzero, no greater than the executor limit,

@@ -349,6 +349,7 @@ fn test_owner_access_policy_failures_include_root_and_entry_paths() {
     use std::os::unix::fs::PermissionsExt;
 
     let (_fixture, _filesystem, stage, root) = make_stage(false);
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).expect("set exact stage root mode");
     let root_mode = std::fs::metadata(&root).expect("root metadata").permissions().mode() & 0o777;
     let root_error = stage
         .verify_entries(
@@ -362,7 +363,10 @@ fn test_owner_access_policy_failures_include_root_and_entry_paths() {
     stage.cleanup().expect("cleanup root stage");
 
     let (_fixture, _filesystem, mut stage, root) = make_stage(false);
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).expect("set exact stage root mode");
     write_file(&mut stage, "private-file");
+    std::fs::set_permissions(root.join("private-file"), std::fs::Permissions::from_mode(0o600))
+        .expect("set exact entry mode");
     let root_mode = std::fs::metadata(&root).expect("root metadata").permissions().mode() & 0o777;
     let file_path = root.join("private-file");
     let file_mode = std::fs::metadata(&file_path)
