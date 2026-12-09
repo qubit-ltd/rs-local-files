@@ -8,6 +8,20 @@
 
 #![cfg(feature = "async")]
 
+use qubit_local_files::LocalFileSystem;
+use qubit_local_files::operation::LocalExecutionConfig;
+use qubit_local_files::operation::LocalIoExecutor;
+use qubit_local_files::options::LocalListOptions;
+use qubit_operation::ManagerOptions;
+use qubit_operation::OperationManager;
+use qubit_operation::OperationOutcome;
+#[cfg(feature = "test-support")]
+use qubit_local_files::error::LocalFileErrorKind;
+#[cfg(feature = "test-support")]
+use qubit_local_files::error::LocalResourceKind;
+#[cfg(feature = "test-support")]
+use qubit_local_files::test_support::install_test_fault_shared;
+
 #[cfg(feature = "test-support")]
 static SHARED_FAULT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -17,14 +31,6 @@ fn test_recursive_worker_walker_returns_native_entry_error() {
     let _fault_test_guard = SHARED_FAULT_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    use qubit_local_files::LocalFileSystem;
-    use qubit_local_files::operation::LocalExecutionConfig;
-    use qubit_local_files::operation::LocalIoExecutor;
-    use qubit_local_files::options::LocalListOptions;
-    use qubit_local_files::test_support::install_test_fault_shared;
-    use qubit_operation::ManagerOptions;
-    use qubit_operation::OperationManager;
-    use qubit_operation::OperationOutcome;
 
     let directory = tempfile::tempdir().unwrap();
     std::fs::create_dir(directory.path().join("nested")).unwrap();
@@ -68,15 +74,6 @@ fn test_async_walker_preserves_native_resource_limit() {
     let _fault_test_guard = SHARED_FAULT_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    use qubit_local_files::LocalFileSystem;
-    use qubit_local_files::error::LocalFileErrorKind;
-    use qubit_local_files::error::LocalResourceKind;
-    use qubit_local_files::operation::LocalExecutionConfig;
-    use qubit_local_files::operation::LocalIoExecutor;
-    use qubit_local_files::options::LocalListOptions;
-    use qubit_operation::ManagerOptions;
-    use qubit_operation::OperationManager;
-    use qubit_operation::OperationOutcome;
 
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("entry"), b"").unwrap();

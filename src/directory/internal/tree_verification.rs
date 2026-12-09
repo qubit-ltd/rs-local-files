@@ -1203,15 +1203,33 @@ mod missing_path_tests {
     fn test_tree_validation_checks_the_exact_owner_access_policy_for_root_and_entries() {
         use crate::policy::LocalOwnerAccessPolicy;
 
+        use std::os::unix::fs::PermissionsExt;
+
         let fixture = tempfile::tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
             .expect("write staged file");
+        std::fs::set_permissions(
+            stage.directory().diagnostic_path(),
+            std::fs::Permissions::from_mode(0o700),
+        )
+        .expect("set exact staged root mode");
+        std::fs::set_permissions(
+            stage.directory().diagnostic_path().join("payload"),
+            std::fs::Permissions::from_mode(0o600),
+        )
+        .expect("set exact payload mode");
         let options = LocalTreeValidationOptions::new()
             .with_owner_access_policy(LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600));
 
         verify_tree(&stage, None, &options).expect("the stage root and file match the exact owner access policy");
+        std::fs::set_permissions(
+            stage.directory().diagnostic_path().join("payload"),
+            std::fs::Permissions::from_mode(0o640),
+        )
+        .expect("set a mismatched payload mode");
+        let _error = verify_tree(&stage, None, &options).expect_err("a mismatched entry mode is rejected");
         stage.cleanup().expect("cleanup stage");
     }
 

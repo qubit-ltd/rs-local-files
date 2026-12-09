@@ -25,6 +25,13 @@ pub(super) struct AsyncReceiver<T>(
     /// Shared result cell polled until the worker publishes a value.
     pub(super) Arc<AsyncResult<T>>,
 );
+impl<T> Drop for AsyncReceiver<T> {
+    fn drop(&mut self) {
+        let waker = self.0.waker.lock().unwrap_or_else(|e| e.into_inner()).take();
+        safe_drop_waker(waker);
+    }
+}
+
 impl<T> Future for AsyncReceiver<T> {
     /// One result value published by the worker.
     type Output = T;
@@ -126,6 +133,30 @@ mod tests {
     }
 
     struct DropCount(Arc<AtomicUsize>);
+
+    struct ReceiverDropProbe {
+        result: Arc<super::super::AsyncResult<u8>>,
+        drops: Arc<AtomicUsize>,
+        locks_available: Arc<AtomicBool>,
+    }
+
+    unsafe fn drop_receiver_waker(data: *const ()) {
+        // SAFETY: the probe outlives the receiver and its registered waker.
+        let probe = unsafe { &*(data.cast::<ReceiverDropProbe>()) };
+        probe.drops.fetch_add(1, Ordering::SeqCst);
+        probe.locks_available.store(
+            probe.result.value.try_lock().is_ok() && probe.result.waker.try_lock().is_ok(),
+            Ordering::SeqCst,
+        );
+    }
+
+    unsafe fn clone_receiver_drop_waker(data: *const ()) -> std::task::RawWaker {
+        std::task::RawWaker::new(data, &RECEIVER_DROP_VTABLE)
+    }
+
+    const RECEIVER_DROP_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
+        clone_receiver_drop_waker, |_| {}, |_| {}, drop_receiver_waker,
+    );
 
     struct ClonePublishProbe {
         sender: std::sync::Mutex<Option<super::super::AsyncSender<u8>>>,
@@ -350,6 +381,40 @@ mod tests {
             std::task::Poll::Ready(41)
         ));
         assert_eq!(1, drops.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn test_receiver_drop_releases_registered_waker_while_sender_is_alive() {
+        let (sender, mut receiver) = async_result::<u8>();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let probe = ReceiverDropProbe {
+            result: Arc::clone(&receiver.0),
+            drops: Arc::clone(&drops),
+            locks_available: Arc::new(AtomicBool::new(false)),
+        };
+        let waker = unsafe {
+            Waker::from_raw(std::task::RawWaker::new(
+                &probe as *const _ as *const (), &RECEIVER_DROP_VTABLE,
+            ))
+        };
+        let mut context = std::task::Context::from_waker(&waker);
+        assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
+        drop(receiver);
+        assert_eq!(1, drops.load(Ordering::SeqCst));
+        assert!(probe.locks_available.load(Ordering::SeqCst));
+        drop(sender);
+        std::mem::forget(waker);
+    }
+
+    #[test]
+    fn test_receiver_drop_contains_registered_waker_drop_panic() {
+        let (sender, mut receiver) = async_result::<u8>();
+        let hostile = panic_drop_waker();
+        let mut context = std::task::Context::from_waker(&hostile);
+        assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
+        std::mem::forget(hostile);
+        drop(receiver);
+        drop(sender);
     }
 
     #[test]
