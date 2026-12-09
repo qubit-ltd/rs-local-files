@@ -139,7 +139,7 @@ impl AsyncLocalFileSystem {
     /// The operation checks cancellation immediately before opening and
     /// writing. Once the native commit begins, the worker waits for it to
     /// finish. The manager's `wait_outcome` may still report `Stopped`. To
-    /// determine publication, wait for settlement, then inspect the observer
+    /// determine publication, call `wait_settlement()`, then inspect the observer
     /// snapshot's `publication` and `effect_record_error`; a stopped outcome or
     /// effect-registration failure can coexist with a published destination.
     ///
