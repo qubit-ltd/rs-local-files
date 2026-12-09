@@ -37,11 +37,15 @@ use qubit_local_files::options::LocalWritePrecondition;
 use qubit_local_files::outcome::LocalWriteFailureState;
 #[cfg(all(feature = "test-support", windows))]
 use qubit_local_files::policy::LocalDurabilityRequirement;
+#[cfg(all(feature = "digest", feature = "test-support", unix))]
+use qubit_local_files::policy::LocalDurabilityRequirement;
 #[cfg(all(feature = "digest", feature = "test-support"))]
 use qubit_local_files::test_support::TestConditionalHooks;
 #[cfg(all(feature = "digest", feature = "test-support"))]
 use qubit_local_files::test_support::TestConditionalPoint;
 #[cfg(all(feature = "test-support", windows))]
+use qubit_operation::EffectFact;
+#[cfg(all(feature = "digest", feature = "test-support", unix))]
 use qubit_operation::EffectFact;
 #[cfg(all(feature = "test-support", windows))]
 use qubit_operation::EffectRecordError;
@@ -338,9 +342,7 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
 #[cfg(all(feature = "digest", feature = "test-support", unix))]
 #[test]
 fn test_writer_parent_effect_published_after_error_matrix() {
-    use qubit_local_files::policy::LocalDurabilityRequirement;
     use qubit_local_files::test_support::install_test_fault_shared;
-    use qubit_operation::EffectFact;
     use sha2::Sha256;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
