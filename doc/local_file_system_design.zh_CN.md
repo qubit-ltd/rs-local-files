@@ -2496,10 +2496,10 @@ Host 和 Rooted 都会在创建目标 parent 前返回 `RequirementNotMet`。混
 不支持问题，以及 all-features 下 8 个 doctest 失败。FreeBSD 现标记为暂不支持；完整失败清单和调整后的原生检查见
 [FreeBSD 兼容性说明](freebsd-compatibility.zh_CN.md)。
 
-[当前源码 CI workflow](../.github/workflows/ci.yml) 会先准备固定版本的本地 path 依赖，再通过
+[当前源码 CI workflow](../.github/workflows/ci.yml) 会先准备清单声明的本地 path 依赖，再通过
 `.infra/project-ci-check.local.sh` 运行普通锁定源码套件。该入口会启动托管基础设施 hook，依次执行
-lock、build、test 和文档检查；普通源码选择器排除 package validation。需要准备同级源码时，先运行
-`./.infra/bin/prepare-local-path-dependencies.sh`，再用 `./.infra/project-ci-check.local.sh` 执行这四类检查。
+lock、build、test 和文档检查；普通源码选择器排除 package validation。如清单声明 path 依赖，先运行
+`./.infra/bin/prepare-local-path-dependencies.sh` 准备，再用 `./.infra/project-ci-check.local.sh` 执行这四类检查。
 workflow 还会单独运行 `.infra/bin/ci-source-extra.sh` 中的托管附加检查和平台专属步骤。
 历史 revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca) 中，`conditional-write.yml` 只在 `windows-latest` 为 Windows rollback recovery contract check checkout
@@ -2552,4 +2552,4 @@ Snapshot builder 从 `LocalReadOptions::new()` 开始，不继承 filesystem def
 
 RLF2-Q02 已证实并修复：通过保留父目录执行 no-follow identity 验证。Windows 暂存清理及所选 sealed cleanup 测试已有 Windows Server 2025 NTFS 历史原生结果，revision 为 [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2)：两种 feature 配置下暂存各 3 项通过；sealed cleanup 在默认配置下 7/7、在 `--all-features` 配置下 11/11。该结果没有证明实施基线 `c5639417080648da263216f698893c3a6c3c7f2d` 的原生覆盖，详见 [Windows 暂存与清理证据](review-rlf4-windows-staging-cleanup-evidence.md)。RLF2-Q03/RLF3-Q01 遵循当前 Windows 枚举 fail-closed 合同：无法重新打开独立目录句柄时，枚举返回 `Unsupported`。独立历史记录称源码版本 `daa0e0282a575885c904182cc1c456ba2e28329f` 的原生 Windows 精确测试在两种 feature 配置下各执行 1 项并通过；日志未记录卷类型或相关账户权限，也未取得当前版本原生日志，因此不能外推。详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。既有 FreeBSD 暂不支持及 Windows Rooted Content 不支持状态保持不变。
 
-RLF3-001 将同一个复制开始时间贯穿固定句柄路径验证与复制后端；源、目标解析使用复制 deadline 与 binding deadline 中较紧的期限。RLF3-002 当前将 `qubit-operation` 固定到 `../rs-operation` 的指定 SHA。FreeBSD 在 `cargo fetch --locked` 和其他锁定 Cargo 命令前准备并验证完整历史 checkout；Linux、Windows 和 macOS 源码 job 使用共享准备脚本。Python CI 按 TSV 核对 FreeBSD remote、fetch 与检出后的 HEAD。历史 pin 指引仅适用于注明的 revision。旧 conditional-write workflow 及其重复 pin 已在 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。RLF3-003 为指定的三个 options 类型补充可执行类型级示例。RLF3-Q01 延续 RLF2-Q03 的当前 fail-closed 合同；历史记录称指定源码版本的两种 feature 配置均有原生 Windows 测试通过，但当前版本尚无原生证据，且卷类型和相关账户权限未知，详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。
+RLF3-001 将同一个复制开始时间贯穿固定句柄路径验证与复制后端；源、目标解析使用复制 deadline 与 binding deadline 中较紧的期限。RLF3-002 曾将 `qubit-operation` 固定到 `../rs-operation` 的指定 SHA。当前锁定的 Qubit 依赖使用 crates.io registry 来源。FreeBSD 在获取锁定依赖前调用共享 path 依赖准备入口；Python CI 核对当前 registry 来源，并在清单声明 path 依赖时要求先准备。历史同级 checkout pin 指引仅适用于注明的 revision。旧 conditional-write workflow 及其重复 pin 已在 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。RLF3-003 为指定的三个 options 类型补充可执行类型级示例。RLF3-Q01 延续 RLF2-Q03 的当前 fail-closed 合同；历史记录称指定源码版本的两种 feature 配置均有原生 Windows 测试通过，但当前版本尚无原生证据，且卷类型和相关账户权限未知，详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。

@@ -80,7 +80,7 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
         self.assertIn("./.infra/project-ci-check.local.sh", ordinary_ci)
         self.assertIn("bash .infra/bin/ci-source-extra.sh", ordinary_ci)
         self.assertIn("verify-os: '[]'", ordinary_ci)
-        self.assertIn("github-ci.yml@067603f38a6e2f1c99ec138c5b99829501110c0d", ordinary_ci)
+        self.assertIn("github-ci.yml@2f0f16318afdab08ec121f76c0076737d32e5b16", ordinary_ci)
         self.assertIn("  advanced-verification-plan:", ordinary_ci)
         self.assertIn("  advanced-verification:", ordinary_ci)
         self.assertIn("name: rust-ci / Infrastructure suite (${{ matrix.suite }} on ${{ matrix.os }})", ordinary_ci)

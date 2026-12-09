@@ -361,14 +361,16 @@ walk.
 
 ## Platform Scope
 
-The [source CI workflow](.github/workflows/ci.yml) prepares its pinned local
+The [source CI workflow](.github/workflows/ci.yml) prepares any declared local
 path dependencies, then runs the ordinary locked source suites through
 `.infra/project-ci-check.local.sh`. That entry bootstraps the managed
 infrastructure hook, which runs lock, build, test, and documentation checks;
 the ordinary source selector does not run package validation. Reproduce those
 four suites locally with `./.infra/project-ci-check.local.sh` after preparing
-any required sibling checkout with
-`./.infra/bin/prepare-local-path-dependencies.sh`. The workflow also runs
+any declared path dependencies with
+`./.infra/bin/prepare-local-path-dependencies.sh`. Non-GitHub-hosted runs also
+require `flock` on `PATH`; a concurrent run in the same working tree exits with
+an error, and platforms without `flock` cannot use this local lock. The workflow also runs
 managed extra checks from `.infra/bin/ci-source-extra.sh` and platform-specific
 steps outside that entry. Package validation remains separate in the
 [`release-package.yml` workflow](.github/workflows/release-package.yml),
