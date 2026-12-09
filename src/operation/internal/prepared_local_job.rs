@@ -1685,20 +1685,6 @@ mod tests {
     #[test]
     fn test_registered_lifecycle_polls_become_ready_after_completion() {
         use std::sync::mpsc;
-        use std::task::Context;
-        use std::task::Wake;
-        use std::task::Waker;
-
-        struct Counter(AtomicUsize);
-        impl Wake for Counter {
-            fn wake(self: std::sync::Arc<Self>) {
-                self.wake_by_ref();
-            }
-
-            fn wake_by_ref(self: &std::sync::Arc<Self>) {
-                self.0.fetch_add(1, Ordering::SeqCst);
-            }
-        }
 
         struct ReleaseGuard(Option<mpsc::Sender<()>>);
         impl ReleaseGuard {
@@ -1731,25 +1717,76 @@ mod tests {
             .unwrap();
         started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
 
+        OperationControl::request_stop(&*prepared, qubit_operation::StopReason::UserCancelled);
+        let stopped = OperationControl::snapshot(&*prepared);
+        assert_eq!(Some(qubit_operation::StopReason::UserCancelled), stopped.stop.map(|stop| stop.reason));
+        release.release();
+        assert!(matches!(
+            handle.wait_outcome().unwrap(),
+            OperationOutcome::Succeeded(())
+        ));
+
+        // wait_outcome is the synchronization point: the worker has completed
+        // and published all lifecycle state before the adapter is polled.
+        let completed = OperationControl::snapshot(&*prepared);
+        assert_eq!(qubit_operation::ExecutionPhase::Finished, completed.execution);
+        assert!(completed.input_released);
+        assert_eq!(
+            Some(qubit_operation::SettlementStatus::Released),
+            completed.settlement.map(|settlement| settlement.status)
+        );
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(OperationControl::poll_outcome(&*prepared, &mut context).is_ready());
+        assert!(OperationControl::poll_release(&*prepared, &mut context).is_ready());
+        assert!(OperationControl::poll_settlement(&*prepared, &mut context).is_ready());
+    }
+
+    #[test]
+    fn test_registered_control_polls_share_stop_notification_on_exclusive_port() {
+        use std::task::Context;
+        use std::task::Wake;
+        use std::task::Waker;
+
+        struct Counter(AtomicUsize);
+        impl Wake for Counter {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.wake_by_ref();
+            }
+
+            fn wake_by_ref(self: &std::sync::Arc<Self>) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let prepared = prepare(&executor, |_| OperationOutcome::<(), ()>::Succeeded(()));
+        let id = manager
+            .try_submit(Default::default(), |_| Ok::<(), ()>(()))
+            .expect("operation admitted")
+            .id();
+        PreparedExternalOperation::bind(&*prepared, id).expect("bind job identity");
+
         let counter = std::sync::Arc::new(Counter(AtomicUsize::new(0)));
         let waker = Waker::from(std::sync::Arc::clone(&counter));
         let mut context = Context::from_waker(&waker);
         assert!(OperationControl::poll_outcome(&*prepared, &mut context).is_pending());
         assert!(OperationControl::poll_release(&*prepared, &mut context).is_pending());
         assert!(OperationControl::poll_settlement(&*prepared, &mut context).is_pending());
+        {
+            let port = prepared.port.lock().unwrap();
+            assert!(port.wakers[1].is_some(), "outcome poll registers its waker");
+            assert!(port.wakers[2].is_some(), "release poll registers its waker");
+            assert!(port.wakers[3].is_some(), "settlement poll registers its waker");
+        }
 
-        // A stop request wakes each registered control poll while the worker
-        // remains held at the channel barrier.
         OperationControl::request_stop(&*prepared, qubit_operation::StopReason::UserCancelled);
-        assert!(counter.0.load(Ordering::SeqCst) > 0);
-        release.release();
-        assert!(matches!(
-            handle.wait_outcome().unwrap(),
-            OperationOutcome::Succeeded(())
-        ));
-        assert!(OperationControl::poll_outcome(&*prepared, &mut context).is_ready());
-        assert!(OperationControl::poll_release(&*prepared, &mut context).is_ready());
-        assert!(OperationControl::poll_settlement(&*prepared, &mut context).is_ready());
+
+        assert_eq!(1, counter.0.load(Ordering::SeqCst));
+        let stopped = OperationControl::snapshot(&*prepared);
+        assert_eq!(Some(qubit_operation::StopReason::UserCancelled), stopped.stop.map(|stop| stop.reason));
+        let port = prepared.port.lock().unwrap();
+        assert!(port.wakers[1..].iter().all(Option::is_none));
     }
 }
 
