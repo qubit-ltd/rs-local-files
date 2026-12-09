@@ -129,7 +129,8 @@ sha2 = "0.11"
 | `path::LocalFileNames` / `path::LocalPaths` | 不丢失 UTF-8 以外文件名信息的原生文件名和词法路径工具。 |
 
 缓存或临时产物要求私有时，应在创建时请求 `LocalPrivacyRequirement::Required`；先公开创建再
-收紧权限不满足要求。耐久性按操作定义同步范围：writer 和文件复制同步文件数据及相关命名空间更新，rename 同步命名空间更新。目录树用 `file_sync` 单独报告文件同步，并用 `durability` 表示发布命名空间的要求；`Required` 不代表任意已有树内容都已同步。目录树默认保留合法链接，只应用显式
+收紧权限不满足要求。耐久性按操作定义同步范围：writer 和文件复制同步文件数据及相关命名空间更新，rename 同步命名空间更新。Windows Host 与 Rooted 的普通非 append writer 若要求 `Required` durability，会在路径解析或创建父目录前返回 `RequirementNotMet`。通过预检的 staged write 在安装后的同步仍可能失败并报告
+`Published`；应检查类型化结果。此预检仅适用于该 writer 模式；append 和条件 writer 保留各自的独立契约。目录树用 `file_sync` 单独报告文件同步，并用 `durability` 表示发布命名空间的要求；`Required` 不代表任意已有树内容都已同步。目录树默认保留合法链接，只应用显式
 选择的验证规则，并分别报告 mutation 与 publication。树恢复位置只保存命名空间路径和可选
 opaque identity，不含 authority；操作前应通过同一个 parent 重新打开并验证身份。这与 digest
 条件写入恢复文件不同，后者由调用方持有且不会自动删除。Windows Rooted `Content`，以及 Host

@@ -1098,7 +1098,10 @@ pub enum LocalWriteFailureState {
 6. 返回实际 publication method、atomicity、durability 和 bytes written。
 
 Required requirement 在无法满足时必须尽量于 namespace 修改前失败。若 publish 已完成但
-parent sync 失败，commit failure state 为 `Published`，不能报告 `NotPublished`。
+parent sync 失败，commit failure state 为 `Published`，不能报告 `NotPublished`。通过预检的 staged
+write 在安装后的同步仍可能失败并报告 `Published`，应检查类型化提交结果。Windows Host 与
+Rooted 的普通非 append writer 若要求 Required durability，会在路径解析或创建父目录前返回
+`RequirementNotMet`。Append 与条件 writer 保留各自独立的契约。
 
 ### 14.4 Append
 
@@ -1351,9 +1354,9 @@ Host 与 Rooted 的复制统计含义一致：`files` 计入复制的普通文�
 仍为零，只要该删除已经改变目标，就会报告 `PartiallyPublished`。目标状态应合并已发生的发布事实，
 不能只根据错误阶段推断。
 
-writer 在创建缺失父目录并要求 Required durability 时，会在发布后逐一同步新增祖先。
-祖先链同步失败仍表示目标已经发布，返回 `Published` 与不完整发布错误；调用方必须检查
-类型化状态，目标字节仍可观察。
+仅当 writer 所在后端支持所需的父目录同步协议且发布实际到达安装后的祖先同步阶段时，
+才会在创建缺失父目录并要求 Required durability 的情况下逐一同步新建祖先。该阶段失败仍表示
+目标已经发布，返回 `Published` 与不完整发布错误；调用方必须检查类型化状态，目标字节仍可观察。
 
 ### 复制源模式
 
