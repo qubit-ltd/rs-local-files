@@ -284,7 +284,7 @@ Linux 上的 CI 会交叉编译 Android `armv7-linux-androideabi`，不运行 An
 本 crate CI 只验证当前 crate；adapter 兼容性由 adapter 仓库或独立集成 job 负责。FreeBSD 暂不支持：当前原生检查只覆盖编译和少量兼容性合同，
 不再运行完整行为测试套件。各 API 失败用例及原因见 [FreeBSD 兼容性说明](doc/freebsd-compatibility.zh_CN.md)。Android 不在条件发布协议支持矩阵中；上述 ARMv7 编译和有限原生测试不构成 Android 通用协议支持。
 本 crate 不承诺这些目标上的运行时保证。`capabilities()` 只报告当前 build 是否实现了
-对应的完整操作协议，不会探测具体的运行时文件系统，也不声称证明底层硬件已经持久化数据；无法满足要求的原子性或耐久性时，
+对应的完整操作协议，不会探测具体的运行时文件系统，也不声称证明底层硬件已经持久化数据；当前实现 build 静态缺少所选 Required 耐久性协议时，
 会在命名空间变更前拒绝操作。条件写入支持范围取决于平台和 authority：
 
 | 平台 | Host | Rooted |
