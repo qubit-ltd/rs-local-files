@@ -1152,10 +1152,13 @@ observer 会记录已确认的父目录事实，并在 publication 状态推进�
 `Published`，否则为 `NotPublished`。append abort 会结束会话但不回滚已写入字节：outcome 的
 `state()` 为 `LocalWriterState::Aborted`，若写入过字节则 `failure_state()` 为
 `Some(LocalWriteFailureState::Published)`；没有写入字节时仍为 `Aborted`，但没有已发布内容。
-重复 abort 会返回 `InvalidState`。Windows Host 与 Rooted 的普通非 append writer 若要求
+暂存清理失败会使 writer 保持 `Open` 并保留 backend，因此可在同一 writer 上重试
+`abort()`，但不能继续写入或提交；清理成功后状态变为 `Aborted`，再次 abort 会返回
+`InvalidState`。`commit(self)` 会消耗原 writer；发生错误后能否恢复取决于错误是否返回资源，
+由资源所有者负责处理。Windows Host 与 Rooted 的普通非 append writer 若要求
 `Required` durability，会在路径解析或创建父目录前返回 `RequirementNotMet`；append 与条件 writer
 遵循各自独立的契约。通过预检的 staged write 在安装后的同步仍可能失败并报告 `Published`，
-应检查类型化提交结果。仍可调用 abort 清理。提交失败仍可能报告
+应检查类型化提交结果。此时仍可调用 abort 清理暂存内容。提交失败仍可能报告
 `Indeterminate`，需要恢复时应保留并检查返回的资源或错误。向量写入可能成功但只写入
 部分字节，调用方应按返回的字节数推进缓冲区。当同时启用 `create_parent` 与 Required 耐久性时，只有支持该协议且实际到达安装后的祖先同步阶段，
 writer 才会逐一同步新建祖先目录；该阶段失败会以 `Published` 和不完整发布错误报告。
