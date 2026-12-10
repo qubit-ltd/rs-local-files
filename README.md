@@ -406,7 +406,11 @@ protocol support only for Host and Rooted; Android has no declared protocol supp
 | FreeBSD 14.3 | Temporarily unsupported | Temporarily unsupported |
 
 Required atomicity or durability is rejected before namespace changes when the
-selected operation protocol cannot be met.
+selected operation protocol is statically unavailable in this build. For
+ordinary non-append writers, this preflight happens before path resolution or
+parent-directory creation. When the protocol is supported and the target has
+been installed, synchronization can still fail after publication; inspect the
+typed result. Append and conditional writers follow their own contracts.
 Atomic rename, atomic replacement, the ability to attempt atomic temporary
 persistence, durable rename, durable file copy, durable writer publication,
 and durable temporary-file persistence are reported as independent

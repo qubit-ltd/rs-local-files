@@ -284,7 +284,7 @@ Linux 上的 CI 会交叉编译 Android `armv7-linux-androideabi`，不运行 An
 本 crate CI 只验证当前 crate；adapter 兼容性由 adapter 仓库或独立集成 job 负责。FreeBSD 暂不支持：当前原生检查只覆盖编译和少量兼容性合同，
 不再运行完整行为测试套件。各 API 失败用例及原因见 [FreeBSD 兼容性说明](doc/freebsd-compatibility.zh_CN.md)。Android 不在条件发布协议支持矩阵中；上述 ARMv7 编译和有限原生测试不构成 Android 通用协议支持。
 本 crate 不承诺这些目标上的运行时保证。`capabilities()` 只报告当前 build 是否实现了
-对应的完整操作协议，不会探测具体的运行时文件系统，也不声称证明底层硬件已经持久化数据；无法满足要求的原子性或耐久性时，
+对应的完整操作协议，不会探测具体的运行时文件系统，也不声称证明底层硬件已经持久化数据；当前实现 build 静态缺少所选 Required 耐久性协议时，
 会在命名空间变更前拒绝操作。条件写入支持范围取决于平台和 authority：
 
 | 平台 | Host | Rooted |
@@ -293,7 +293,7 @@ Linux 上的 CI 会交叉编译 Android `armv7-linux-androideabi`，不运行 An
 | Windows | `Absent`；`Content` 需使用 `PreserveExisting` 元数据策略 | `Absent`；`Content` 不支持 |
 | FreeBSD 14.3 | 暂不支持 | 暂不支持 |
 
-所选操作协议无法满足 Required 原子性或耐久性时，会在命名空间变更前拒绝操作。
+当前 build 静态缺少所选操作协议时，Required 原子性或耐久性会在命名空间变更前被拒绝。普通非 append writer 会在路径解析和创建父目录前完成这项预检。若协议受支持且目标已安装，后续同步仍可能失败，而发布已经发生；调用方应检查类型化结果。append 和条件 writer 沿用各自的契约。
 原子 rename、原子 replace、尝试临时资源原子持久化的能力、耐久 rename、耐久文件复制、
 耐久 writer 发布和耐久临时文件持久化均独立报告，因为各平台对这些协议的支持不同。
 `can_attempt_atomic_temp_persist()` 只描述实现能力，不承诺任意 source/target 都能原子完成；
