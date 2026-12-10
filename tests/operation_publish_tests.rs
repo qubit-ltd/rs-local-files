@@ -53,7 +53,9 @@ use qubit_operation::EffectRecordError;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOutcome;
-#[cfg(any(feature = "digest", feature = "test-support"))]
+#[cfg(all(feature = "test-support", windows))]
+use qubit_operation::StopRequestStatus;
+#[cfg(feature = "test-support")]
 use qubit_operation::StopReason;
 #[cfg(feature = "digest")]
 use sha2::Sha256;
@@ -594,7 +596,7 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
     gate.wait_until_entered();
     assert_eq!(
         operation.request_stop(StopReason::UserCancelled),
-        qubit_operation::StopRequestStatus::Accepted
+        StopRequestStatus::Accepted
     );
     gate.release();
     let outcome = operation.wait_outcome().unwrap();
