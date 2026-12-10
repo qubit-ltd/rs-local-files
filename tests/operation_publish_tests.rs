@@ -24,8 +24,9 @@ use qubit_local_files::error::LocalFileOperation;
 use qubit_local_files::operation::AsyncLocalFileSystem;
 use qubit_local_files::operation::LocalIoExecutor;
 use qubit_local_files::operation::LocalOperationOptions;
-#[cfg(all(feature = "test-support", windows))]
 use qubit_local_files::operation::LocalPublicationState;
+#[cfg(feature = "digest")]
+use qubit_local_files::operation::publish::LocalConditionalWriterCommandError;
 #[cfg(feature = "digest")]
 use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
 use qubit_local_files::operation::publish::LocalWriterCommandError;
@@ -34,6 +35,8 @@ use qubit_local_files::options::LocalWriteMode;
 use qubit_local_files::options::LocalWriteOptions;
 #[cfg(feature = "digest")]
 use qubit_local_files::options::LocalWritePrecondition;
+#[cfg(all(feature = "digest", feature = "test-support", any(unix, windows)))]
+use qubit_local_files::outcome::LocalConditionalPublicationState;
 use qubit_local_files::outcome::LocalWriteFailureState;
 #[cfg(all(feature = "test-support", any(windows, all(feature = "digest", unix))))]
 use qubit_local_files::policy::LocalDurabilityRequirement;
@@ -41,6 +44,8 @@ use qubit_local_files::policy::LocalDurabilityRequirement;
 use qubit_local_files::test_support::TestConditionalHooks;
 #[cfg(all(feature = "digest", feature = "test-support"))]
 use qubit_local_files::test_support::TestConditionalPoint;
+#[cfg(feature = "test-support")]
+use qubit_local_files::test_support::install_test_gate_for_filesystem_path;
 #[cfg(all(feature = "test-support", any(windows, all(feature = "digest", unix))))]
 use qubit_operation::EffectFact;
 #[cfg(all(feature = "test-support", windows))]
@@ -48,6 +53,9 @@ use qubit_operation::EffectRecordError;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOutcome;
+use qubit_operation::StopReason;
+#[cfg(feature = "digest")]
+use sha2::Sha256;
 
 #[cfg(feature = "test-support")]
 static PUBLISH_TEST_SUPPORT_LOCK: Mutex<()> = Mutex::new(());
@@ -149,7 +157,7 @@ fn assert_publication_matrix_completion<T, E>(
             let outcome = operation.wait_outcome();
             panic!("publication gate was not reached for {}: {outcome:?}", target.display());
         }
-        operation.request_stop(qubit_operation::StopReason::UserCancelled);
+        operation.request_stop(StopReason::UserCancelled);
         gate.release();
     }
     let outcome = operation.wait_outcome().unwrap();
@@ -169,7 +177,7 @@ fn assert_publication_matrix_completion<T, E>(
         assert!(!target.exists());
         assert_eq!(
             observer.snapshot().publication,
-            qubit_local_files::operation::LocalPublicationState::NotPublished
+            LocalPublicationState::NotPublished
         );
         assert!(
             observer.snapshot().modified_count >= 1,
@@ -191,7 +199,7 @@ fn assert_publication_matrix_completion<T, E>(
         assert_eq!(std::fs::read(target).unwrap(), b"payload");
         assert_eq!(
             observer.snapshot().publication,
-            qubit_local_files::operation::LocalPublicationState::Published
+            LocalPublicationState::Published
         );
         assert!(
             observer.snapshot().modified_count >= 1,
@@ -206,7 +214,6 @@ fn assert_publication_matrix_completion<T, E>(
 #[test]
 fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
     use qubit_local_files::test_support::install_test_fault_shared;
-    use sha2::Sha256;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
@@ -246,7 +253,7 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
                     matches!(
                         &outcome,
                         OperationOutcome::Failed(
-                            qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Open(error)
+                            LocalConditionalWriterCommandError::Open(error)
                         ) if error.effect_state() == Some(qubit_local_files::error::LocalFileEffectState::PartiallyApplied)
                             && error.io_error().is_some_and(|source| source.kind() == std::io::ErrorKind::Other)
                     ),
@@ -268,7 +275,7 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
                 assert!(settlement.cleanup_failures.is_empty());
                 assert_eq!(
                     observer.snapshot().publication,
-                    qubit_local_files::operation::LocalPublicationState::NotPublished
+                    LocalPublicationState::NotPublished
                 );
                 assert!(
                     observer.snapshot().modified_count >= 1,
@@ -316,7 +323,7 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
                 assert!(settlement.cleanup_failures.is_empty());
                 assert_eq!(
                     observer.snapshot().publication,
-                    qubit_local_files::operation::LocalPublicationState::NotPublished
+                    LocalPublicationState::NotPublished
                 );
                 assert!(
                     observer.snapshot().modified_count >= 1,
@@ -339,7 +346,6 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
 #[test]
 fn test_writer_parent_effect_published_after_error_matrix() {
     use qubit_local_files::test_support::install_test_fault_shared;
-    use sha2::Sha256;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
@@ -397,8 +403,8 @@ fn test_writer_parent_effect_published_after_error_matrix() {
                 let published = matches!(
                     &outcome,
                     OperationOutcome::Failed(
-                        qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(error)
-                    ) if error.publication() == qubit_local_files::outcome::LocalConditionalPublicationState::Published
+                        LocalConditionalWriterCommandError::Commit(error)
+                    ) if error.publication() == LocalConditionalPublicationState::Published
                 );
                 let settlement = operation.wait_settlement().unwrap();
                 (published, observer, settlement, format!("{outcome:?}"))
@@ -431,7 +437,7 @@ fn test_writer_parent_effect_published_after_error_matrix() {
             assert_eq!(std::fs::read(&target).unwrap(), b"payload");
             assert_eq!(
                 observer.snapshot().publication,
-                qubit_local_files::operation::LocalPublicationState::Published
+                LocalPublicationState::Published
             );
             assert_eq!(observer.snapshot().modified_count, 2);
             assert_eq!(observer.snapshot().modified_bytes, 7);
@@ -462,8 +468,6 @@ fn test_writer_parent_effect_published_after_error_matrix() {
 #[cfg(all(feature = "digest", feature = "test-support", windows))]
 #[test]
 fn test_windows_conditional_writer_parent_effect_published_after_error() {
-    use sha2::Sha256;
-
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -500,8 +504,8 @@ fn test_windows_conditional_writer_parent_effect_published_after_error() {
         matches!(
             &outcome,
             OperationOutcome::Failed(
-                qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(error)
-            ) if error.publication() == qubit_local_files::outcome::LocalConditionalPublicationState::Published
+                LocalConditionalWriterCommandError::Commit(error)
+            ) if error.publication() == LocalConditionalPublicationState::Published
         ),
         "outcome={outcome:?}"
     );
@@ -509,7 +513,7 @@ fn test_windows_conditional_writer_parent_effect_published_after_error() {
     assert_eq!(std::fs::read(&target).unwrap(), b"payload");
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     assert_eq!(observer.snapshot().modified_count, 2);
     assert_eq!(observer.snapshot().modified_bytes, 7);
@@ -578,9 +582,6 @@ fn test_windows_required_writer_durability_fails_during_open_without_mutation() 
 #[cfg(all(feature = "test-support", windows))]
 #[test]
 fn test_windows_writer_stop_after_install_preserves_published_facts() {
-    use qubit_local_files::test_support::install_test_gate_for_filesystem_path;
-    use qubit_operation::StopReason;
-
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -660,7 +661,6 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
 #[test]
 fn test_conditional_writer_parent_effect_indeterminate_publish_matrix() {
     use sha2::Digest;
-    use sha2::Sha256;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
@@ -710,8 +710,8 @@ fn test_conditional_writer_parent_effect_indeterminate_publish_matrix() {
             matches!(
                 operation.wait_outcome().unwrap(),
                 OperationOutcome::Failed(
-                    qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(ref error)
-                ) if error.publication() == qubit_local_files::outcome::LocalConditionalPublicationState::Indeterminate
+                    LocalConditionalWriterCommandError::Commit(ref error)
+                ) if error.publication() == LocalConditionalPublicationState::Indeterminate
             ),
             "rooted={rooted}"
         );
@@ -721,7 +721,7 @@ fn test_conditional_writer_parent_effect_indeterminate_publish_matrix() {
         assert_eq!(std::fs::read(&displaced).unwrap(), b"original");
         assert_eq!(
             observer.snapshot().publication,
-            qubit_local_files::operation::LocalPublicationState::Unknown
+            LocalPublicationState::Unknown
         );
         assert_eq!(
             observer.snapshot().modified_count,
@@ -754,7 +754,6 @@ fn test_writer_parent_effect_publish_and_stop_matrix_retains_facts() {
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWritePrecondition;
     use qubit_local_files::test_support::install_test_gate_for_filesystem;
-    use sha2::Sha256;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
@@ -859,7 +858,7 @@ fn test_successful_commit_publishes_and_records_effect_independently_of_outcome(
     let facts = observer.snapshot();
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     assert_eq!(facts.modified_bytes, 7);
     assert_eq!(facts.modified_count, 1);
@@ -888,7 +887,7 @@ fn test_create_new_conflict_preserves_the_existing_destination_and_not_published
     assert_eq!(std::fs::read(destination).unwrap(), b"original");
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
 }
 
@@ -1237,7 +1236,7 @@ fn test_staged_tree_uses_one_parent_authority_and_publishes_only_after_exact_val
     assert_eq!(std::fs::read(published.join("item")).unwrap(), b"staged");
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     assert_eq!(observer.snapshot().modified_count, 2);
     let settlement = operation.wait_settlement().unwrap();
@@ -1256,7 +1255,6 @@ fn test_digest_conditional_conflict_keeps_existing_data_and_published_state_corr
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWriteMode;
     use qubit_local_files::options::LocalWritePrecondition;
-    use sha2::Sha256;
 
     let directory = tempfile::tempdir().unwrap();
     // macOS exposes the temporary directory through /var, which is a symlink
@@ -1283,12 +1281,12 @@ fn test_digest_conditional_conflict_keeps_existing_data_and_published_state_corr
         .unwrap();
     assert!(matches!(
         operation.wait_outcome().unwrap(),
-        OperationOutcome::Failed(qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(_))
+        OperationOutcome::Failed(LocalConditionalWriterCommandError::Commit(_))
     ));
     assert_eq!(std::fs::read(destination).unwrap(), b"original");
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
 }
 
@@ -1298,7 +1296,6 @@ fn test_digest_conditional_content_mismatch_preserves_existing_data_and_effect_f
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWritePrecondition;
     use sha2::Digest;
-    use sha2::Sha256;
 
     let directory = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();
@@ -1324,13 +1321,13 @@ fn test_digest_conditional_content_mismatch_preserves_existing_data_and_effect_f
 
     assert!(matches!(
         operation.wait_outcome().unwrap(),
-        OperationOutcome::Failed(qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Commit(_))
+        OperationOutcome::Failed(LocalConditionalWriterCommandError::Commit(_))
     ));
     assert_eq!(std::fs::read(destination).unwrap(), b"current content");
     let facts = observer.snapshot();
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
     assert_eq!(facts.modified_count, 0);
     assert_eq!(facts.modified_bytes, 0);
@@ -1341,7 +1338,6 @@ fn test_digest_conditional_content_mismatch_preserves_existing_data_and_effect_f
 fn test_digest_conditional_absent_commit_publishes_and_records_effect() {
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWritePrecondition;
-    use sha2::Sha256;
 
     let directory = tempfile::tempdir().unwrap();
     let destination = std::fs::canonicalize(directory.path())
@@ -1371,7 +1367,7 @@ fn test_digest_conditional_absent_commit_publishes_and_records_effect() {
     let facts = observer.snapshot();
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     assert_eq!(facts.modified_bytes, 19);
     assert_eq!(facts.modified_count, 1);
@@ -1383,8 +1379,6 @@ fn test_conditional_writer_cancellation_at_precommit_gate_aborts_without_publish
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWritePrecondition;
     use qubit_local_files::test_support::install_test_gate_for_filesystem;
-    use qubit_operation::StopReason;
-    use sha2::Sha256;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
@@ -1425,7 +1419,7 @@ fn test_conditional_writer_cancellation_at_precommit_gate_aborts_without_publish
     assert!(!destination.exists());
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
 }
 
@@ -1437,8 +1431,6 @@ fn test_conditional_abort_failure_after_stop_retains_recovery_owner() {
     use qubit_local_files::options::LocalWritePrecondition;
     use qubit_local_files::test_support::install_test_fault_shared;
     use qubit_local_files::test_support::install_test_gate_for_filesystem;
-    use qubit_operation::StopReason;
-    use sha2::Sha256;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
@@ -1494,7 +1486,7 @@ fn test_conditional_abort_failure_after_stop_retains_recovery_owner() {
     ));
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
     let settlement = operation.wait_settlement().unwrap();
     assert!(settlement.recovery_count > 0);
@@ -1640,7 +1632,7 @@ fn test_partial_stage_write_failure_keeps_the_unpublished_stage_for_cleanup() {
     assert!(!published.exists());
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
     assert_eq!(
         observer.snapshot().modified_count,
@@ -1809,7 +1801,7 @@ fn test_exhausted_fact_record_slots_reject_new_mutation_before_native_work() {
     let first_facts = first_observer.snapshot();
     assert_eq!(
         first_facts.publication,
-        qubit_local_files::operation::LocalPublicationState::Published,
+        LocalPublicationState::Published,
         "the first operation must confirm publication even when commit cleanup fails"
     );
     assert_eq!(first_facts.modified_count, 1);
@@ -1880,7 +1872,7 @@ fn test_failed_publish_effect_registration_keeps_observer_facts() {
     let facts = observer.snapshot();
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     assert_eq!(facts.modified_count, 2);
     assert_eq!(facts.modified_bytes, 4);
@@ -1942,7 +1934,7 @@ fn test_temp_persist_conflict_retains_same_resource_for_a_later_keep() {
     assert_eq!(std::fs::read(&target).unwrap(), b"preserve");
     assert_eq!(
         failed_facts.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
 
     let (mut kept, same_access, facts) = async_filesystem
@@ -1963,7 +1955,7 @@ fn test_temp_persist_conflict_retains_same_resource_for_a_later_keep() {
     assert!(persisted.path().exists());
     assert_eq!(
         facts.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     std::fs::remove_file(persisted.path()).unwrap();
 }
@@ -2299,7 +2291,6 @@ fn test_queued_temp_persist_observes_stop_before_publishing() {
     use qubit_local_files::options::LocalPersistOptions;
     use qubit_local_files::options::LocalTempFileOptions;
     use qubit_local_files::test_support::install_test_gate_for_resource;
-    use qubit_operation::StopReason;
 
     let directory = tempfile::tempdir().unwrap();
     let target = directory.path().join("stopped-persist");
@@ -2368,9 +2359,6 @@ fn test_queued_temp_persist_observes_stop_before_publishing() {
 #[cfg(feature = "test-support")]
 #[test]
 fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
-    use qubit_local_files::test_support::install_test_gate_for_filesystem_path;
-    use qubit_operation::StopReason;
-
     let _gate_lock = WRITER_PUBLISH_GATE_TEST_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
@@ -2454,7 +2442,7 @@ fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
     assert!(!destination.exists());
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
 }
 
@@ -2462,8 +2450,6 @@ fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
 #[test]
 fn test_failed_abort_after_stop_returns_retryable_writer_and_cleanup_error() {
     use qubit_local_files::test_support::install_test_fault_shared;
-    use qubit_local_files::test_support::install_test_gate_for_filesystem_path;
-    use qubit_operation::StopReason;
 
     let _gate_lock = WRITER_PUBLISH_GATE_TEST_LOCK
         .lock()
@@ -2562,7 +2548,7 @@ fn test_append_effect_is_published_before_worker_panic_and_cleanup_releases_writ
     let facts = observer.snapshot();
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     assert_eq!(facts.modified_bytes, 6);
     assert_eq!(facts.modified_count, 1);
@@ -2638,7 +2624,7 @@ fn test_append_sync_failure_preserves_published_bytes_and_failed_durability() {
     let facts = observer.snapshot();
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::Published
+        LocalPublicationState::Published
     );
     assert_eq!(
         facts.durability,
@@ -2658,8 +2644,6 @@ fn test_stop_during_native_publish_preserves_published_fact_when_parent_sync_fai
     use qubit_local_files::outcome::LocalWriteFailureState;
     use qubit_local_files::policy::LocalDurabilityRequirement;
     use qubit_local_files::test_support::install_test_fault_shared;
-    use qubit_local_files::test_support::install_test_gate_for_filesystem_path;
-    use qubit_operation::StopReason;
 
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
@@ -2704,7 +2688,7 @@ fn test_stop_during_native_publish_preserves_published_fact_when_parent_sync_fai
     );
     operation.wait_settlement().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while observer.snapshot().publication != qubit_local_files::operation::LocalPublicationState::Published
+    while observer.snapshot().publication != LocalPublicationState::Published
         && std::time::Instant::now() < deadline
     {
         std::thread::yield_now();
@@ -2712,7 +2696,7 @@ fn test_stop_during_native_publish_preserves_published_fact_when_parent_sync_fai
     assert_eq!(std::fs::read(destination).unwrap(), b"visible despite stop");
     assert_eq!(
         observer.snapshot().publication,
-        qubit_local_files::operation::LocalPublicationState::Published,
+        LocalPublicationState::Published,
         "outcome={outcome:?}, facts={:?}",
         observer.snapshot()
     );
@@ -2884,7 +2868,7 @@ fn test_writer_open_failure_returns_error_without_recording_publication() {
     let facts = observer.snapshot();
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
     assert_eq!(facts.modified_count, 0);
     assert_eq!(facts.modified_bytes, 0);
@@ -2895,7 +2879,6 @@ fn test_writer_open_failure_returns_error_without_recording_publication() {
 fn test_conditional_writer_open_failure_does_not_claim_a_destination_change() {
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWritePrecondition;
-    use sha2::Sha256;
 
     let directory = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();
@@ -2920,13 +2903,13 @@ fn test_conditional_writer_open_failure_does_not_claim_a_destination_change() {
 
     assert!(matches!(
         operation.wait_outcome().unwrap(),
-        OperationOutcome::Failed(qubit_local_files::operation::publish::LocalConditionalWriterCommandError::Open(_))
+        OperationOutcome::Failed(LocalConditionalWriterCommandError::Open(_))
     ));
     assert!(!destination.exists());
     let facts = observer.snapshot();
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
     assert_eq!(facts.modified_count, 0);
     assert_eq!(facts.modified_bytes, 0);
@@ -2937,11 +2920,8 @@ fn test_conditional_writer_open_failure_does_not_claim_a_destination_change() {
 fn test_conditional_writer_open_error_preserves_native_name_limit_and_parent_effect() {
     use qubit_local_files::error::LocalFileEffectState;
     use qubit_local_files::error::LocalFileErrorKind;
-    use qubit_local_files::operation::LocalPublicationState;
-    use qubit_local_files::operation::publish::LocalConditionalWriterCommandError;
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWritePrecondition;
-    use sha2::Sha256;
 
     fn assert_native_name_too_long(error: &std::io::Error) {
         #[cfg(target_os = "linux")]
@@ -3330,7 +3310,7 @@ fn test_staged_write_observation_failure_records_applied_stage_and_retains_recov
     assert_eq!(facts.modified_bytes, b"known staged bytes".len() as u64);
     assert_eq!(
         facts.publication,
-        qubit_local_files::operation::LocalPublicationState::NotPublished
+        LocalPublicationState::NotPublished
     );
     assert!(!facts.range_unknown);
     let retained = filesystem.submit_staged_tree_publish(
