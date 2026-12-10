@@ -53,10 +53,10 @@ use qubit_operation::EffectRecordError;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOutcome;
-#[cfg(all(feature = "test-support", windows))]
-use qubit_operation::StopRequestStatus;
 #[cfg(feature = "test-support")]
 use qubit_operation::StopReason;
+#[cfg(all(feature = "test-support", windows))]
+use qubit_operation::StopRequestStatus;
 #[cfg(feature = "digest")]
 use sha2::Sha256;
 
