@@ -293,7 +293,7 @@ Linux 上的 CI 会交叉编译 Android `armv7-linux-androideabi`，不运行 An
 | Windows | `Absent`；`Content` 需使用 `PreserveExisting` 元数据策略 | `Absent`；`Content` 不支持 |
 | FreeBSD 14.3 | 暂不支持 | 暂不支持 |
 
-所选操作协议无法满足 Required 原子性或耐久性时，会在命名空间变更前拒绝操作。
+当前 build 静态缺少所选操作协议时，Required 原子性或耐久性会在命名空间变更前被拒绝。普通非 append writer 会在路径解析和创建父目录前完成这项预检。若协议受支持且目标已安装，后续同步仍可能失败，而发布已经发生；调用方应检查类型化结果。append 和条件 writer 沿用各自的契约。
 原子 rename、原子 replace、尝试临时资源原子持久化的能力、耐久 rename、耐久文件复制、
 耐久 writer 发布和耐久临时文件持久化均独立报告，因为各平台对这些协议的支持不同。
 `can_attempt_atomic_temp_persist()` 只描述实现能力，不承诺任意 source/target 都能原子完成；
