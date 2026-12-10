@@ -27,13 +27,13 @@ use qubit_local_files::operation::LocalOperationOptions;
 use qubit_local_files::operation::LocalPublicationState;
 #[cfg(feature = "digest")]
 use qubit_local_files::operation::publish::LocalConditionalWriterCommandError;
-#[cfg(feature = "digest")]
+#[cfg(all(feature = "digest", feature = "test-support"))]
 use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
 use qubit_local_files::operation::publish::LocalWriterCommandError;
 use qubit_local_files::operation::publish::LocalWriterCommitRequest;
 use qubit_local_files::options::LocalWriteMode;
 use qubit_local_files::options::LocalWriteOptions;
-#[cfg(feature = "digest")]
+#[cfg(all(feature = "digest", feature = "test-support"))]
 use qubit_local_files::options::LocalWritePrecondition;
 #[cfg(all(feature = "digest", feature = "test-support", any(unix, windows)))]
 use qubit_local_files::outcome::LocalConditionalPublicationState;
