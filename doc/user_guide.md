@@ -1421,14 +1421,19 @@ an existing regular file directly and rejects required atomicity. Aborting an
 append writer ends the session but does not undo bytes already written: the
 outcome has `LocalWriterState::Aborted`, and `failure_state()` is
 `Some(LocalWriteFailureState::Published)` when bytes were written. An untouched
-append abort is also `Aborted`, but has no published bytes. A repeated abort is
-terminal and returns `InvalidState`. Check both fields rather than treating
-`Aborted` as proof that the destination was unchanged. Lifecycle
+append abort is also `Aborted`, but has no published bytes. A staged cleanup
+failure leaves the writer `Open` and retains its backend, so `abort()` can be
+retried on the same writer; writes and commit cannot continue. After cleanup
+succeeds, the writer is `Aborted` and another abort returns `InvalidState`. Check
+both fields rather than treating `Aborted` as proof that the destination was
+unchanged. Lifecycle
 (`LocalWriterState`) is separate from publication conclusion
 (`LocalWriteFailureState`). `Interrupted` and `WouldBlock`
 leave the writer usable for retry. Other stream errors prevent further writes
 and commit: staging retains `NotPublished`; append reports `Published` if earlier
 writes succeeded, otherwise `NotPublished`. Abort remains available for cleanup.
+`commit(self)` consumes the original writer; recovery depends on whether a
+commit error returns the resource, and the resource owner handles it.
 With `with_create_parent()`, writer opening may create destination parents
 before publication. An open failure reports `PartiallyApplied` only when this
 open actually created parent directories before failing. Existing parents or a
