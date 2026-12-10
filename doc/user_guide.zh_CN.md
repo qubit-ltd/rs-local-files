@@ -1113,8 +1113,10 @@ no-overwrite 安装时才可用。`Content(digest)` 必须搭配 `CreateOrReplac
 失败时检查 `reason()`、`stage()`、`publication()`；保留错误对象，或用
 `into_recovery_files()` 接管恢复文件。如果需要找回 B，应在错误对象销毁前调用
 `candidate().open_reader()`。恢复句柄只读，销毁句柄不会删除文件。尚未提交时调用
-`abort()` 或直接丢弃 writer 会取消发布并尝试清理；`commit()` 出错则把可恢复状态
-交给错误对象。
+`abort()` 或直接丢弃 writer 会取消发布并尝试清理。暂存清理失败后 writer 仍处于
+`Open`，可以在同一个 writer 上重试 `abort()`；writer 成功结束后再调用 `abort()` 才会返回
+`InvalidState`。`commit(self)` 会消耗原 writer。若提交错误交回可恢复资源，由该错误的
+持有者负责恢复或清理。
 
 该协议不提供严格的 compare-and-swap。发布前会检查旧内容，发布后会检查被替换内容；
 但其他进程仍可能通过已打开的旧 inode 修改文件，ABA 也可能让变化后的内容再次具有相同
@@ -1163,10 +1165,11 @@ writer 才会逐一同步新建祖先目录；该阶段失败会以 `Published` 
 `NotPublished`。`Stopped` outcome 可能早于这些最终事实到达。若要尽早回收资源，可以释放 observer；
 若要检查最终事实，则按示例原顺序关闭并释放 writer，保留 observer 直到 settlement 完成，复制 snapshot，
 然后释放 observer 或返回 snapshot。
-若管理器拒绝登记 effect，`effect_record_error` 会报告该失败，observer 仍保留已确认的本地事实。native
-writer commit 开始后，worker 会等待其完成，但 manager 的 `wait_outcome()` 仍可能为 `Stopped`。要判断
-最终 publication，应调用 `wait_settlement()`，再检查 observer 的最终 publication state 和
-`effect_record_error`；`Stopped` 或 effect 登记失败都可能与 destination 已发布共存。
+若管理器拒绝登记 effect，`effect_record_error` 会报告该失败，observer 仍保留已确认的本地事实。通过
+`OperationManager` 提交后会得到 `LocalOperation` 和对应的 observer。native writer commit 开始后，worker 会等待其完成；该
+operation 的 `wait_outcome()` 仍可能为 `Stopped`。要判断最终 publication，先在同一个
+`LocalOperation` 上成功调用 `wait_settlement()`，再读取 observer 的 snapshot，检查最终 publication state
+和 `effect_record_error`；`Stopped` 或 effect 登记失败都可能与 destination 已发布共存。
 Windows Rooted writer 若在安装前最后一次 identity 检查中发现目标已被替换，会返回
 `NotPublished`，保留 staging 并保持竞争目标不变。native rename 已经尝试后的错误应按类型化
 commit failure 中记录的发布状态处理，不能套用这个结论。

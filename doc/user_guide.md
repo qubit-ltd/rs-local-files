@@ -1367,8 +1367,12 @@ retained paths remain visible on the successful outcome. On error, inspect
 files with `into_recovery_files()`. Read `candidate().open_reader()` before
 dropping the error when B must be recovered. Recovery handles are read-only and
 dropping them does not remove their files. Explicit `abort()` and dropping an
-uncommitted writer cancel publication and attempt cleanup; `commit()` errors
-transfer recoverable state into the error.
+uncommitted writer cancel publication and attempt cleanup. A staged cleanup
+failure leaves the writer `Open`, so retry `abort()` on that same writer; once
+the writer has ended successfully, another `abort()` returns `InvalidState`.
+`commit(self)` consumes the original writer. If commit returns recoverable
+resources in its error, that error's owner is responsible for recovery or
+cleanup.
 
 This protocol is not a strict compare-and-swap. It checks old content before
 publication and checks displaced content after publication, but another process
@@ -1436,12 +1440,13 @@ released. To inspect final facts, close and drop the writer in the order shown,
 retain the observer until settlement finishes, copy its snapshot, and then
 drop the observer or return the snapshot.
 If manager effect registration fails, `effect_record_error` reports the
-failure while the observer retains confirmed local facts. After native writer
-commit begins, its worker waits for completion, though the manager's
-`wait_outcome()` may still be `Stopped`. To determine final publication, call
-`wait_settlement()` and inspect the observer's final publication state and
-`effect_record_error`; either `Stopped` or failed effect registration can
-coexist with a published destination.
+failure while the observer retains confirmed local facts. Submit with the
+`OperationManager` to obtain a `LocalOperation` and its observer. After native writer commit
+begins, its worker waits for completion; that operation's `wait_outcome()` may
+still be `Stopped`. Successfully call `wait_settlement()` on the same
+`LocalOperation` before reading the observer's snapshot and inspecting its
+final publication state and `effect_record_error`; either `Stopped` or failed
+effect registration can coexist with a published destination.
 Commit failures can still report `Indeterminate`, so retain and inspect the
 returned resource/error where recovery is required. Vectored writes may succeed
 with a short count; advance through the buffers by the returned byte count.
