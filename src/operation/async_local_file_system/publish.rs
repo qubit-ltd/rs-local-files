@@ -137,12 +137,14 @@ impl AsyncLocalFileSystem {
     /// Commits owned bytes through the local writer on a bounded I/O worker.
     ///
     /// The operation checks cancellation immediately before opening and
-    /// writing. Once the native commit begins, the worker waits for it to
-    /// finish. The manager's `wait_outcome` may still report `Stopped`. To
-    /// determine publication, call `wait_settlement()`, then inspect the
-    /// observer snapshot's `publication` and `effect_record_error`; a
-    /// stopped outcome or effect-registration failure can coexist with a
-    /// published destination.
+    /// writing. Submit it through an [`qubit_operation::OperationManager`];
+    /// this returns a [`crate::operation::LocalOperation`]. Once the native
+    /// commit begins, the worker waits for it to finish. The returned
+    /// operation's `wait_outcome()` may still report `Stopped`. To determine
+    /// publication, successfully call `wait_settlement()` on that same
+    /// operation, then read the observer's snapshot and inspect its
+    /// `publication` and `effect_record_error`; a stopped outcome or
+    /// effect-registration failure can coexist with a published destination.
     ///
     /// # Parameters
     ///
