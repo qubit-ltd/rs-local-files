@@ -53,6 +53,7 @@ use qubit_operation::EffectRecordError;
 use qubit_operation::ManagerOptions;
 use qubit_operation::OperationManager;
 use qubit_operation::OperationOutcome;
+#[cfg(any(feature = "digest", feature = "test-support"))]
 use qubit_operation::StopReason;
 #[cfg(feature = "digest")]
 use sha2::Sha256;
@@ -175,10 +176,7 @@ fn assert_publication_matrix_completion<T, E>(
         );
         assert!(root.join("outer/inner").is_dir());
         assert!(!target.exists());
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::NotPublished
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
         assert!(
             observer.snapshot().modified_count >= 1,
             "facts={:?}",
@@ -197,10 +195,7 @@ fn assert_publication_matrix_completion<T, E>(
             "parent creation precedes target publication deterministically"
         );
         assert_eq!(std::fs::read(target).unwrap(), b"payload");
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::Published
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
         assert!(
             observer.snapshot().modified_count >= 1,
             "facts={:?}",
@@ -273,10 +268,7 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
                 assert_eq!(settlement.released_count, 1);
                 assert_eq!(settlement.recovery_count, 0);
                 assert!(settlement.cleanup_failures.is_empty());
-                assert_eq!(
-                    observer.snapshot().publication,
-                    LocalPublicationState::NotPublished
-                );
+                assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
                 assert!(
                     observer.snapshot().modified_count >= 1,
                     "rooted={rooted}, conditional={conditional}, facts={:?}",
@@ -321,10 +313,7 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
                 assert_eq!(settlement.released_count, 1);
                 assert_eq!(settlement.recovery_count, 0);
                 assert!(settlement.cleanup_failures.is_empty());
-                assert_eq!(
-                    observer.snapshot().publication,
-                    LocalPublicationState::NotPublished
-                );
+                assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
                 assert!(
                     observer.snapshot().modified_count >= 1,
                     "rooted={rooted}, conditional={conditional}, facts={:?}",
@@ -435,10 +424,7 @@ fn test_writer_parent_effect_published_after_error_matrix() {
                 "rooted={rooted}, conditional={conditional}, outcome={outcome_debug}"
             );
             assert_eq!(std::fs::read(&target).unwrap(), b"payload");
-            assert_eq!(
-                observer.snapshot().publication,
-                LocalPublicationState::Published
-            );
+            assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
             assert_eq!(observer.snapshot().modified_count, 2);
             assert_eq!(observer.snapshot().modified_bytes, 7);
             assert_eq!(
@@ -511,10 +497,7 @@ fn test_windows_conditional_writer_parent_effect_published_after_error() {
     );
     let settlement = operation.wait_settlement().unwrap();
     assert_eq!(std::fs::read(&target).unwrap(), b"payload");
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     assert_eq!(observer.snapshot().modified_count, 2);
     assert_eq!(observer.snapshot().modified_bytes, 7);
     assert_eq!(
@@ -719,10 +702,7 @@ fn test_conditional_writer_parent_effect_indeterminate_publish_matrix() {
         assert_eq!(std::fs::read(&target).unwrap(), b"candidate");
         assert_eq!(std::fs::read(&external).unwrap(), b"external");
         assert_eq!(std::fs::read(&displaced).unwrap(), b"original");
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::Unknown
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Unknown);
         assert_eq!(
             observer.snapshot().modified_count,
             1,
@@ -856,10 +836,7 @@ fn test_successful_commit_publishes_and_records_effect_independently_of_outcome(
     ));
     assert_eq!(std::fs::read(destination).unwrap(), b"payload");
     let facts = observer.snapshot();
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(facts.publication, LocalPublicationState::Published);
     assert_eq!(facts.modified_bytes, 7);
     assert_eq!(facts.modified_count, 1);
 }
@@ -885,10 +862,7 @@ fn test_create_new_conflict_preserves_the_existing_destination_and_not_published
         .unwrap();
     assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
     assert_eq!(std::fs::read(destination).unwrap(), b"original");
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
 }
 
 #[test]
@@ -1234,10 +1208,7 @@ fn test_staged_tree_uses_one_parent_authority_and_publishes_only_after_exact_val
         OperationOutcome::Succeeded(_)
     ));
     assert_eq!(std::fs::read(published.join("item")).unwrap(), b"staged");
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     assert_eq!(observer.snapshot().modified_count, 2);
     let settlement = operation.wait_settlement().unwrap();
     assert_eq!(settlement.effects.len(), 2);
@@ -1284,10 +1255,7 @@ fn test_digest_conditional_conflict_keeps_existing_data_and_published_state_corr
         OperationOutcome::Failed(LocalConditionalWriterCommandError::Commit(_))
     ));
     assert_eq!(std::fs::read(destination).unwrap(), b"original");
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
 }
 
 #[cfg(feature = "digest")]
@@ -1325,10 +1293,7 @@ fn test_digest_conditional_content_mismatch_preserves_existing_data_and_effect_f
     ));
     assert_eq!(std::fs::read(destination).unwrap(), b"current content");
     let facts = observer.snapshot();
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(facts.publication, LocalPublicationState::NotPublished);
     assert_eq!(facts.modified_count, 0);
     assert_eq!(facts.modified_bytes, 0);
 }
@@ -1365,10 +1330,7 @@ fn test_digest_conditional_absent_commit_publishes_and_records_effect() {
     assert!(matches!(outcome, OperationOutcome::Succeeded(_)));
     assert_eq!(std::fs::read(destination).unwrap(), b"conditional payload");
     let facts = observer.snapshot();
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(facts.publication, LocalPublicationState::Published);
     assert_eq!(facts.modified_bytes, 19);
     assert_eq!(facts.modified_count, 1);
 }
@@ -1417,10 +1379,7 @@ fn test_conditional_writer_cancellation_at_precommit_gate_aborts_without_publish
         .wait_settlement()
         .expect("cancelled writer cleanup should settle before the test exits");
     assert!(!destination.exists());
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
 }
 
 #[cfg(all(feature = "digest", feature = "test-support"))]
@@ -1484,10 +1443,7 @@ fn test_conditional_abort_failure_after_stop_retains_recovery_owner() {
         operation.wait_outcome().unwrap(),
         OperationOutcome::Stopped(_)
     ));
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
     let settlement = operation.wait_settlement().unwrap();
     assert!(settlement.recovery_count > 0);
     let recovery = settlement
@@ -1630,10 +1586,7 @@ fn test_partial_stage_write_failure_keeps_the_unpublished_stage_for_cleanup() {
         outcome => panic!("expected retained stage after duplicate write, got {outcome:?}"),
     }
     assert!(!published.exists());
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
     assert_eq!(
         observer.snapshot().modified_count,
         1,
@@ -1870,10 +1823,7 @@ fn test_failed_publish_effect_registration_keeps_observer_facts() {
         OperationOutcome::Succeeded(_)
     ));
     let facts = observer.snapshot();
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(facts.publication, LocalPublicationState::Published);
     assert_eq!(facts.modified_count, 2);
     assert_eq!(facts.modified_bytes, 4);
     assert_eq!(
@@ -1932,10 +1882,7 @@ fn test_temp_persist_conflict_retains_same_resource_for_a_later_keep() {
         OperationOutcome::Failed(LocalTempLifecycleError::Persist(_))
     ));
     assert_eq!(std::fs::read(&target).unwrap(), b"preserve");
-    assert_eq!(
-        failed_facts.snapshot().publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(failed_facts.snapshot().publication, LocalPublicationState::NotPublished);
 
     let (mut kept, same_access, facts) = async_filesystem
         .submit_temp_lifecycle(
@@ -1953,10 +1900,7 @@ fn test_temp_persist_conflict_retains_same_resource_for_a_later_keep() {
         _ => panic!("temp keep failed"),
     };
     assert!(persisted.path().exists());
-    assert_eq!(
-        facts.snapshot().publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(facts.snapshot().publication, LocalPublicationState::Published);
     std::fs::remove_file(persisted.path()).unwrap();
 }
 
@@ -2440,10 +2384,7 @@ fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
         OperationOutcome::Stopped(_)
     ));
     assert!(!destination.exists());
-    assert_eq!(
-        observer.snapshot().publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
 }
 
 #[cfg(feature = "test-support")]
@@ -2546,10 +2487,7 @@ fn test_append_effect_is_published_before_worker_panic_and_cleanup_releases_writ
     drop(fault);
     assert_eq!(std::fs::read(destination).unwrap(), b"prefix:suffix");
     let facts = observer.snapshot();
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(facts.publication, LocalPublicationState::Published);
     assert_eq!(facts.modified_bytes, 6);
     assert_eq!(facts.modified_count, 1);
     let settlement = operation.wait_settlement().unwrap();
@@ -2622,10 +2560,7 @@ fn test_append_sync_failure_preserves_published_bytes_and_failed_durability() {
     drop(fault);
     assert_eq!(std::fs::read(destination).unwrap(), b"prefix:suffix");
     let facts = observer.snapshot();
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::Published
-    );
+    assert_eq!(facts.publication, LocalPublicationState::Published);
     assert_eq!(
         facts.durability,
         qubit_local_files::operation::LocalDurabilityState::Failed
@@ -2688,9 +2623,7 @@ fn test_stop_during_native_publish_preserves_published_fact_when_parent_sync_fai
     );
     operation.wait_settlement().unwrap();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while observer.snapshot().publication != LocalPublicationState::Published
-        && std::time::Instant::now() < deadline
-    {
+    while observer.snapshot().publication != LocalPublicationState::Published && std::time::Instant::now() < deadline {
         std::thread::yield_now();
     }
     assert_eq!(std::fs::read(destination).unwrap(), b"visible despite stop");
@@ -2866,10 +2799,7 @@ fn test_writer_open_failure_returns_error_without_recording_publication() {
     ));
     assert!(!destination.exists());
     let facts = observer.snapshot();
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(facts.publication, LocalPublicationState::NotPublished);
     assert_eq!(facts.modified_count, 0);
     assert_eq!(facts.modified_bytes, 0);
 }
@@ -2907,10 +2837,7 @@ fn test_conditional_writer_open_failure_does_not_claim_a_destination_change() {
     ));
     assert!(!destination.exists());
     let facts = observer.snapshot();
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(facts.publication, LocalPublicationState::NotPublished);
     assert_eq!(facts.modified_count, 0);
     assert_eq!(facts.modified_bytes, 0);
 }
@@ -3308,10 +3235,7 @@ fn test_staged_write_observation_failure_records_applied_stage_and_retains_recov
     let facts = observer.snapshot();
     assert_eq!(facts.modified_count, 1);
     assert_eq!(facts.modified_bytes, b"known staged bytes".len() as u64);
-    assert_eq!(
-        facts.publication,
-        LocalPublicationState::NotPublished
-    );
+    assert_eq!(facts.publication, LocalPublicationState::NotPublished);
     assert!(!facts.range_unknown);
     let retained = filesystem.submit_staged_tree_publish(
         &manager,
