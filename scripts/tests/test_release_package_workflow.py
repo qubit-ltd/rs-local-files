@@ -77,10 +77,12 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
         ordinary_ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         self.assertIn("  verify:\n    name: rust-ci / verify (${{ matrix.os }})", ordinary_ci)
         self.assertIn("os: [ubuntu-latest, windows-latest, macos-latest]", ordinary_ci)
-        self.assertIn("./.infra/project-ci-check.local.sh", ordinary_ci)
+        self.assertIn("run: ./.infra/bin/ci-check.sh --only=verify", ordinary_ci)
+        self.assertNotIn("./.infra/project-ci-check.local.sh", ordinary_ci)
+        self.assertIn("--only=style,clippy,coverage-cfg-clippy", ordinary_ci)
         self.assertIn("bash .infra/bin/ci-source-extra.sh", ordinary_ci)
         self.assertIn("verify-os: '[]'", ordinary_ci)
-        self.assertIn("github-ci.yml@2f0f16318afdab08ec121f76c0076737d32e5b16", ordinary_ci)
+        self.assertIn("github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8", ordinary_ci)
         self.assertIn("  advanced-verification-plan:", ordinary_ci)
         self.assertIn("  advanced-verification:", ordinary_ci)
         self.assertIn("name: rust-ci / Infrastructure suite (${{ matrix.suite }} on ${{ matrix.os }})", ordinary_ci)
@@ -104,9 +106,10 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
 
         ci_tasks = (ROOT / ".infra/ci/ci.toml").read_text(encoding="utf-8")
         task_list = ci_tasks.splitlines()[0].partition("=")[2]
-        self.assertNotIn('"verify"', task_list)
+        self.assertIn('"verify"', task_list)
         self.assertNotIn('"package"', task_list)
-        self.assertEqual(task_list.count('"project-hook"'), 1)
+        self.assertNotIn('"project-hook"', task_list)
+        self.assertNotIn("hook =", ci_tasks)
 
         project_hook = (ROOT / ".infra/project-ci-check.local.sh").read_text(encoding="utf-8")
         self.assertIn("lock check", project_hook)
@@ -122,7 +125,8 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
         self.assertNotIn("package", entry)
 
         workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("run: ./.infra/project-ci-check.local.sh", workflow)
+        self.assertIn("run: ./.infra/bin/ci-check.sh --only=verify", workflow)
+        self.assertNotIn("run: ./.infra/project-ci-check.local.sh", workflow)
         self.assertIn("ci-source-extra.sh", workflow)
         package_workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("name: Release package validation", package_workflow)

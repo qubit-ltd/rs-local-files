@@ -126,7 +126,7 @@ jobs:
       - name: Check locked source suites
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/rs-local-files-cargo-target
-        run: ./.infra/project-ci-check.local.sh
+        run: ./.infra/bin/ci-check.sh --only=verify
       - name: Verify native case-sensitive Linux fixture volume
         if: runner.os == 'Linux'
         env:
@@ -169,9 +169,9 @@ jobs:
       - name: Install nightly Clippy for CI checks
         if: runner.os == 'Linux'
         run: rustup component add clippy --toolchain nightly-2026-06-05
-      - name: Run style and hook checks
+      - name: Run style and Clippy checks
         if: runner.os == 'Linux'
-        run: ./.infra/bin/ci-check.sh --only=style,clippy,coverage-cfg-clippy,project-hook
+        run: ./.infra/bin/ci-check.sh --only=style,clippy,coverage-cfg-clippy
       - name: Install Clippy toolchain on additional platforms
         if: runner.os != 'Linux'
         run: rustup toolchain install nightly-2026-06-05 --profile minimal --component clippy
@@ -186,7 +186,7 @@ jobs:
         run: RUSTDOCFLAGS="-D warnings -D missing-docs" cargo +1.94.0 doc --all-features --no-deps --verbose
 
   rust-ci:
-    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@2f0f16318afdab08ec121f76c0076737d32e5b16
+    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8
     with:
       # Its built-in verify task includes package validation, so source CI is
       # owned by the root verify job and package validation stays in release flow.
