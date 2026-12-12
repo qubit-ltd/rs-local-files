@@ -139,7 +139,7 @@ impl RootedLocalFileSystem {
                 Err(error) => Err(error),
             };
         }
-        let result = self.root.remove_empty_dir(&relative);
+        let result = self.root.remove_empty_dir_with_deadline(&relative, deadline);
         match result {
             Ok(()) => Ok(LocalDeleteOutcome::new(true)),
             Err(error) if error.kind() == io::ErrorKind::NotFound && options.missing_ok() => {
@@ -247,41 +247,50 @@ impl DeleteBackend for RootedLocalFileSystem {
             .and_then(|entry| entry.map_or(Ok(None), |entry| parent.join_component(entry.name()).map(Some)))
     }
 
-    /// Removes the inspected leaf itself, including a final directory link.
+    /// Removes an inspected leaf after carrying the invocation deadline
+    /// through platform-specific native preparation.
     ///
     /// # Parameters
     ///
-    /// - `path`: Root-relative leaf to unlink.
-    /// - `_metadata`: Previously inspected metadata, unused by this backend.
+    /// * `path` identifies the rooted leaf entry.
+    /// * `_metadata` is the no-follow metadata used to classify the leaf.
+    /// * `deadline` is the absolute operation deadline, or `None` when
+    ///   unlimited.
     ///
     /// # Errors
     ///
-    /// Returns native unlink errors; symbolic-link targets remain untouched.
-    #[inline]
-    fn remove_non_directory(&self, path: &Self::Path, _metadata: &Self::Metadata) -> io::Result<()> {
+    /// Returns an I/O error if the deadline expires or native removal fails.
+    fn remove_non_directory(
+        &self,
+        path: &Self::Path,
+        _metadata: &Self::Metadata,
+        deadline: Option<std::time::Instant>,
+    ) -> io::Result<()> {
         #[cfg(test)]
         crate::tests::native_io_fault_tests::check(
             crate::tests::native_io_fault_tests::NativeIoPoint::DeleteRemoveFile,
         )?;
-        self.root.remove_file(path)
+        self.root.remove_file_with_deadline(path, deadline)
     }
 
-    /// Removes a directory after the scheduler has processed its children.
+    /// Removes a processed directory after carrying the invocation deadline
+    /// to the final native mutation boundary.
     ///
     /// # Parameters
     ///
-    /// - `path`: Root-relative directory to remove.
+    /// * `path` identifies the processed rooted directory.
+    /// * `deadline` is the absolute operation deadline, or `None` when
+    ///   unlimited.
     ///
     /// # Errors
     ///
-    /// Returns native removal errors, including concurrent child creation.
-    #[inline]
-    fn remove_empty_directory(&self, path: &Self::Path) -> io::Result<()> {
+    /// Returns an I/O error if the deadline expires or native removal fails.
+    fn remove_empty_directory(&self, path: &Self::Path, deadline: Option<std::time::Instant>) -> io::Result<()> {
         #[cfg(test)]
         crate::tests::native_io_fault_tests::check(
             crate::tests::native_io_fault_tests::NativeIoPoint::DeleteRemoveDirectory,
         )?;
-        self.root.remove_empty_dir(path)
+        self.root.remove_empty_dir_with_deadline(path, deadline)
     }
 
     /// Runs the deterministic test-support fault boundary before native

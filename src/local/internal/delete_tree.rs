@@ -70,6 +70,7 @@ pub(crate) fn remove_directory_tree<B: DeleteBackend>(
             error.with_effect_state(LocalFileEffectState::Indeterminate)
         }
     };
+    let deadline = budget.absolute_deadline().map_err(|error| fail(root, false, error))?;
 
     budget
         .discover(0)
@@ -120,7 +121,7 @@ pub(crate) fn remove_directory_tree<B: DeleteBackend>(
                         .before_remove(&path)
                         .map_err(|error| fail(&path, changed, error))?;
                     backend
-                        .remove_non_directory(&path, &metadata)
+                        .remove_non_directory(&path, &metadata, deadline)
                         .map_err(|error| fail_during_removal(&path, changed, error))?;
                     changed = true;
                 }
@@ -130,7 +131,7 @@ pub(crate) fn remove_directory_tree<B: DeleteBackend>(
                     .before_remove(&path)
                     .map_err(|error| fail(&path, changed, error))?;
                 backend
-                    .remove_empty_directory(&path)
+                    .remove_empty_directory(&path, deadline)
                     .map_err(|error| fail_during_removal(&path, changed, error))?;
                 changed = true;
             }
@@ -219,7 +220,12 @@ mod tests {
             }
         }
 
-        fn remove_non_directory(&self, _path: &PathBuf, _metadata: &bool) -> io::Result<()> {
+        fn remove_non_directory(
+            &self,
+            _path: &PathBuf,
+            _metadata: &bool,
+            _deadline: Option<std::time::Instant>,
+        ) -> io::Result<()> {
             self.remove_non_directory_calls
                 .set(self.remove_non_directory_calls.get() + 1);
             match self.remove_non_directory_error {
@@ -228,7 +234,7 @@ mod tests {
             }
         }
 
-        fn remove_empty_directory(&self, _path: &PathBuf) -> io::Result<()> {
+        fn remove_empty_directory(&self, _path: &PathBuf, _deadline: Option<std::time::Instant>) -> io::Result<()> {
             self.remove_empty_directory_calls
                 .set(self.remove_empty_directory_calls.get() + 1);
             Ok(())

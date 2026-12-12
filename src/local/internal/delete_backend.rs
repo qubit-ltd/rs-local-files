@@ -9,6 +9,7 @@
 
 use std::io;
 use std::path::Path;
+use std::time::Instant;
 
 /// Native operations needed by [`super::delete_tree::remove_directory_tree`].
 pub(crate) trait DeleteBackend {
@@ -76,27 +77,36 @@ pub(crate) trait DeleteBackend {
     ///
     /// Returns an I/O error if reading the next directory entry fails.
     fn next_child(&self, parent: &Self::Path, reader: &mut Self::Reader) -> io::Result<Option<Self::Path>>;
-    /// Removes one entry that is known not to be a real directory.
+    /// Removes a non-directory entry.
     ///
     /// # Parameters
     ///
     /// * `path` identifies the leaf entry to remove.
-    /// * `metadata` is the no-follow metadata used to classify that entry.
+    /// * `metadata` is the no-follow metadata used to classify the entry.
+    /// * `deadline` is the absolute operation deadline, when one is set.
     ///
     /// # Errors
     ///
-    /// Returns an I/O error if the entry cannot be removed.
-    fn remove_non_directory(&self, path: &Self::Path, metadata: &Self::Metadata) -> io::Result<()>;
-    /// Removes one empty real directory.
+    /// Returns an I/O error if the deadline is exceeded or the entry cannot
+    /// be removed.
+    fn remove_non_directory(
+        &self,
+        path: &Self::Path,
+        metadata: &Self::Metadata,
+        deadline: Option<Instant>,
+    ) -> io::Result<()>;
+    /// Removes an empty real directory.
     ///
     /// # Parameters
     ///
     /// * `path` identifies the empty directory to remove.
+    /// * `deadline` is the absolute operation deadline, when one is set.
     ///
     /// # Errors
     ///
-    /// Returns an I/O error if the directory cannot be removed.
-    fn remove_empty_directory(&self, path: &Self::Path) -> io::Result<()>;
+    /// Returns an I/O error if the deadline is exceeded or the directory
+    /// cannot be removed.
+    fn remove_empty_directory(&self, path: &Self::Path, deadline: Option<Instant>) -> io::Result<()>;
     /// Runs a deterministic fault hook immediately before native removal.
     ///
     /// # Parameters

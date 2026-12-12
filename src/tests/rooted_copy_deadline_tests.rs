@@ -27,6 +27,7 @@ use crate::LocalFileOperation;
 use crate::LocalFileSystem;
 #[cfg(unix)]
 use crate::LocalSymlinkPolicy;
+use crate::error::LocalFileEffectState;
 use crate::local::CopyBudget;
 use crate::tests::native_io_fault_tests::NativeIoFaultGuard;
 use crate::tests::native_io_fault_tests::NativeIoPoint;
@@ -79,6 +80,76 @@ fn test_rooted_delete_deadline_after_path_resolution_skips_initial_metadata() {
 
     assert_eq!(ErrorKind::TimedOut, failure.io_error_kind());
     assert_eq!(b"keep", fs::read(target.join("child")).unwrap().as_slice());
+}
+
+#[test]
+fn test_rooted_strict_delete_deadline_after_native_preparation_keeps_target() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let target = fixture.path().join("target");
+    fs::create_dir(&target).expect("target directory should exist");
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedDeleteNativePreparationComplete);
+
+    let failure = filesystem
+        .delete_directory_with_options(
+            Path::new("target"),
+            &crate::LocalDeleteOptions::new().with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("expired native preparation must stop before unlink");
+
+    assert_eq!(ErrorKind::TimedOut, failure.io_error_kind());
+    assert!(target.is_dir(), "deadline must precede native removal");
+}
+
+#[test]
+fn test_rooted_recursive_delete_deadline_after_native_preparation_keeps_entries() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let target = fixture.path().join("target");
+    fs::create_dir(&target).expect("target directory should exist");
+    let child = target.join("child");
+    fs::write(&child, b"keep").expect("child should exist");
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedDeleteNativePreparationComplete);
+
+    let failure = filesystem
+        .delete_directory_with_options(
+            Path::new("target"),
+            &crate::LocalDeleteOptions::new()
+                .with_recursive()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("expired native preparation must stop before unlink");
+
+    assert_eq!(ErrorKind::TimedOut, failure.io_error_kind());
+    assert!(target.is_dir());
+    assert_eq!(b"keep", fs::read(child).expect("child must remain").as_slice());
+}
+
+#[test]
+fn test_rooted_recursive_delete_late_native_deadline_preserves_partial_effect() {
+    let fixture = tempfile::tempdir().expect("fixture should exist");
+    let target = fixture.path().join("target");
+    fs::create_dir(&target).expect("target directory should exist");
+    let child = target.join("child");
+    fs::write(&child, b"remove first").expect("child should exist");
+    let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem should open");
+    let _clock =
+        observations::DeadlineClockGuard::expire_at(DeadlineBoundary::RootedDeleteSecondNativePreparationComplete);
+
+    let failure = filesystem
+        .delete_directory_with_options(
+            Path::new("target"),
+            &crate::LocalDeleteOptions::new()
+                .with_recursive()
+                .with_deadline(Duration::from_secs(60)),
+        )
+        .expect_err("deadline before parent removal must report the completed child removal");
+
+    assert_eq!(ErrorKind::TimedOut, failure.io_error_kind());
+    assert_eq!(Some(LocalFileEffectState::PartiallyApplied), failure.effect_state());
+    assert_eq!(LocalFileErrorKind::PublicationIncomplete, failure.kind());
+    assert!(target.is_dir(), "parent removal must not run after expiry");
+    assert!(!child.exists(), "completed child removal must remain in effect");
 }
 
 #[test]

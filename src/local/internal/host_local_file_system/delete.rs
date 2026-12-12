@@ -319,6 +319,7 @@ impl DeleteBackend for HostLocalFileSystem {
     /// - `path`: Leaf entry to unlink.
     /// - `metadata`: No-follow metadata used to handle directory links on
     ///   Windows.
+    /// - `_deadline`: Deadline checked by the scheduler before native unlink.
     ///
     /// # Returns
     ///
@@ -328,7 +329,12 @@ impl DeleteBackend for HostLocalFileSystem {
     ///
     /// Returns native unlink errors; symbolic-link targets remain untouched.
     #[inline]
-    fn remove_non_directory(&self, path: &Self::Path, metadata: &Self::Metadata) -> io::Result<()> {
+    fn remove_non_directory(
+        &self,
+        path: &Self::Path,
+        metadata: &Self::Metadata,
+        _deadline: Option<Instant>,
+    ) -> io::Result<()> {
         #[cfg(test)]
         crate::tests::native_io_fault_tests::check(
             crate::tests::native_io_fault_tests::NativeIoPoint::DeleteRemoveFile,
@@ -341,6 +347,7 @@ impl DeleteBackend for HostLocalFileSystem {
     /// # Parameters
     ///
     /// - `path`: Empty directory to remove without recursive traversal.
+    /// - `_deadline`: Deadline checked by the scheduler before native removal.
     ///
     /// # Returns
     ///
@@ -350,7 +357,7 @@ impl DeleteBackend for HostLocalFileSystem {
     ///
     /// Returns native removal errors, including concurrent child creation.
     #[inline]
-    fn remove_empty_directory(&self, path: &Self::Path) -> io::Result<()> {
+    fn remove_empty_directory(&self, path: &Self::Path, _deadline: Option<Instant>) -> io::Result<()> {
         #[cfg(test)]
         crate::tests::native_io_fault_tests::check(
             crate::tests::native_io_fault_tests::NativeIoPoint::DeleteRemoveDirectory,

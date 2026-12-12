@@ -504,8 +504,37 @@ pub(crate) fn remove_rooted_entry_typed(
     path: &LocalRelativePath,
     directory: bool,
 ) -> Result<()> {
+    remove_rooted_entry_typed_with_deadline(root, _diagnostic_root, path, directory, None)
+}
+
+/// Removes a rooted entry of the requested type before an absolute deadline.
+///
+/// # Parameters
+///
+/// * `root` is the opened root directory handle.
+/// * `_diagnostic_root` is reserved for contextualizing errors.
+/// * `path` identifies the entry relative to `root`.
+/// * `directory` selects empty-directory removal when `true`.
+/// * `deadline` is the absolute operation deadline, or `None` when unlimited.
+///
+/// # Errors
+///
+/// Returns an I/O error if the deadline expires, the entry type differs from
+/// the request, or native removal fails.
+pub(crate) fn remove_rooted_entry_typed_with_deadline(
+    root: &File,
+    _diagnostic_root: &Path,
+    path: &LocalRelativePath,
+    directory: bool,
+    deadline: Option<std::time::Instant>,
+) -> Result<()> {
     let entry = open_entry_no_follow(root, path, DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FILE_OPEN, 0)?;
     let kind = Metadata::from_open_file(&entry)?.kind();
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedDeleteNativePreparationComplete,
+    );
+    crate::local::check_absolute_deadline(deadline)?;
     let mismatch = match (directory, kind) {
         (true, EntryKind::Directory) | (false, EntryKind::File | EntryKind::Symlink) => None,
         (true, _) => Some((

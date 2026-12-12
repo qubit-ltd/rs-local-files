@@ -24,6 +24,7 @@ thread_local! {
     static FORCED_EXPIRED: Cell<bool> = const { Cell::new(false) };
     static BOUNDARY_METADATA: Cell<Option<usize>> = const { Cell::new(None) };
     static HOST_INSTALL_BOUNDARIES: Cell<usize> = const { Cell::new(0) };
+    static ROOTED_DELETE_NATIVE_PREPARATIONS: Cell<usize> = const { Cell::new(0) };
     static ROOTED_COPY_PARENT_PREFLIGHT_CALLBACK: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
     #[cfg(unix)]
     static ROOTED_COPY_DESTINATION_REVALIDATED_CALLBACK: Cell<Option<Box<dyn FnOnce()>>> = const { Cell::new(None) };
@@ -60,6 +61,8 @@ pub(crate) enum DeadlineBoundary {
     HostCopyTargetResolved,
     HostDeletePathResolved,
     RootedDeletePathResolved,
+    RootedDeleteNativePreparationComplete,
+    RootedDeleteSecondNativePreparationComplete,
     HostCopyParentPreflightComplete,
     RootedCopyParentPreflightComplete,
     HostCopyParentCreated,
@@ -143,6 +146,7 @@ pub(crate) struct DeadlineClockGuard {
     previous_expired: bool,
     previous_boundary_metadata: Option<usize>,
     previous_host_install_boundaries: usize,
+    previous_rooted_delete_native_preparations: usize,
 }
 
 impl DeadlineClockGuard {
@@ -164,6 +168,7 @@ impl DeadlineClockGuard {
         let previous_expired = FORCED_EXPIRED.replace(false);
         let previous_boundary_metadata = BOUNDARY_METADATA.replace(None);
         let previous_host_install_boundaries = HOST_INSTALL_BOUNDARIES.replace(0);
+        let previous_rooted_delete_native_preparations = ROOTED_DELETE_NATIVE_PREPARATIONS.replace(0);
         DEADLINE_CHECKS.set(0);
         Self {
             previous_after,
@@ -171,6 +176,7 @@ impl DeadlineClockGuard {
             previous_expired,
             previous_boundary_metadata,
             previous_host_install_boundaries,
+            previous_rooted_delete_native_preparations,
         }
     }
 }
@@ -182,15 +188,22 @@ impl Drop for DeadlineClockGuard {
         FORCED_EXPIRED.set(self.previous_expired);
         BOUNDARY_METADATA.set(self.previous_boundary_metadata);
         HOST_INSTALL_BOUNDARIES.set(self.previous_host_install_boundaries);
+        ROOTED_DELETE_NATIVE_PREPARATIONS.set(self.previous_rooted_delete_native_preparations);
         DEADLINE_CHECKS.set(0);
     }
 }
 
 pub(crate) fn reach_deadline_boundary(boundary: DeadlineBoundary) {
+    if boundary == DeadlineBoundary::RootedDeleteNativePreparationComplete {
+        ROOTED_DELETE_NATIVE_PREPARATIONS.set(ROOTED_DELETE_NATIVE_PREPARATIONS.get() + 1);
+    }
     if boundary == DeadlineBoundary::HostCopyBeforeInstall {
         HOST_INSTALL_BOUNDARIES.set(HOST_INSTALL_BOUNDARIES.get() + 1);
     }
     let reached = EXPIRE_AT.get() == Some(boundary)
+        || (boundary == DeadlineBoundary::RootedDeleteNativePreparationComplete
+            && EXPIRE_AT.get() == Some(DeadlineBoundary::RootedDeleteSecondNativePreparationComplete)
+            && ROOTED_DELETE_NATIVE_PREPARATIONS.get() == 2)
         || (boundary == DeadlineBoundary::HostCopyBeforeInstall
             && EXPIRE_AT.get() == Some(DeadlineBoundary::HostCopySecondBeforeInstall)
             && HOST_INSTALL_BOUNDARIES.get() == 2);

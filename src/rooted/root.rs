@@ -524,6 +524,26 @@ impl Root {
     /// # Errors
     /// Returns an I/O error when secure traversal or removal fails.
     pub fn remove_file(&self, path: &path::Path) -> Result<()> {
+        self.remove_file_with_deadline(path, None)
+    }
+
+    /// Removes a descendant file or symbolic link before an absolute deadline.
+    ///
+    /// # Parameters
+    ///
+    /// * `path` is the validated relative path of the entry to remove.
+    /// * `deadline` is the absolute operation deadline, or `None` when
+    ///   unlimited.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if the deadline expires, the entry is a directory,
+    /// or secure traversal or removal fails.
+    pub(crate) fn remove_file_with_deadline(
+        &self,
+        path: &path::Path,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<()> {
         #[cfg(any(unix, windows))]
         {
             if self.symlink_metadata(path)?.kind() == super::EntryKind::Directory {
@@ -538,11 +558,15 @@ impl Root {
             if local::test_support_enabled("rooted-copy-remove-file-native") {
                 return Err(crate::local::test_fault_error());
             }
-            local::remove_rooted_entry_typed(&self.directory, &self.path, path, false)
+            if let Some(deadline) = deadline {
+                local::remove_rooted_entry_typed_with_deadline(&self.directory, &self.path, path, false, Some(deadline))
+            } else {
+                local::remove_rooted_entry_typed(&self.directory, &self.path, path, false)
+            }
         }
         #[cfg(not(any(unix, windows)))]
         {
-            let _ = path;
+            let _ = (path, deadline);
             Err(Error::new(
                 ErrorKind::Unsupported,
                 "descriptor-relative local roots are unsupported on this platform",
@@ -559,6 +583,26 @@ impl Root {
     /// # Errors
     /// Returns an I/O error when secure traversal or removal fails.
     pub fn remove_empty_dir(&self, path: &path::Path) -> Result<()> {
+        self.remove_empty_dir_with_deadline(path, None)
+    }
+
+    /// Removes an empty descendant directory before an absolute deadline.
+    ///
+    /// # Parameters
+    ///
+    /// * `path` is the validated relative path of the empty directory.
+    /// * `deadline` is the absolute operation deadline, or `None` when
+    ///   unlimited.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if the deadline expires, the entry is not a
+    /// directory, or secure traversal or removal fails.
+    pub(crate) fn remove_empty_dir_with_deadline(
+        &self,
+        path: &path::Path,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<()> {
         #[cfg(any(unix, windows))]
         {
             if self.symlink_metadata(path)?.kind() != super::EntryKind::Directory {
@@ -569,11 +613,15 @@ impl Root {
             }
             #[cfg(all(any(unix, windows), feature = "test-support"))]
             crate::test_support::temp_cleanup_replace_observed_entry(&self.directory, &self.path, path, true)?;
-            local::remove_rooted_entry_typed(&self.directory, &self.path, path, true)
+            if let Some(deadline) = deadline {
+                local::remove_rooted_entry_typed_with_deadline(&self.directory, &self.path, path, true, Some(deadline))
+            } else {
+                local::remove_rooted_entry_typed(&self.directory, &self.path, path, true)
+            }
         }
         #[cfg(not(any(unix, windows)))]
         {
-            let _ = path;
+            let _ = (path, deadline);
             Err(Error::new(
                 ErrorKind::Unsupported,
                 "descriptor-relative local roots are unsupported on this platform",
@@ -1157,6 +1205,26 @@ impl Root {
     /// # Errors
     /// Returns an I/O error if secure parent traversal or native removal fails.
     pub(crate) fn remove_observed_non_directory(&self, path: &path::Path) -> Result<()> {
+        self.remove_observed_non_directory_with_deadline(path, None)
+    }
+
+    /// Removes a previously observed non-directory entry before a deadline.
+    ///
+    /// # Parameters
+    ///
+    /// * `path` is the rooted path previously observed as a non-directory.
+    /// * `deadline` is the absolute operation deadline, or `None` when
+    ///   unlimited.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if the deadline expires, secure parent traversal
+    /// fails, or native removal fails.
+    pub(crate) fn remove_observed_non_directory_with_deadline(
+        &self,
+        path: &path::Path,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<()> {
         #[cfg(unix)]
         {
             #[cfg(feature = "test-support")]
@@ -1166,11 +1234,15 @@ impl Root {
                 }
                 crate::test_support::temp_cleanup_replace_observed_entry(&self.directory, &self.path, path, false)?;
             }
-            local::unlink_rooted_entry(&self.directory, &self.path, path, false)
+            if let Some(deadline) = deadline {
+                local::unlink_rooted_entry_with_deadline(&self.directory, &self.path, path, false, Some(deadline))
+            } else {
+                local::unlink_rooted_entry(&self.directory, &self.path, path, false)
+            }
         }
         #[cfg(not(unix))]
         {
-            self.remove_file(path)
+            self.remove_file_with_deadline(path, deadline)
         }
     }
 
@@ -1188,15 +1260,39 @@ impl Root {
     /// # Errors
     /// Returns an I/O error if secure parent traversal or native removal fails.
     pub(crate) fn remove_observed_empty_directory(&self, path: &path::Path) -> Result<()> {
+        self.remove_observed_empty_directory_with_deadline(path, None)
+    }
+
+    /// Removes a processed directory before an absolute deadline.
+    ///
+    /// # Parameters
+    ///
+    /// * `path` is the rooted path of the processed directory entry.
+    /// * `deadline` is the absolute operation deadline, or `None` when
+    ///   unlimited.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O error if the deadline expires, secure traversal fails,
+    /// or native removal fails.
+    pub(crate) fn remove_observed_empty_directory_with_deadline(
+        &self,
+        path: &path::Path,
+        deadline: Option<std::time::Instant>,
+    ) -> Result<()> {
         #[cfg(unix)]
         {
             #[cfg(feature = "test-support")]
             crate::test_support::temp_cleanup_replace_observed_entry(&self.directory, &self.path, path, true)?;
-            local::unlink_rooted_entry(&self.directory, &self.path, path, true)
+            if let Some(deadline) = deadline {
+                local::unlink_rooted_entry_with_deadline(&self.directory, &self.path, path, true, Some(deadline))
+            } else {
+                local::unlink_rooted_entry(&self.directory, &self.path, path, true)
+            }
         }
         #[cfg(not(unix))]
         {
-            self.remove_empty_dir(path)
+            self.remove_empty_dir_with_deadline(path, deadline)
         }
     }
 

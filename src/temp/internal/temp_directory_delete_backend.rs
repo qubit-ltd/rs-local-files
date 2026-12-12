@@ -101,7 +101,13 @@ impl DeleteBackend for TempDirectoryDeleteBackend<'_> {
     ///
     /// * `path` - The non-directory entry to remove.
     /// * `_metadata` - The no-follow metadata used to classify the entry.
-    fn remove_non_directory(&self, path: &Self::Path, _metadata: &Self::Metadata) -> io::Result<()> {
+    /// * `_deadline` - Deadline checked by the scheduler before native unlink.
+    fn remove_non_directory(
+        &self,
+        path: &Self::Path,
+        _metadata: &Self::Metadata,
+        _deadline: Option<std::time::Instant>,
+    ) -> io::Result<()> {
         #[cfg(test)]
         crate::tests::native_io_fault_tests::check(
             crate::tests::native_io_fault_tests::NativeIoPoint::DeleteRemoveFile,
@@ -115,7 +121,8 @@ impl DeleteBackend for TempDirectoryDeleteBackend<'_> {
     /// # Parameters
     ///
     /// * `path` - The directory to remove if it remains empty.
-    fn remove_empty_directory(&self, path: &Self::Path) -> io::Result<()> {
+    /// * `_deadline` - Deadline checked by the scheduler before native removal.
+    fn remove_empty_directory(&self, path: &Self::Path, _deadline: Option<std::time::Instant>) -> io::Result<()> {
         #[cfg(test)]
         crate::tests::native_io_fault_tests::check(
             crate::tests::native_io_fault_tests::NativeIoPoint::DeleteRemoveDirectory,
@@ -214,7 +221,13 @@ impl DeleteBackend for HostTempResourceBackend {
     ///
     /// * `path` - The non-directory entry to remove.
     /// * `metadata` - The no-follow metadata used to select the native unlink.
-    fn remove_non_directory(&self, path: &Self::Path, metadata: &Self::Metadata) -> io::Result<()> {
+    /// * `_deadline` - Deadline checked by the scheduler before native unlink.
+    fn remove_non_directory(
+        &self,
+        path: &Self::Path,
+        metadata: &Self::Metadata,
+        _deadline: Option<std::time::Instant>,
+    ) -> io::Result<()> {
         #[cfg(test)]
         crate::tests::native_io_fault_tests::check(
             crate::tests::native_io_fault_tests::NativeIoPoint::DeleteRemoveFile,
@@ -228,7 +241,8 @@ impl DeleteBackend for HostTempResourceBackend {
     /// # Parameters
     ///
     /// * `path` - The directory to remove if it remains empty.
-    fn remove_empty_directory(&self, path: &Self::Path) -> io::Result<()> {
+    /// * `_deadline` - Deadline checked by the scheduler before native removal.
+    fn remove_empty_directory(&self, path: &Self::Path, _deadline: Option<std::time::Instant>) -> io::Result<()> {
         #[cfg(test)]
         crate::tests::native_io_fault_tests::check(
             crate::tests::native_io_fault_tests::NativeIoPoint::DeleteRemoveDirectory,

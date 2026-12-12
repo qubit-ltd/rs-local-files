@@ -96,18 +96,7 @@ impl DeleteBudget {
     /// Checks elapsed-time expiry without consuming scheduler fault
     /// checkpoints.
     pub(crate) fn check_clock_deadline(&self) -> io::Result<()> {
-        let deadline = self.absolute_deadline()?;
-        #[cfg(test)]
-        let now = crate::tests::rooted::support::resolution_observation_tests::copy_budget_now(deadline);
-        #[cfg(not(test))]
-        let now = Instant::now();
-        if deadline.is_some_and(|deadline| now >= deadline) {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "recursive deletion deadline exceeded",
-            ));
-        }
-        Ok(())
+        check_absolute_deadline(self.absolute_deadline()?)
     }
 
     /// Returns the absolute monotonic deadline shared with path resolution.
@@ -213,6 +202,32 @@ impl DeleteBudget {
     pub(crate) fn release_path(&mut self, path: &Path) {
         self.pending_bytes -= path.as_os_str().len();
     }
+}
+
+/// Checks an absolute deadline at a native-operation boundary.
+///
+/// This shares the scheduler's clock, including its deterministic test clock,
+/// so platform preparation can recheck immediately before mutation.
+///
+/// # Parameters
+///
+/// * `deadline` is the absolute deadline to check, or `None` when unlimited.
+///
+/// # Errors
+///
+/// Returns `TimedOut` when the deadline has expired.
+pub(crate) fn check_absolute_deadline(deadline: Option<Instant>) -> io::Result<()> {
+    #[cfg(test)]
+    let now = crate::tests::rooted::support::resolution_observation_tests::copy_budget_now(deadline);
+    #[cfg(not(test))]
+    let now = Instant::now();
+    if deadline.is_some_and(|deadline| now >= deadline) {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "recursive deletion deadline exceeded",
+        ));
+    }
+    Ok(())
 }
 
 /// Wraps typed budget facts for conversion by the public filesystem facade.

@@ -120,6 +120,7 @@ pub(crate) use copy_tree_backend::CopyTreeBackend;
 pub(crate) use copy_tree_frame_context::CopyTreeFrameContext;
 pub(crate) use delete_backend::DeleteBackend;
 pub(crate) use delete_budget::DeleteBudget;
+pub(crate) use delete_budget::check_absolute_deadline;
 pub(crate) use delete_tree::remove_directory_tree;
 pub(crate) use directory_identity::DirectoryIdentity;
 pub(crate) use directory_mutation_error::directory_mutation_error;
@@ -220,11 +221,15 @@ pub(crate) use rooted_namespace_io::remove_rooted_entry;
 #[cfg(unix)]
 pub(crate) use rooted_namespace_io::remove_rooted_entry_typed;
 #[cfg(unix)]
+pub(crate) use rooted_namespace_io::remove_rooted_entry_typed_with_deadline;
+#[cfg(unix)]
 pub(crate) use rooted_namespace_io::rename_rooted_entry;
 #[cfg(unix)]
 pub(crate) use rooted_namespace_io::set_rooted_permissions;
 #[cfg(unix)]
 pub(crate) use rooted_namespace_io::unlink_rooted_entry;
+#[cfg(unix)]
+pub(crate) use rooted_namespace_io::unlink_rooted_entry_with_deadline;
 pub(crate) use rooted_parent_creation_error::RootedParentCreationError;
 #[cfg(unix)]
 pub(super) use rooted_parent_mode::RootedParentMode;
@@ -285,6 +290,8 @@ pub(crate) use windows_rooted::remove_rooted_entry;
 pub(crate) use windows_rooted::remove_rooted_entry_if_same_file;
 #[cfg(windows)]
 pub(crate) use windows_rooted::remove_rooted_entry_typed;
+#[cfg(windows)]
+pub(crate) use windows_rooted::remove_rooted_entry_typed_with_deadline;
 #[cfg(windows)]
 pub(crate) use windows_rooted::remove_rooted_owned_read_only_file;
 #[cfg(windows)]

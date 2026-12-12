@@ -88,6 +88,7 @@ pub(crate) use internal::absolute_path;
 pub(crate) use internal::add_path_context;
 #[cfg(test)]
 pub(crate) use internal::canonicalize_existing_prefix;
+pub(crate) use internal::check_absolute_deadline;
 #[cfg(test)]
 pub(crate) use internal::clean_dir_path;
 pub(crate) use internal::copy_dir_all_with_paths;
@@ -156,6 +157,8 @@ pub(crate) use internal::remove_host_non_directory;
 pub(crate) use internal::remove_rooted_entry;
 #[cfg(any(unix, windows))]
 pub(crate) use internal::remove_rooted_entry_typed;
+#[cfg(any(unix, windows))]
+pub(crate) use internal::remove_rooted_entry_typed_with_deadline;
 #[cfg(windows)]
 pub(crate) use internal::remove_rooted_owned_read_only_file;
 pub(crate) use internal::rename_failure_after_native_attempt;
@@ -175,6 +178,8 @@ pub(crate) use internal::sync_rooted_parent;
 pub(crate) use internal::try_random_file_name;
 #[cfg(unix)]
 pub(crate) use internal::unlink_rooted_entry;
+#[cfg(unix)]
+pub(crate) use internal::unlink_rooted_entry_with_deadline;
 pub(crate) use internal::validate_copy_source_kind;
 pub(crate) use internal::validate_temp_affixes;
 pub use local_atomic_commit_error::LocalAtomicCommitError;

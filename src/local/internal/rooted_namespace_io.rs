@@ -347,7 +347,31 @@ pub(crate) fn remove_rooted_entry_typed(
     path: &LocalRelativePath,
     directory: bool,
 ) -> Result<()> {
-    unlink_rooted_entry(root, diagnostic_root, path, directory)
+    remove_rooted_entry_typed_with_deadline(root, diagnostic_root, path, directory, None)
+}
+
+/// Removes a rooted entry of the requested type before an absolute deadline.
+///
+/// # Parameters
+///
+/// * `root` is the opened root directory descriptor.
+/// * `diagnostic_root` is the path used to contextualize errors.
+/// * `path` identifies the entry relative to `root`.
+/// * `directory` selects empty-directory removal when `true`.
+/// * `deadline` is the absolute operation deadline, or `None` when unlimited.
+///
+/// # Errors
+///
+/// Returns an I/O error if the deadline expires, secure traversal fails, the
+/// entry type differs from the request, or native removal fails.
+pub(crate) fn remove_rooted_entry_typed_with_deadline(
+    root: &File,
+    diagnostic_root: &Path,
+    path: &LocalRelativePath,
+    directory: bool,
+    deadline: Option<std::time::Instant>,
+) -> Result<()> {
+    unlink_rooted_entry_with_deadline(root, diagnostic_root, path, directory, deadline)
 }
 
 /// Removes one rooted entry whose observed type is already known.
@@ -369,9 +393,39 @@ pub(crate) fn unlink_rooted_entry(
     path: &LocalRelativePath,
     directory: bool,
 ) -> Result<()> {
+    unlink_rooted_entry_with_deadline(root, diagnostic_root, path, directory, None)
+}
+
+/// Removes one rooted entry whose observed type is known before a deadline.
+///
+/// # Parameters
+///
+/// * `root` is the opened root directory descriptor.
+/// * `diagnostic_root` is the path used to contextualize errors.
+/// * `path` identifies the entry relative to `root`.
+/// * `directory` selects empty-directory removal when `true`.
+/// * `deadline` is the absolute operation deadline, or `None` when unlimited.
+///
+/// # Errors
+///
+/// Returns an I/O error if the deadline expires, secure traversal fails, or
+/// native removal fails.
+pub(crate) fn unlink_rooted_entry_with_deadline(
+    root: &File,
+    diagnostic_root: &Path,
+    path: &LocalRelativePath,
+    directory: bool,
+    deadline: Option<std::time::Instant>,
+) -> Result<()> {
     let diagnostic_path = diagnostic_root.join(path.as_path());
     let (parent, name, _) =
         open_rooted_parent(root, &diagnostic_path, path, RootedParentMode::OpenExisting)?.into_parts();
+    #[cfg(test)]
+    crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
+        crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::RootedDeleteNativePreparationComplete,
+    );
+    crate::local::check_absolute_deadline(deadline)
+        .map_err(|error| add_path_context(error, "remove rooted entry", &diagnostic_path))?;
     let flags = if directory { libc::AT_REMOVEDIR } else { 0 };
     // SAFETY: `parent` and `name` remain live for this non-retaining call.
     let result = unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), flags) };
