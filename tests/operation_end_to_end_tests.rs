@@ -15,6 +15,8 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
+use std::time::Duration;
+use std::time::Instant;
 
 use qubit_local_files::AsyncLocalFileSystem;
 use qubit_local_files::LocalExecutionConfig;
@@ -48,16 +50,42 @@ impl Wake for ThreadWake {
     }
 }
 
-fn block_on<F: Future>(future: F) -> F::Output {
+fn block_on_step<F: Future>(future: F, step: &str, timeout: Duration) -> Result<F::Output, String> {
     let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = Context::from_waker(&waker);
     let mut future = Box::pin(future);
+    let deadline = Instant::now() + timeout;
     loop {
         match future.as_mut().poll(&mut context) {
-            Poll::Ready(value) => return value,
-            Poll::Pending => std::thread::park(),
+            Poll::Ready(value) => return Ok(value),
+            Poll::Pending => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(format!("timed out while waiting for {step}"));
+                }
+                std::thread::park_timeout(remaining);
+            }
         }
     }
+}
+
+fn block_on<F: Future>(future: F, step: &str) -> F::Output {
+    block_on_step(future, step, Duration::from_secs(10)).unwrap_or_else(|error| panic!("{error}"))
+}
+
+#[test]
+fn test_pending_wait_times_out_with_step_label() {
+    let error = block_on_step(
+        std::future::pending::<()>(),
+        "never-ready operation",
+        Duration::from_millis(10),
+    )
+    .expect_err("a permanently pending future must fail within its deadline");
+
+    assert!(
+        error.contains("never-ready operation"),
+        "timeout should identify the stalled step: {error}"
+    );
 }
 
 #[test]
@@ -69,7 +97,11 @@ fn test_read_stage_cancel_late_consumer_cleanup_and_recovery_retry() {
     let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("local executor");
     let filesystem = LocalFileSystem::host().expect("filesystem");
-    let async_filesystem = block_on(AsyncLocalFileSystem::host(executor.clone())).expect("async filesystem");
+    let async_filesystem = block_on(
+        AsyncLocalFileSystem::host(executor.clone()),
+        "async filesystem initialization",
+    )
+    .expect("async filesystem");
 
     let (read, _facts) = async_filesystem
         .submit_read_all(
@@ -83,12 +115,12 @@ fn test_read_stage_cancel_late_consumer_cleanup_and_recovery_retry() {
         )
         .expect("read admitted");
     let mut read = read.into_async();
-    let bytes = match block_on(read.wait_outcome()).expect("read outcome") {
+    let bytes = match block_on(read.wait_outcome(), "read outcome").expect("read outcome") {
         OperationOutcome::Succeeded(bytes) => bytes,
         _ => panic!("input read did not succeed"),
     };
     assert_eq!(bytes, b"read, stage, and recover");
-    assert_eq!(block_on(read.wait_settlement()).recovery_count, 0);
+    assert_eq!(block_on(read.wait_settlement(), "read settlement").recovery_count, 0);
 
     let mut stage = qubit_local_files::stage_bytes(
         filesystem.clone(),
@@ -99,12 +131,12 @@ fn test_read_stage_cancel_late_consumer_cleanup_and_recovery_retry() {
         LocalStageOptions::default(),
     )
     .expect("stage admitted");
-    let lease = match block_on(stage.wait_outcome()).expect("stage outcome") {
+    let lease = match block_on(stage.wait_outcome(), "stage outcome").expect("stage outcome") {
         OperationOutcome::Succeeded(lease) => lease,
         _ => panic!("stage did not seal successfully"),
     };
     let helper_lease = lease.clone();
-    let export = block_on(helper_lease.export_read_handle(&executor)).expect("read export");
+    let export = block_on(helper_lease.export_read_handle(&executor), "read handle export").expect("read export");
     let mut helper_file = export.file.try_clone().expect("helper file clone");
     let helper_file_lease = export.lease.clone();
     let mut staged_bytes = Vec::new();
@@ -130,10 +162,13 @@ fn test_read_stage_cancel_late_consumer_cleanup_and_recovery_retry() {
     let _ = cancelled_stage.request_stop(StopReason::UserCancelled);
     gate.release();
     assert!(matches!(
-        block_on(cancelled_stage.wait_outcome()).expect("cancelled stage outcome"),
+        block_on(cancelled_stage.wait_outcome(), "cancelled stage outcome").expect("cancelled stage outcome"),
         OperationOutcome::Stopped(_) | OperationOutcome::Failed(LocalStageFailure::Stopped)
     ));
-    assert_eq!(block_on(cancelled_stage.wait_settlement()).recovery_count, 0);
+    assert_eq!(
+        block_on(cancelled_stage.wait_settlement(), "cancelled stage settlement").recovery_count,
+        0
+    );
 
     // Settlement remains pending until all file handles and leases have been
     // returned. The next cleanup attempt fails once, then the RecoveryStore
@@ -147,7 +182,7 @@ fn test_read_stage_cancel_late_consumer_cleanup_and_recovery_retry() {
     let mut context = Context::from_waker(Waker::noop());
     assert!(matches!(settlement.as_mut().poll(&mut context), Poll::Pending));
     drop(lease);
-    let report = block_on(settlement);
+    let report = block_on(settlement, "stage settlement");
     let child = report.children.first().expect("staged temp child settlement");
     assert_eq!(child.settlement.recovery_count, 1);
     assert_eq!(child.settlement.recoveries.len(), 1);
