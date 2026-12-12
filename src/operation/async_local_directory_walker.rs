@@ -45,9 +45,17 @@ pub struct AsyncLocalDirectoryWalker {
 impl AsyncLocalDirectoryWalker {
     /// Creates an exclusive walker over a managed worker resource.
     ///
+    /// The constructor claims the walker resource once. A repeated claim fails
+    /// with `io::ErrorKind::AlreadyExists`.
+    ///
     /// # Parameters
     ///
     /// * `resource` - Managed worker port with exclusive iterator ownership.
+    ///
+    /// # Errors
+    ///
+    /// Returns the claim error when the resource was already claimed or can no
+    /// longer be claimed.
     pub fn new(resource: ResourceRef<LocalWalkResource>) -> io::Result<Self> {
         resource.claim()?;
         Ok(Self {

@@ -526,6 +526,11 @@ filesystem.copy_with_options(source, target, &options)?;
 初始 open，`Some(Duration::ZERO)` 也只允许初始尝试，正值允许在该 monotonic 时间窗内重试。
 它不改变操作系统单次 open 自身的 blocking 与错误语义。
 
+在 Unix 上，重试窗口用于非阻塞 open 返回租约冲突的情况；其它错误不会重试。重试循环会在操作
+返回前结束或决定不再重试；该期限不会中断已经开始的单次系统调用，调用自身仍保留原有阻塞与错误语义。在非 Unix Host
+实现中，无论重试窗口为正值还是零值，都只尝试打开一次，因为该平台路径不提供此 Unix 冲突重试
+机制。所有平台的零值也只执行初始尝试。
+
 ### 7.4 Options 的职责
 
 - `LocalReadOptions`：打开重试窗口；

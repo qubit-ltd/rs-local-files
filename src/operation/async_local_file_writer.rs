@@ -117,9 +117,19 @@ pub struct AsyncLocalFileWriter {
 impl AsyncLocalFileWriter {
     /// Creates a writer over a managed serial-worker resource.
     ///
+    /// This constructor claims the stream resource once. Creating another
+    /// writer or reader from a resource that has already been claimed fails
+    /// with `io::ErrorKind::AlreadyExists`; reader and writer claims share the
+    /// same exclusive ownership, so they cannot coexist for one stream.
+    ///
     /// # Parameters
     ///
     /// * `resource` - Managed worker port with exclusive writer ownership.
+    ///
+    /// # Errors
+    ///
+    /// Returns the claim error when the resource was already claimed or can no
+    /// longer be claimed.
     pub fn new(resource: ResourceRef<LocalStreamResource>) -> io::Result<Self> {
         resource.claim()?;
         Ok(Self {

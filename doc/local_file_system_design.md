@@ -418,6 +418,15 @@ a hidden fixed handle threshold. `open_retry_timeout` explicitly authorizes
 library retries: `None` and zero perform only the first attempt, while a positive
 duration permits retries in that monotonic interval.
 
+On Unix, the retry window applies to nonblocking opens that report a
+lease-related conflict; it does not retry unrelated errors. The retry loop
+finishes or declines to retry before returning to the operation, and each
+individual system `open` call retains its own blocking and error behavior.
+On non-Unix Host implementations, opening is attempted once regardless of a
+positive retry window because the platform path does not provide this Unix
+conflict retry mechanism. A zero duration also performs only the initial
+attempt on every platform.
+
 ### 7.4 Option responsibilities
 
 List/copy/delete expose `tighten_resource_limits(self, ceilings: &Self) -> Self`.
