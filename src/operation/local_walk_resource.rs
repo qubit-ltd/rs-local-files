@@ -10,8 +10,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::task::Context;
 use std::task::Poll;
 
@@ -81,8 +80,7 @@ mod tests {
     use std::io;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
 
@@ -94,7 +92,7 @@ mod tests {
 
     impl Drop for PanicOnDrop {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).fetch_add(1);
             panic!("custom walker panic payload destructor panicked");
         }
     }
@@ -139,7 +137,7 @@ mod tests {
 
         let stop = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| resource.request_stop()));
         assert!(stop.is_ok(), "stop panic payload is safely disposed");
-        assert_eq!(drops.load(Ordering::SeqCst), 3);
+        assert_eq!(drops.load_seq_cst(), 3);
     }
 
     #[test]
@@ -213,7 +211,7 @@ impl LocalWalkResource {
     /// Requests the initial close, or a fresh attempt after policy observed
     /// failure.
     pub(super) fn request_managed_cleanup(&self) {
-        if self.cleanup_failure_observed.swap(false, Ordering::AcqRel) {
+        if self.cleanup_failure_observed.fetch_clear() {
             if let Some(retry) = &self.cleanup_retry {
                 retry();
             }
@@ -232,7 +230,8 @@ impl LocalWalkResource {
     /// Reserves the walker port for one exclusive traversal handle.
     pub(super) fn claim(&self) -> io::Result<()> {
         self.claimed
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .rmw(qubit_atomic::atomic::RmwOrder::AcqRel)
+            .compare_exchange(false, true)
             .map(|_| ())
             .map_err(|_| io::Error::new(io::ErrorKind::AlreadyExists, "walker already has an exclusive handle"))
     }
@@ -322,7 +321,7 @@ impl LocalWalkResource {
             .poll_attempt(waker);
         super::worker_walk_inner::drop_close_waiter(unused_waker);
         if matches!(result, Poll::Ready(Err(_))) {
-            self.cleanup_failure_observed.store(true, Ordering::Release);
+            self.cleanup_failure_observed.store(true);
         }
         result
     }

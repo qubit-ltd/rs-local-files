@@ -168,8 +168,7 @@ impl WorkerWalkCloseState {
 mod tests {
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Poll;
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
@@ -184,7 +183,7 @@ mod tests {
 
     impl Wake for TestWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::Relaxed);
+            self.0.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
         }
     }
 
@@ -195,7 +194,7 @@ mod tests {
 
     impl Wake for LockCheckingWake {
         fn wake(self: Arc<Self>) {
-            self.unlocked_drops.fetch_add(1, Ordering::Relaxed);
+            self.unlocked_drops.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
         }
     }
 
@@ -203,7 +202,7 @@ mod tests {
         fn drop(&mut self) {
             if let Ok(guard) = self.state.try_lock() {
                 drop(guard);
-                self.unlocked_drops.fetch_add(1, Ordering::Relaxed);
+                self.unlocked_drops.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
             }
         }
     }
@@ -268,7 +267,7 @@ mod tests {
         drop(replaced_waker);
         drop(replaced);
         assert!(registration.poll(Waker::noop()).is_pending());
-        assert_eq!(unlocked_drops.load(Ordering::Relaxed), 1);
+        assert_eq!(unlocked_drops.load_relaxed(), 1);
 
         let canceled = Arc::new(LockCheckingWake {
             state: Arc::clone(&state),
@@ -279,7 +278,7 @@ mod tests {
         drop(canceled_waker);
         drop(canceled);
         drop(registration);
-        assert_eq!(unlocked_drops.load(Ordering::Relaxed), 2);
+        assert_eq!(unlocked_drops.load_relaxed(), 2);
     }
 
     #[test]
@@ -297,7 +296,7 @@ mod tests {
         assert!(registration.poll(&terminal_waker).is_ready());
         drop(terminal_waker);
         drop(terminal_wake);
-        assert_eq!(unlocked_drops.load(Ordering::Relaxed), 1);
+        assert_eq!(unlocked_drops.load_relaxed(), 1);
     }
 
     struct CallbackProbe {
@@ -309,7 +308,7 @@ mod tests {
 
     fn record_callback(probe: &CallbackProbe) {
         if probe.state.try_lock().is_err() {
-            probe.locked_callbacks.fetch_add(1, Ordering::Relaxed);
+            probe.locked_callbacks.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
         }
     }
 
@@ -318,7 +317,7 @@ mod tests {
         // produced by `Arc::into_raw`; ManuallyDrop keeps that reference owned
         // by the original RawWaker while the clone creates a second one.
         let probe = std::mem::ManuallyDrop::new(unsafe { Arc::<CallbackProbe>::from_raw(data.cast()) });
-        probe.clones.fetch_add(1, Ordering::Relaxed);
+        probe.clones.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
         record_callback(&probe);
         RawWaker::new(Arc::into_raw(Arc::clone(&probe)).cast(), &CALLBACK_VTABLE)
     }
@@ -341,7 +340,7 @@ mod tests {
         // SAFETY: drop consumes exactly the strong reference owned by this
         // RawWaker, matching the `Arc::into_raw` used to create it.
         let probe = unsafe { Arc::<CallbackProbe>::from_raw(data.cast()) };
-        probe.drops.fetch_add(1, Ordering::Relaxed);
+        probe.drops.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
         record_callback(&probe);
     }
 
@@ -372,8 +371,8 @@ mod tests {
             let _guard = state.lock().unwrap();
             drop(waker.clone());
         }
-        assert!(probe.locked_callbacks.load(Ordering::Relaxed) >= 2);
-        probe.locked_callbacks.store(0, Ordering::Relaxed);
+        assert!(probe.locked_callbacks.load_relaxed() >= 2);
+        probe.locked_callbacks.store_relaxed(0);
         let mut registration = CloseWaitRegistration::new(Arc::clone(&state));
         assert!(registration.poll(&waker).is_pending());
         assert!(registration.poll(Waker::noop()).is_pending());
@@ -399,8 +398,8 @@ mod tests {
         drop(terminal_waker);
         drop(waker);
 
-        assert!(probe.clones.load(Ordering::Relaxed) >= 2);
-        assert!(probe.drops.load(Ordering::Relaxed) >= 2);
-        assert_eq!(0, probe.locked_callbacks.load(Ordering::Relaxed));
+        assert!(probe.clones.load_relaxed() >= 2);
+        assert!(probe.drops.load_relaxed() >= 2);
+        assert_eq!(0, probe.locked_callbacks.load_relaxed());
     }
 }

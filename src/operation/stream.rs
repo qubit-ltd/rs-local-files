@@ -15,15 +15,16 @@
 use std::io;
 use std::sync::Arc;
 #[cfg(test)]
-use std::sync::atomic::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicBool;
 #[cfg(test)]
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 #[cfg(test)]
-static STREAM_WORKER_PANIC_PAYLOAD_DROPS: AtomicUsize = AtomicUsize::new(0);
+static STREAM_WORKER_PANIC_PAYLOAD_DROPS: std::sync::LazyLock<AtomicUsize> =
+    std::sync::LazyLock::new(|| AtomicUsize::new(0));
 #[cfg(test)]
-static WALKER_WORKER_PANIC_PAYLOAD_DROPS: AtomicUsize = AtomicUsize::new(0);
+static WALKER_WORKER_PANIC_PAYLOAD_DROPS: std::sync::LazyLock<AtomicUsize> =
+    std::sync::LazyLock::new(|| AtomicUsize::new(0));
 
 #[cfg(test)]
 struct StreamWorkerPanicPayload;
@@ -33,7 +34,7 @@ struct WalkerWorkerPanicPayload;
 #[cfg(test)]
 impl Drop for StreamWorkerPanicPayload {
     fn drop(&mut self) {
-        STREAM_WORKER_PANIC_PAYLOAD_DROPS.fetch_add(1, Ordering::SeqCst);
+        STREAM_WORKER_PANIC_PAYLOAD_DROPS.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).fetch_add(1);
         panic!("stream worker panic payload destructor panicked");
     }
 }
@@ -41,7 +42,7 @@ impl Drop for StreamWorkerPanicPayload {
 #[cfg(test)]
 impl Drop for WalkerWorkerPanicPayload {
     fn drop(&mut self) {
-        WALKER_WORKER_PANIC_PAYLOAD_DROPS.fetch_add(1, Ordering::SeqCst);
+        WALKER_WORKER_PANIC_PAYLOAD_DROPS.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).fetch_add(1);
         panic!("walker worker panic payload destructor panicked");
     }
 }
@@ -174,7 +175,7 @@ fn start_stream_drain(inner: Arc<WorkerStreamInner>, terminal: bool) -> io::Resu
     }
 
     if !terminal {
-        inner.active.store(false, Ordering::Release);
+        inner.active.store(false);
         return Err(io::Error::new(io::ErrorKind::WouldBlock, "local worker queue is full"));
     }
 
@@ -198,7 +199,7 @@ fn start_stream_drain(inner: Arc<WorkerStreamInner>, terminal: bool) -> io::Resu
         }
     }
     // Preserve the owner if all scheduling lanes are unavailable.
-    inner.active.store(false, Ordering::Release);
+    inner.active.store(false);
     Err(io::Error::new(
         io::ErrorKind::WouldBlock,
         "local worker queue and cleanup lane are unavailable",
@@ -214,7 +215,7 @@ fn start_stream_drain(inner: Arc<WorkerStreamInner>, terminal: bool) -> io::Resu
 fn fail_stream_queue(inner: &WorkerStreamInner, error: io::Error) {
     let requests = {
         let mut queue = inner.queue.lock().unwrap_or_else(|e| e.into_inner());
-        inner.active.store(false, Ordering::Release);
+        inner.active.store(false);
         queue.drain(..).map(|queued| queued.request.id).collect::<Vec<_>>()
     };
     for id in requests {
@@ -247,7 +248,7 @@ fn drain_stream_commands(inner: Arc<WorkerStreamInner>) {
             match queue.pop_front() {
                 Some(request) => request,
                 None => {
-                    inner.active.store(false, Ordering::Release);
+                    inner.active.store(false);
                     return;
                 }
             }
@@ -255,7 +256,7 @@ fn drain_stream_commands(inner: Arc<WorkerStreamInner>) {
         let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut native = inner.native.lock().unwrap_or_else(|e| e.into_inner());
             #[cfg(test)]
-            if inner.panic_next_command.swap(false, Ordering::SeqCst) {
+            if inner.panic_next_command.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).swap(false) {
                 std::panic::panic_any(StreamWorkerPanicPayload);
             }
             execute_stream_command_at(&mut native, &request.request.command, request.write_offset)
@@ -287,13 +288,9 @@ fn drain_stream_commands(inner: Arc<WorkerStreamInner>) {
         if let Ok(completion) = &result {
             match completion {
                 LocalStreamCompletion::Written(bytes) => {
-                    let previous = inner
-                        .written_bytes
-                        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
-                            Some(current.saturating_add(*bytes as u64))
-                        })
-                        .unwrap_or_else(|current| current);
-                    let total = previous.saturating_add(*bytes as u64);
+                    let delta = *bytes as u64;
+                    let previous = inner.written_bytes.fetch_saturating_add(delta);
+                    let total = previous.saturating_add(delta);
                     if inner.append_mode
                         && *bytes > 0
                         && let Some(observer) = &inner.observer
@@ -308,7 +305,7 @@ fn drain_stream_commands(inner: Arc<WorkerStreamInner>) {
                 }
                 LocalStreamCompletion::Committed(outcome) => {
                     if let Some(observer) = &inner.observer
-                        && (!inner.append_mode || inner.written_bytes.load(Ordering::Acquire) > 0)
+                        && (!inner.append_mode || inner.written_bytes.load() > 0)
                     {
                         record_stream_fact(
                             observer,
@@ -318,7 +315,7 @@ fn drain_stream_commands(inner: Arc<WorkerStreamInner>) {
                             } else {
                                 super::LocalDurabilityState::Unknown
                             },
-                            inner.written_bytes.load(Ordering::Acquire),
+                            inner.written_bytes.load(),
                         );
                     }
                 }
@@ -337,7 +334,7 @@ fn drain_stream_commands(inner: Arc<WorkerStreamInner>) {
                             } else {
                                 super::LocalDurabilityState::Unknown
                             },
-                            inner.written_bytes.load(Ordering::Acquire),
+                            inner.written_bytes.load(),
                         );
                     }
                 }
@@ -523,8 +520,9 @@ mod tests {
     use std::fs::File;
     use std::io::SeekFrom;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
+    use qubit_atomic::atomic::primitive::AtomicU64;
+    use qubit_atomic::atomic::primitive::AtomicBool;
     use std::task::Wake;
     use std::task::Waker;
     use std::time::SystemTime;
@@ -781,13 +779,13 @@ mod tests {
                 },
             ])),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
-            active: std::sync::atomic::AtomicBool::new(true),
+            next_internal_request_id: AtomicU64::new(1 << 63),
+            active: AtomicBool::new(true),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
             _buffer_budget: std::sync::Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(std::sync::Arc::new(executor.reserve_handle().unwrap()))),
             observer: Some(observer.clone()),
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: true,
@@ -805,7 +803,7 @@ mod tests {
         }
         drain_stream_commands(std::sync::Arc::clone(&inner));
 
-        assert!(!inner.active.load(Ordering::Acquire));
+        assert!(!inner.active.load());
         assert!(
             inner
                 .queue
@@ -813,7 +811,7 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_empty()
         );
-        assert_eq!(inner.written_bytes.load(Ordering::Acquire), 22);
+        assert_eq!(inner.written_bytes.load(), 22);
         let mut state = inner.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(matches!(
             state.commands.get_mut(&41).unwrap().result.take().unwrap(),
@@ -851,14 +849,72 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
         assert!(matches!(result, Ok(LocalStreamCompletion::Written(6))));
-        assert!(!inner.active.load(Ordering::Acquire));
+        assert!(!inner.active.load());
 
         let snapshot = observer.snapshot();
         assert_eq!(snapshot.publication, LocalPublicationState::Published);
         assert_eq!(snapshot.modified_count, 1);
         assert_eq!(snapshot.modified_bytes, 28);
-        assert_eq!(inner.written_bytes.load(Ordering::Acquire), 28);
+        assert_eq!(inner.written_bytes.load(), 28);
         assert_eq!(std::fs::read(&path).unwrap(), b"append through worker! again");
+        std::fs::remove_file(path).expect("remove fixture");
+    }
+
+    #[test]
+    fn test_worker_drain_saturates_append_bytes_at_u64_max() {
+        let path = temp_path("drain-append-saturation");
+        let manager = qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).unwrap();
+        let executor = super::super::LocalIoExecutor::new(manager, crate::LocalExecutionConfig::default()).unwrap();
+        let file = File::create(&path).expect("create append fixture");
+        let backend = crate::writer::internal::LocalFileWriterBackend::Append(file);
+        let writer = crate::LocalFileWriter::new(path.clone(), backend, crate::LocalWriteOptions::default());
+        let observer = LocalFactObserver::new();
+        let inner = std::sync::Arc::new(WorkerStreamInner {
+            executor: executor.clone(),
+            native: Mutex::new(Some(LocalNativeStream::Writer(Box::new(writer)))),
+            state: Mutex::new(WorkerStreamState {
+                commands: HashMap::from([(
+                    43,
+                    WorkerCommand {
+                        result: None,
+                        waker: None,
+                    },
+                )]),
+            }),
+            queue: Mutex::new(VecDeque::from([super::worker_stream_queued_request::WorkerStreamQueuedRequest {
+                request: super::LocalStreamRequest {
+                    id: 43,
+                    command: LocalStreamCommand::Write {
+                        bytes: std::sync::Arc::from(&b"xy"[..]),
+                    },
+                },
+                write_offset: 0,
+            }])),
+            native_write_ids: Mutex::new(HashMap::new()),
+            next_internal_request_id: AtomicU64::new(1 << 63),
+            active: AtomicBool::new(true),
+            cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
+            _buffer_budget: std::sync::Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
+            _handle_budget: Mutex::new(Some(std::sync::Arc::new(executor.reserve_handle().unwrap()))),
+            observer: Some(observer.clone()),
+            written_bytes: AtomicU64::new(u64::MAX - 1),
+            #[cfg(feature = "test-support")]
+            authority_identity: 0,
+            append_mode: true,
+            #[cfg(test)]
+            panic_next_command: super::AtomicBool::new(false),
+        });
+
+        drain_stream_commands(std::sync::Arc::clone(&inner));
+
+        assert_eq!(inner.written_bytes.load(), u64::MAX);
+        assert_eq!(observer.snapshot().modified_bytes, u64::MAX);
+        let mut state = inner.state.lock().unwrap();
+        assert!(matches!(
+            state.commands.get_mut(&43).unwrap().result.take().unwrap(),
+            Ok(LocalStreamCompletion::Written(2))
+        ));
+        drop(state);
         std::fs::remove_file(path).expect("remove fixture");
     }
 
@@ -907,21 +963,21 @@ mod tests {
                 },
             ])),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
-            active: std::sync::atomic::AtomicBool::new(true),
+            next_internal_request_id: AtomicU64::new(1 << 63),
+            active: AtomicBool::new(true),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
             _buffer_budget: std::sync::Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(std::sync::Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
             #[cfg(test)]
             panic_next_command: super::AtomicBool::new(false),
         });
-        super::STREAM_WORKER_PANIC_PAYLOAD_DROPS.store(0, Ordering::SeqCst);
-        inner.panic_next_command.store(true, Ordering::SeqCst);
+        super::STREAM_WORKER_PANIC_PAYLOAD_DROPS.store_seq_cst(0);
+        inner.panic_next_command.store_seq_cst(true);
 
         // A separate worker can finish a command without consuming this worker's
         // injection.
@@ -947,13 +1003,13 @@ mod tests {
                 },
             ])),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
-            active: std::sync::atomic::AtomicBool::new(true),
+            next_internal_request_id: AtomicU64::new(1 << 63),
+            active: AtomicBool::new(true),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
             _buffer_budget: std::sync::Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(std::sync::Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -965,14 +1021,14 @@ mod tests {
             unrelated.state.lock().unwrap().commands[&51].result,
             Some(Ok(LocalStreamCompletion::Closed))
         ));
-        assert!(inner.panic_next_command.load(Ordering::SeqCst));
-        assert_eq!(0, super::STREAM_WORKER_PANIC_PAYLOAD_DROPS.load(Ordering::SeqCst));
+        assert!(inner.panic_next_command.load_seq_cst());
+        assert_eq!(0, super::STREAM_WORKER_PANIC_PAYLOAD_DROPS.load_seq_cst());
 
         let drain = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             drain_stream_commands(std::sync::Arc::clone(&inner));
         }));
         assert!(drain.is_ok(), "worker panic payload disposal must not unwind the drain");
-        assert_eq!(1, super::STREAM_WORKER_PANIC_PAYLOAD_DROPS.load(Ordering::SeqCst));
+        assert_eq!(1, super::STREAM_WORKER_PANIC_PAYLOAD_DROPS.load_seq_cst());
         assert_eq!(
             "Unconfirmed: local stream worker panicked",
             inner.state.lock().unwrap().commands[&41]
@@ -987,7 +1043,7 @@ mod tests {
             inner.state.lock().unwrap().commands[&42].result,
             Some(Ok(LocalStreamCompletion::Closed))
         ));
-        assert!(!inner.active.load(Ordering::Acquire));
+        assert!(!inner.active.load());
 
         let driver = super::WorkerStreamDriver::from_inner(std::sync::Arc::clone(&inner));
         let request = super::LocalStreamRequest {
@@ -1010,7 +1066,7 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert!(!inner.active.load(Ordering::Acquire));
+        assert!(!inner.active.load());
     }
 
     #[test]
@@ -1018,7 +1074,7 @@ mod tests {
         struct CountWake(AtomicUsize);
         impl Wake for CountWake {
             fn wake(self: std::sync::Arc<Self>) {
-                self.0.fetch_add(1, Ordering::Relaxed);
+                self.0.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
             }
         }
 
@@ -1061,13 +1117,13 @@ mod tests {
                 },
             ])),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
-            active: std::sync::atomic::AtomicBool::new(true),
+            next_internal_request_id: AtomicU64::new(1 << 63),
+            active: AtomicBool::new(true),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
             _buffer_budget: std::sync::Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(std::sync::Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -1085,7 +1141,7 @@ mod tests {
             std::io::Error::new(std::io::ErrorKind::WouldBlock, "queue full"),
         );
 
-        assert!(!inner.active.load(Ordering::Acquire));
+        assert!(!inner.active.load());
         assert!(
             inner
                 .queue
@@ -1106,6 +1162,6 @@ mod tests {
                 std::io::ErrorKind::WouldBlock
             );
         }
-        assert_eq!(wake.0.load(Ordering::Relaxed), 1);
+        assert_eq!(wake.0.load_relaxed(), 1);
     }
 }

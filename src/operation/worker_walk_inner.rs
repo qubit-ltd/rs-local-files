@@ -13,7 +13,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::task::Poll;
 use std::task::Waker;
 
@@ -89,7 +89,7 @@ pub(super) struct WorkerWalkInner {
     pub(super) _handle_budget: Mutex<Option<Arc<super::super::internal::permits::Permit>>>,
     /// One-shot panic injection scoped to this worker instance.
     #[cfg(test)]
-    pub(super) panic_next_batch: std::sync::atomic::AtomicBool,
+    pub(super) panic_next_batch: AtomicBool,
     /// Per-driver batch transfer gate used by deterministic worker tests.
     #[cfg(test)]
     pub(super) batch_transfer_test_gate: Mutex<Option<WalkBatchTransferTestGate>>,

@@ -2450,8 +2450,7 @@ fn test_walker_terminal_batch_and_close_observer_are_repeatable() {
 
 #[test]
 fn test_cancelled_native_walker_close_wait_releases_waker() {
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Wake;
 
     use qubit_local_files::LocalFileSystem;
@@ -2463,10 +2462,10 @@ fn test_cancelled_native_walker_close_wait_releases_waker() {
     struct CountWake(AtomicUsize);
     impl Wake for CountWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).fetch_add(1);
         }
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).fetch_add(1);
         }
     }
 
@@ -2512,7 +2511,7 @@ fn test_cancelled_native_walker_close_wait_releases_waker() {
     let mut close = Box::pin(walker.close());
     poll_worker(|cx| close.as_mut().poll(cx)).unwrap();
     assert!(
-        second_target.0.load(Ordering::SeqCst) > 0,
+        second_target.0.load_seq_cst() > 0,
         "close must wake the remaining waiter"
     );
     assert!(matches!(
@@ -3450,7 +3449,7 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
 
 #[test]
 fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
-    use std::sync::atomic::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicBool;
     use std::sync::mpsc;
 
     use qubit_local_files::LocalFileSystem;
@@ -3480,7 +3479,7 @@ fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            if self.checked.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            if self.checked.fetch_set() {
                 return;
             }
             match self.filesystem.submit_open_walker(
@@ -3558,7 +3557,7 @@ fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
     drop(close);
     drop(writer);
     let admission = result_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    assert!(probe.checked.load(std::sync::atomic::Ordering::Acquire));
+    assert!(probe.checked.load());
     assert!(
         admission.is_ok(),
         "the full walker byte reservation is available when confirmed close wakes its waiter; got {admission:?}"

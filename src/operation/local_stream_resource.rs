@@ -9,8 +9,7 @@
 use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::task::Context;
 use std::task::Poll;
 
@@ -132,7 +131,8 @@ impl LocalStreamResource {
     /// Reserves the port for one exclusive reader or writer handle.
     pub(super) fn claim(&self) -> io::Result<()> {
         self.claimed
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .rmw(qubit_atomic::atomic::RmwOrder::AcqRel)
+            .compare_exchange(false, true)
             .map(|_| ())
             .map_err(|_| {
                 io::Error::new(
@@ -203,8 +203,7 @@ impl LocalStreamResource {
 mod tests {
     use std::io;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
 
@@ -238,7 +237,7 @@ mod tests {
 
         impl Drop for PanicOnDrop {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).fetch_add(1);
                 panic!("custom stream panic payload destructor panicked");
             }
         }
@@ -274,6 +273,6 @@ mod tests {
 
         let close = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| resource.request_close(1)));
         assert!(close.is_ok(), "close panic payload is safely disposed");
-        assert_eq!(drops.load(Ordering::SeqCst), 2);
+        assert_eq!(drops.load_seq_cst(), 2);
     }
 }
