@@ -6,7 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use std::sync::atomic::AtomicU64;
+use qubit_atomic::atomic::primitive::AtomicU64;
 
 /// Tracks temporary disk capacity shared by disk permits.
 #[allow(dead_code)]
