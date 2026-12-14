@@ -11,10 +11,10 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::task::Context;
 use std::task::Poll;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_operation::ResourceRef;
 
 use super::LocalWalkDriver;
@@ -320,7 +320,11 @@ impl LocalWalkDriver for WorkerWalkDriver {
                     }
                     cursor_guard = Some(inner.walker.lock().unwrap_or_else(|e| e.into_inner()));
                     #[cfg(test)]
-                    if inner.panic_next_batch.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).swap(false) {
+                    if inner
+                        .panic_next_batch
+                        .rmw(qubit_atomic::atomic::RmwOrder::SeqCst)
+                        .swap(false)
+                    {
                         std::panic::panic_any(super::WalkerWorkerPanicPayload);
                     }
                     let cursor = &mut **cursor_guard.as_mut().expect("walker cursor guard was acquired");
@@ -608,8 +612,6 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use qubit_atomic::atomic::primitive::AtomicBool;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
     use std::task::RawWaker;
@@ -617,6 +619,8 @@ mod tests {
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
     use qubit_operation::OperationOutcome;
@@ -751,7 +755,10 @@ mod tests {
 
     fn record_batch_waker_callback(probe: &BatchWakerProbe) {
         if probe.inner.commands.try_lock().is_err() {
-            probe.locked_callbacks.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
+            probe
+                .locked_callbacks
+                .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+                .fetch_add(1);
         }
     }
 
@@ -824,7 +831,11 @@ mod tests {
     unsafe fn panic_drop_waker_drop(data: *const ()) {
         let probe = unsafe { Arc::<PanicDropWakerProbe>::from_raw(data.cast()) };
         probe.drops.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).fetch_add(1);
-        if probe.panic_on_drop.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).swap(false) {
+        if probe
+            .panic_on_drop
+            .rmw(qubit_atomic::atomic::RmwOrder::SeqCst)
+            .swap(false)
+        {
             panic!("injected waiter destructor panic");
         }
     }
@@ -1062,10 +1073,7 @@ mod tests {
         let unrelated = direct_driver(&unrelated_directory, executor.clone());
         assert_eq!(None, poll_batch_bounded(&unrelated, 110, 8, 1024).unwrap().unwrap());
         assert!(driver.0.panic_next_batch.load_seq_cst());
-        assert_eq!(
-            0,
-            super::super::WALKER_WORKER_PANIC_PAYLOAD_DROPS.load_seq_cst()
-        );
+        assert_eq!(0, super::super::WALKER_WORKER_PANIC_PAYLOAD_DROPS.load_seq_cst());
         stop_driver(&unrelated);
 
         let error = poll_batch_bounded(&driver, 111, 8, 1024)
@@ -1073,10 +1081,7 @@ mod tests {
             .expect_err("worker panic is delivered to the request");
         assert_eq!(io::ErrorKind::Other, error.kind());
         assert_eq!("Unconfirmed: local walker worker panicked", error.to_string());
-        assert_eq!(
-            1,
-            super::super::WALKER_WORKER_PANIC_PAYLOAD_DROPS.load_seq_cst()
-        );
+        assert_eq!(1, super::super::WALKER_WORKER_PANIC_PAYLOAD_DROPS.load_seq_cst());
         assert!(
             !driver.0.commands.lock().unwrap().contains_key(&111),
             "the failed request result must be consumed rather than left pending"
@@ -1174,14 +1179,8 @@ mod tests {
         release_tx.send(()).unwrap();
         notified_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
         notified_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        assert!(
-            first.0.load_seq_cst() > 0,
-            "first waiter is notified"
-        );
-        assert!(
-            second.0.load_seq_cst() > 0,
-            "second waiter is notified"
-        );
+        assert!(first.0.load_seq_cst() > 0, "first waiter is notified");
+        assert!(second.0.load_seq_cst() > 0, "second waiter is notified");
         assert!(matches!(driver.poll_closed(&mut first_context), Poll::Ready(Ok(()))));
         assert!(matches!(driver.poll_closed(&mut second_context), Poll::Ready(Ok(()))));
         assert!(matches!(driver.poll_closed(&mut first_context), Poll::Ready(Ok(()))));
@@ -1198,8 +1197,7 @@ mod tests {
                 self.wake_by_ref();
             }
             fn wake_by_ref(self: &Arc<Self>) {
-                self.notified
-                    .store_seq_cst(self.inner.close_state.try_lock().is_ok());
+                self.notified.store_seq_cst(self.inner.close_state.try_lock().is_ok());
             }
         }
         struct PanicWake;
@@ -1291,7 +1289,10 @@ mod tests {
 
     fn record_close_poll_callback(probe: &ClosePollCallbackProbe) {
         if probe.state.try_lock().is_err() {
-            probe.locked_callbacks.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
+            probe
+                .locked_callbacks
+                .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+                .fetch_add(1);
         }
     }
 

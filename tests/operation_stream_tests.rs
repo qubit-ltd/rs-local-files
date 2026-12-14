@@ -2450,9 +2450,9 @@ fn test_walker_terminal_batch_and_close_observer_are_repeatable() {
 
 #[test]
 fn test_cancelled_native_walker_close_wait_releases_waker() {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Wake;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_local_files::LocalFileSystem;
     use qubit_local_files::operation::LocalExecutionConfig;
     use qubit_local_files::operation::LocalIoExecutor;
@@ -3449,9 +3449,9 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
 
 #[test]
 fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
-    use qubit_atomic::atomic::primitive::AtomicBool;
     use std::sync::mpsc;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
     use qubit_local_files::LocalFileSystem;
     use qubit_local_files::operation::AsyncLocalFileSystem;
     use qubit_local_files::operation::LocalExecutionConfig;

@@ -11,11 +11,11 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::atomic::primitive::AtomicBool;
-use qubit_atomic::atomic::primitive::AtomicU64;
 use std::task::Context;
 use std::task::Poll;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicU64;
 use qubit_operation::ResourceRef;
 
 use super::LocalNativeStream;
@@ -372,12 +372,7 @@ impl LocalStreamDriver for WorkerStreamDriver {
             super::super::LocalPublicationState::Published => crate::LocalWriteFailureState::Published,
             super::super::LocalPublicationState::Unknown => crate::LocalWriteFailureState::Indeterminate,
         };
-        Some((
-            state,
-            snapshot
-                .modified_bytes
-                .max(self.0.written_bytes.load()),
-        ))
+        Some((state, snapshot.modified_bytes.max(self.0.written_bytes.load())))
     }
 
     /// Enqueues a terminal abort command and retries queue admission briefly.
@@ -627,9 +622,6 @@ mod tests {
     use std::sync::Arc;
     use std::sync::Condvar;
     use std::sync::Mutex;
-    use qubit_atomic::atomic::primitive::AtomicBool;
-    use qubit_atomic::atomic::primitive::AtomicU64;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
@@ -637,6 +629,9 @@ mod tests {
     use std::task::RawWakerVTable;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicU64;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
 
@@ -690,9 +685,15 @@ mod tests {
     }
 
     fn record_command_waker_callback(probe: &CommandWakerProbe) {
-        probe.callbacks.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
+        probe
+            .callbacks
+            .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+            .fetch_add(1);
         if probe.inner.state.try_lock().is_err() || probe.inner.native_write_ids.try_lock().is_err() {
-            probe.locked_callbacks.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
+            probe
+                .locked_callbacks
+                .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+                .fetch_add(1);
         }
     }
 

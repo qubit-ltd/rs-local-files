@@ -10,9 +10,10 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::task::Context;
 use std::task::Poll;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 use super::LOCAL_WALK_BATCH_BYTES;
 use super::LOCAL_WALK_BATCH_ENTRIES;
@@ -80,9 +81,10 @@ mod tests {
     use std::io;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::super::LocalWalkDriver;
     use super::LocalWalkResource;

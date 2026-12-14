@@ -196,10 +196,7 @@ impl LocalTempRecovery {
     /// A recovery owner retaining the entries in cleanup order.
     pub(crate) fn from_native_entries(path: PathBuf, entries: Vec<NativePrivateEntry>) -> Self {
         let identity = entries.first().and_then(|entry| entry.identity.clone());
-        let entries = entries
-            .into_iter()
-            .map(|entry| (path.clone(), entry))
-            .collect();
+        let entries = entries.into_iter().map(|entry| (path.clone(), entry)).collect();
         Self {
             path,
             identity,
@@ -223,13 +220,8 @@ impl LocalTempRecovery {
     /// # Returns
     ///
     /// A recovery owner retaining each entry and its diagnostic path.
-    pub(crate) fn from_native_entries_with_paths(
-        path: PathBuf,
-        entries: Vec<(PathBuf, NativePrivateEntry)>,
-    ) -> Self {
-        let identity = entries
-            .first()
-            .and_then(|(_, entry)| entry.identity.clone());
+    pub(crate) fn from_native_entries_with_paths(path: PathBuf, entries: Vec<(PathBuf, NativePrivateEntry)>) -> Self {
+        let identity = entries.first().and_then(|(_, entry)| entry.identity.clone());
         Self {
             path,
             identity,
@@ -436,23 +428,19 @@ fn validate_native_entry<'a>(
     path: &Path,
 ) -> crate::LocalResult<(&'a std::fs::File, &'a LocalFileIdentity)> {
     let Some(file) = entry.file.as_ref() else {
-        return Err(LocalFileError::new(
-            LocalFileErrorKind::RequirementNotMet,
-            LocalFileOperation::Cleanup,
-        )
-        .with_path(path.to_path_buf()));
+        return Err(
+            LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::Cleanup)
+                .with_path(path.to_path_buf()),
+        );
     };
     let Some(expected) = entry.identity.as_ref() else {
-        return Err(LocalFileError::new(
-            LocalFileErrorKind::RequirementNotMet,
-            LocalFileOperation::Cleanup,
-        )
-        .with_path(path.to_path_buf()));
+        return Err(
+            LocalFileError::new(LocalFileErrorKind::RequirementNotMet, LocalFileOperation::Cleanup)
+                .with_path(path.to_path_buf()),
+        );
     };
-    let observed = crate::observation::query::query_observation(
-        file,
-        crate::observation::LocalObservationRequirement::Required,
-    )?;
+    let observed =
+        crate::observation::query::query_observation(file, crate::observation::LocalObservationRequirement::Required)?;
     if observed.identity() != Some(expected) {
         return Err(LocalFileError::new(
             LocalFileErrorKind::RequirementNotMet,
@@ -498,9 +486,8 @@ fn remove_native_entry(
     let _ = file;
     #[cfg(unix)]
     {
-        let name = std::ffi::CString::new(entry.name.as_bytes()).map_err(|_| {
-            LocalFileError::new(LocalFileErrorKind::InvalidPath, LocalFileOperation::Cleanup)
-        })?;
+        let name = std::ffi::CString::new(entry.name.as_bytes())
+            .map_err(|_| LocalFileError::new(LocalFileErrorKind::InvalidPath, LocalFileOperation::Cleanup))?;
         let mut named_metadata = std::mem::MaybeUninit::<libc::stat>::uninit();
         if unsafe {
             libc::fstatat(
@@ -522,8 +509,7 @@ fn remove_native_entry(
         let named_metadata = unsafe { named_metadata.assume_init() };
         // `dev_t` and `ino_t` are not u64 on every Unix target.
         #[allow(clippy::unnecessary_cast)]
-        let named_identity =
-            LocalFileIdentity::unix(named_metadata.st_dev as u64, named_metadata.st_ino as u64);
+        let named_identity = LocalFileIdentity::unix(named_metadata.st_dev as u64, named_metadata.st_ino as u64);
         let named_type = u64::from(named_metadata.st_mode) & u64::from(libc::S_IFMT);
         let expected_type = if entry.directory {
             u64::from(libc::S_IFDIR)
@@ -536,11 +522,7 @@ fn remove_native_entry(
                 LocalFileOperation::Cleanup,
             ));
         }
-        let flags = if entry.directory {
-            libc::AT_REMOVEDIR
-        } else {
-            0
-        };
+        let flags = if entry.directory { libc::AT_REMOVEDIR } else { 0 };
         if unsafe { libc::unlinkat(entry.parent.as_raw_fd(), name.as_ptr(), flags) } != 0 {
             return Err(LocalFileError::from_io(
                 LocalFileOperation::Cleanup,
@@ -634,13 +616,8 @@ mod tests {
         std::fs::create_dir(&sandbox).expect("create private sandbox");
         let path = sandbox.join("retained.tmp");
         let file = File::create(&path).expect("create retained file");
-        let mut live = LocalTempFile::host(
-            path.clone(),
-            sandbox.clone(),
-            file,
-            LocalSymlinkPolicy::Reject,
-        )
-        .expect("capture the live file identity");
+        let mut live = LocalTempFile::host(path.clone(), sandbox.clone(), file, LocalSymlinkPolicy::Reject)
+            .expect("capture the live file identity");
         live.disarm_cleanup_on_drop();
 
         let mut recovery = LocalTempRecovery::from_file(live);
@@ -659,36 +636,22 @@ mod tests {
         let (recovery, other) = recovery
             .append_native_owner(LocalTempRecovery::from_file(other))
             .expect_err("live-file owners must remain separate");
-        assert!(
-            path.exists(),
-            "rejected combination preserves the first owner"
-        );
-        assert!(
-            other_path.exists(),
-            "rejected combination preserves the second owner"
-        );
+        assert!(path.exists(), "rejected combination preserves the first owner");
+        assert!(other_path.exists(), "rejected combination preserves the second owner");
         drop(recovery);
         drop(other);
 
         assert!(!path.exists(), "first live owner removes its retained file");
-        assert!(
-            !sandbox.exists(),
-            "first live owner removes its private sandbox"
-        );
-        assert!(
-            !other_path.exists(),
-            "second live owner removes its retained file"
-        );
-        assert!(
-            !other_sandbox.exists(),
-            "second live owner removes its private sandbox"
-        );
+        assert!(!sandbox.exists(), "first live owner removes its private sandbox");
+        assert!(!other_path.exists(), "second live owner removes its retained file");
+        assert!(!other_sandbox.exists(), "second live owner removes its private sandbox");
     }
 
     #[test]
     fn test_returned_live_file_retains_recovery_handle_quota_until_drop() {
-        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::sync::Arc;
+
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         struct QuotaToken(Arc<AtomicUsize>);
         impl Drop for QuotaToken {
@@ -702,13 +665,8 @@ mod tests {
         std::fs::create_dir(&sandbox).expect("create private sandbox");
         let path = sandbox.join("retained.tmp");
         let file = File::create(&path).expect("create retained file");
-        let live = LocalTempFile::host(
-            path.clone(),
-            sandbox.clone(),
-            file,
-            LocalSymlinkPolicy::Reject,
-        )
-        .expect("capture the live file identity");
+        let live = LocalTempFile::host(path.clone(), sandbox.clone(), file, LocalSymlinkPolicy::Reject)
+            .expect("capture the live file identity");
         let mut recovery = LocalTempRecovery::from_file(live);
         assert_eq!(path.as_path(), recovery.path());
         assert!(
@@ -721,16 +679,11 @@ mod tests {
         assert_eq!(used.load(), 2);
         let debug = format!("{recovery:?}");
         assert!(debug.contains("RetainedHandleQuota"));
-        assert!(
-            !debug.contains("QuotaToken"),
-            "quota debug output must stay redacted"
-        );
+        assert!(!debug.contains("QuotaToken"), "quota debug output must stay redacted");
 
         let mut returned = recovery.into_file().expect("extract the live file owner");
         assert_eq!(used.load(), 2, "extracted owner must retain its quota");
-        returned
-            .cleanup()
-            .expect("cleanup releases the native handles");
+        returned.cleanup().expect("cleanup releases the native handles");
 
         assert_eq!(used.load(), 0, "cleanup refunds the released handles");
         assert!(!path.exists());

@@ -49,11 +49,7 @@ impl<W: Send + 'static> AsyncCleanup<LocalManagedAbortResource<W>> for LocalMana
             .or_else(|| self.executor.reserve_cleanup());
         let Some(permit) = permit else {
             return Box::pin(async move {
-                let failure = local_abort_cleanup_failure(
-                    &resource,
-                    "local cleanup capacity exhausted",
-                    None,
-                );
+                let failure = local_abort_cleanup_failure(&resource, "local cleanup capacity exhausted", None);
                 CleanupOutcome::Failed { failure, resource }
             });
         };
@@ -74,16 +70,11 @@ impl<W: Send + 'static> AsyncCleanup<LocalManagedAbortResource<W>> for LocalMana
                 return;
             };
             let (error, panic_payload) = {
-                let mut native = resource
-                    .native
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
+                let mut native = resource.native.lock().unwrap_or_else(|error| error.into_inner());
                 match native.as_mut() {
                     None => (None, None),
                     Some(owner) => {
-                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            (resource.abort)(owner)
-                        })) {
+                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (resource.abort)(owner))) {
                             Ok(Ok(())) => {
                                 native.take();
                                 (None, None)
@@ -133,11 +124,7 @@ impl<W: Send + 'static> AsyncCleanup<LocalManagedAbortResource<W>> for LocalMana
                 .take()
                 .expect("cleanup owner remains available when queue admission fails");
             return Box::pin(async move {
-                let failure = local_abort_cleanup_failure(
-                    &resource,
-                    "local cleanup queue is unavailable",
-                    None,
-                );
+                let failure = local_abort_cleanup_failure(&resource, "local cleanup queue is unavailable", None);
                 CleanupOutcome::Failed { failure, resource }
             });
         }
@@ -160,19 +147,11 @@ fn publish_abort_result<W: Send + 'static>(state: &LocalAbortCleanupState<W>) {
         .unwrap_or_else(|error| error.into_inner())
         .take()
     {
-        *state
-            .result
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Some(result);
+        *state.result.lock().unwrap_or_else(|error| error.into_inner()) = Some(result);
     }
-    let waker = state
-        .waker
-        .lock()
-        .unwrap_or_else(|error| error.into_inner())
-        .take();
+    let waker = state.waker.lock().unwrap_or_else(|error| error.into_inner()).take();
     if let Some(waker) = waker
-        && let Err(payload) =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker.wake()))
+        && let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker.wake()))
     {
         dispose_panic_payload(payload);
     }
@@ -180,7 +159,6 @@ fn publish_abort_result<W: Send + 'static>(state: &LocalAbortCleanupState<W>) {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::mpsc;
@@ -189,6 +167,7 @@ mod tests {
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::AsyncCleanup;
     use qubit_operation::CleanupContext;
     use qubit_operation::CleanupOutcome;
@@ -245,11 +224,7 @@ mod tests {
         }
     }
 
-    fn setup() -> (
-        OperationManager,
-        LocalIoExecutor,
-        qubit_operation::ResourceId,
-    ) {
+    fn setup() -> (OperationManager, LocalIoExecutor, qubit_operation::ResourceId) {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
         let executor = LocalIoExecutor::new(
             manager.clone(),
@@ -262,9 +237,7 @@ mod tests {
         let id = match manager
             .run(OperationOptions::default(), |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
-                let reference = reservation
-                    .commit(())
-                    .unwrap_or_else(|_| panic!("resource commit"));
+                let reference = reservation.commit(()).unwrap_or_else(|_| panic!("resource commit"));
                 Ok::<_, ()>(reference.id())
             })
             .expect("identity operation")
@@ -317,9 +290,7 @@ mod tests {
     }
 
     fn abort_waits(gate: &mut AbortGate) -> Result<(), LocalFileError> {
-        gate.entered
-            .send(())
-            .expect("test is waiting for abort start");
+        gate.entered.send(()).expect("test is waiting for abort start");
         gate.release.recv().expect("test releases blocked abort");
         Ok(())
     }
@@ -329,10 +300,7 @@ mod tests {
         id: qubit_operation::ResourceId,
         abort: fn(&mut u8) -> Result<(), LocalFileError>,
     ) -> LocalManagedAbortResource<u8> {
-        let resource = LocalManagedAbortResource::new(
-            executor.reserve_cleanup().expect("cleanup permit"),
-            abort,
-        );
+        let resource = LocalManagedAbortResource::new(executor.reserve_cleanup().expect("cleanup permit"), abort);
         *resource.native.lock().expect("native lock") = Some(9);
         *resource.id.lock().expect("resource id lock") = Some(id);
         resource
@@ -345,9 +313,7 @@ mod tests {
     #[test]
     fn test_capacity_exhaustion_reports_failure_and_returns_the_native_writer() {
         let (_manager, executor, id) = setup();
-        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(
-            executor.cleanup_executor(),
-        ));
+        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(executor.cleanup_executor()));
         let resource = resource(&executor, id, abort_ok);
         let reserved = resource.cleanup_permit.lock().expect("permit lock").take();
         drop(reserved);
@@ -371,31 +337,23 @@ mod tests {
     #[test]
     fn test_stopped_cleanup_worker_returns_the_native_writer() {
         let (_manager, executor, id) = setup();
-        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(
-            executor.cleanup_executor(),
-        ));
+        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(executor.cleanup_executor()));
         let resource = resource(&executor, id, abort_ok);
         executor.inner.queue.stop();
 
-        let CleanupOutcome::Failed { failure, resource } =
-            block_on(cleanup.cleanup(resource, cleanup_context()))
+        let CleanupOutcome::Failed { failure, resource } = block_on(cleanup.cleanup(resource, cleanup_context()))
         else {
             panic!("rejected abort must return the native writer");
         };
         assert_eq!(failure.resource_id, id);
-        assert_eq!(
-            failure.summary.as_str(),
-            "local cleanup queue is unavailable"
-        );
+        assert_eq!(failure.summary.as_str(), "local cleanup queue is unavailable");
         assert_eq!(*resource.native.lock().expect("native lock"), Some(9));
     }
 
     #[test]
     fn test_cleanup_without_native_writer_releases_reserved_capacity() {
         let (_manager, executor, id) = setup();
-        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(
-            executor.cleanup_executor(),
-        ));
+        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(executor.cleanup_executor()));
         let resource = resource(&executor, id, abort_panics);
         assert_eq!(resource.native.lock().expect("native lock").take(), Some(9));
         #[cfg(panic = "unwind")]
@@ -409,19 +367,14 @@ mod tests {
     #[test]
     fn test_abort_error_returns_the_writer_and_preserves_the_native_error() {
         let (_manager, executor, id) = setup();
-        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(
-            executor.cleanup_executor(),
-        ));
+        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(executor.cleanup_executor()));
         let resource = resource(&executor, id, abort_error);
 
         let outcome = block_on(Arc::clone(&cleanup).cleanup(resource, cleanup_context()));
         let CleanupOutcome::Failed { failure, resource } = outcome else {
             panic!("failed abort must retain the writer for recovery");
         };
-        assert_eq!(
-            failure.summary.as_str(),
-            "local writer abort cleanup failed"
-        );
+        assert_eq!(failure.summary.as_str(), "local writer abort cleanup failed");
         assert!(
             failure
                 .source
@@ -445,9 +398,7 @@ mod tests {
     #[test]
     fn test_abort_panic_becomes_an_indeterminate_failure_and_returns_the_writer() {
         let (_manager, executor, id) = setup();
-        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(
-            executor.cleanup_executor(),
-        ));
+        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(executor.cleanup_executor()));
         let resource = resource(&executor, id, abort_panics);
 
         let outcome = block_on(cleanup.cleanup(resource, cleanup_context()));
@@ -468,17 +419,11 @@ mod tests {
     fn test_abort_payload_destructor_panic_still_publishes_recoverable_writer() {
         PANIC_PAYLOAD_DROPS.store_seq_cst(0);
         let (_manager, executor, id) = setup();
-        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(
-            executor.cleanup_executor(),
-        ));
+        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(executor.cleanup_executor()));
         let resource = resource(&executor, id, abort_panics_with_panicking_payload);
 
         let outcome = block_on(Arc::clone(&cleanup).cleanup(resource, cleanup_context()));
-        let CleanupOutcome::Failed {
-            failure,
-            mut resource,
-        } = outcome
-        else {
+        let CleanupOutcome::Failed { failure, mut resource } = outcome else {
             panic!("abort panic must publish failure with its original writer");
         };
         let source = failure.source.expect("indeterminate abort error");
@@ -488,10 +433,7 @@ mod tests {
         assert_eq!(LocalFileErrorKind::Indeterminate, error.kind());
         assert_eq!(LocalFileOperation::Abort, error.operation());
         assert_eq!(2, PANIC_PAYLOAD_DROPS.load_seq_cst());
-        assert_eq!(
-            Some(9),
-            *resource.native.lock().expect("original native writer")
-        );
+        assert_eq!(Some(9), *resource.native.lock().expect("original native writer"));
 
         resource.abort = abort_ok;
         assert!(matches!(
@@ -503,9 +445,7 @@ mod tests {
     #[test]
     fn test_successful_abort_releases_the_native_writer() {
         let (_manager, executor, id) = setup();
-        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(
-            executor.cleanup_executor(),
-        ));
+        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(executor.cleanup_executor()));
         let resource = resource(&executor, id, abort_ok);
 
         #[cfg(panic = "unwind")]
@@ -524,10 +464,7 @@ mod tests {
         ));
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
-        let resource = LocalManagedAbortResource::new(
-            executor.reserve_cleanup().expect("cleanup permit"),
-            abort_waits,
-        );
+        let resource = LocalManagedAbortResource::new(executor.reserve_cleanup().expect("cleanup permit"), abort_waits);
         *resource.native.lock().expect("native lock") = Some(AbortGate {
             entered: entered_tx,
             release: release_rx,
@@ -563,11 +500,7 @@ mod tests {
         publish_abort_result(&state);
 
         assert!(matches!(
-            state
-                .result
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .take(),
+            state.result.lock().unwrap_or_else(|error| error.into_inner()).take(),
             Some(CleanupOutcome::Released)
         ));
         assert!(
@@ -577,13 +510,7 @@ mod tests {
                 .unwrap_or_else(|error| error.into_inner())
                 .is_none()
         );
-        assert!(
-            state
-                .waker
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
+        assert!(state.waker.lock().unwrap_or_else(|error| error.into_inner()).is_none());
     }
 
     #[test]
@@ -594,10 +521,7 @@ mod tests {
         ));
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
-        let resource = LocalManagedAbortResource::new(
-            executor.reserve_cleanup().expect("cleanup permit"),
-            abort_waits,
-        );
+        let resource = LocalManagedAbortResource::new(executor.reserve_cleanup().expect("cleanup permit"), abort_waits);
         *resource.native.lock().expect("native lock") = Some(AbortGate {
             entered: entered_tx,
             release: release_rx,
@@ -609,15 +533,10 @@ mod tests {
         let (woken_tx, woken_rx) = mpsc::channel();
         let panic_waker = Waker::from(Arc::new(PanicWake(woken_tx)));
         let mut panic_context = Context::from_waker(&panic_waker);
-        assert!(matches!(
-            future.as_mut().poll(&mut panic_context),
-            Poll::Pending
-        ));
+        assert!(matches!(future.as_mut().poll(&mut panic_context), Poll::Pending));
 
         release_tx.send(()).expect("worker is waiting for release");
-        woken_rx
-            .recv()
-            .expect("worker invokes the registered waker");
+        woken_rx.recv().expect("worker invokes the registered waker");
         let normal_waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
         let mut normal_context = Context::from_waker(&normal_waker);
         assert!(matches!(
@@ -645,10 +564,7 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(CleanupOutcome::Released);
         let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
-        *state
-            .waker
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(waker);
+        *state.waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(waker);
 
         publish_abort_result(&state);
 
@@ -672,9 +588,7 @@ mod tests {
     #[test]
     fn test_executor_reserves_capacity_when_the_resource_has_no_permit_or_native_writer() {
         let (_manager, executor, id) = setup();
-        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(
-            executor.cleanup_executor(),
-        ));
+        let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(executor.cleanup_executor()));
         let resource = resource(&executor, id, abort_ok);
         resource.cleanup_permit.lock().expect("permit lock").take();
         resource.native.lock().expect("native lock").take();

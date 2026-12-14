@@ -84,8 +84,7 @@ fn safe_wake(waker: Waker) {
 }
 
 /// Typed result of an asynchronous temporary-file creation request.
-pub type LocalTempCreateOperation =
-    qubit_operation::AsyncOperationHandle<LocalTempFileAccess, LocalCreateFailure>;
+pub type LocalTempCreateOperation = qubit_operation::AsyncOperationHandle<LocalTempFileAccess, LocalCreateFailure>;
 
 /// Arms the native owner's fallback cleanup before it is restored to the
 /// manager.
@@ -272,9 +271,7 @@ pub(crate) fn submit_temp_file_with_disk(
     let rejected_request = temp_options.clone();
     let task_executor = executor.clone();
     let result = manager.try_submit(options, move |scope| async move {
-        let reservation = scope
-            .reserve_resource()
-            .map_err(LocalCreateFailure::Reservation)?;
+        let reservation = scope.reserve_resource().map_err(LocalCreateFailure::Reservation)?;
         let Some(handle) = task_executor.reserve_handle() else {
             return Err(LocalCreateFailure::Capacity);
         };
@@ -282,9 +279,7 @@ pub(crate) fn submit_temp_file_with_disk(
         // transfers its full reservation here before native creation starts.
         let disk = match disk {
             Some(disk) => disk,
-            None => task_executor
-                .reserve_disk(1)
-                .ok_or(LocalCreateFailure::Capacity)?,
+            None => task_executor.reserve_disk(1).ok_or(LocalCreateFailure::Capacity)?,
         };
         let Some(cleanup_permit) = task_executor.reserve_cleanup() else {
             return Err(LocalCreateFailure::Capacity);
@@ -293,15 +288,14 @@ pub(crate) fn submit_temp_file_with_disk(
         let fs = filesystem.clone();
         if task_executor
             .enqueue_task(move || {
-                let result =
-                    create_temp_caught(crate::error::LocalFileOperation::CreateTempFile, || {
-                        #[cfg(test)]
-                        create_fault_tests::panic_if_armed(
-                            temp_options.parent(),
-                            crate::error::LocalFileOperation::CreateTempFile,
-                        );
-                        fs.create_temp_file_with_options(&temp_options)
-                    });
+                let result = create_temp_caught(crate::error::LocalFileOperation::CreateTempFile, || {
+                    #[cfg(test)]
+                    create_fault_tests::panic_if_armed(
+                        temp_options.parent(),
+                        crate::error::LocalFileOperation::CreateTempFile,
+                    );
+                    fs.create_temp_file_with_options(&temp_options)
+                });
                 let _ = tx.send(result);
             })
             .is_err()
@@ -326,16 +320,13 @@ pub(crate) fn submit_temp_file_with_disk(
                 return Err(LocalCreateFailure::Local(primary));
             }
         };
-        let resource =
-            LocalTempResource::new(LocalTempNative::File(file), disk, handle, cleanup_permit);
+        let resource = LocalTempResource::new(LocalTempNative::File(file), disk, handle, cleanup_permit);
         let id_slot = Arc::clone(&resource.id);
         let cleanup = LocalCleanup::new(task_executor.cleanup_executor());
         match reservation.commit_with(resource, cleanup) {
             Ok(reference) => {
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                Ok(LocalTempFileAccess {
-                    resource: reference,
-                })
+                Ok(LocalTempFileAccess { resource: reference })
             }
             Err(error) => {
                 let (reason, owner, cleanup, reservation) = error.into_parts();
@@ -343,10 +334,7 @@ pub(crate) fn submit_temp_file_with_disk(
                 let mut id = id_slot.lock().unwrap_or_else(|e| e.into_inner());
                 let resource_id = reservation.retain_with_for_cleanup(owner, cleanup);
                 *id = Some(resource_id);
-                Err(LocalCreateFailure::Retained {
-                    reason,
-                    resource_id,
-                })
+                Err(LocalCreateFailure::Retained { reason, resource_id })
             }
         }
     });
@@ -381,14 +369,11 @@ pub fn submit_temp_directory(
     manager: &qubit_operation::AsyncOperationManager,
     options: OperationOptions,
     temp_options: crate::options::LocalTempDirectoryOptions,
-) -> Result<LocalTempCreateOperation, LocalTempSubmitError<crate::options::LocalTempDirectoryOptions>>
-{
+) -> Result<LocalTempCreateOperation, LocalTempSubmitError<crate::options::LocalTempDirectoryOptions>> {
     let rejected_request = temp_options.clone();
     let task_executor = executor.clone();
     let result = manager.try_submit(options, move |scope| async move {
-        let reservation = scope
-            .reserve_resource()
-            .map_err(LocalCreateFailure::Reservation)?;
+        let reservation = scope.reserve_resource().map_err(LocalCreateFailure::Reservation)?;
         let Some(handle) = task_executor.reserve_handle() else {
             return Err(LocalCreateFailure::Capacity);
         };
@@ -404,17 +389,14 @@ pub fn submit_temp_directory(
         let fs = filesystem.clone();
         if task_executor
             .enqueue_task(move || {
-                let result = create_temp_caught(
-                    crate::error::LocalFileOperation::CreateTempDirectory,
-                    || {
-                        #[cfg(test)]
-                        create_fault_tests::panic_if_armed(
-                            temp_options.parent(),
-                            crate::error::LocalFileOperation::CreateTempDirectory,
-                        );
-                        fs.create_temp_directory_with_options(&temp_options)
-                    },
-                );
+                let result = create_temp_caught(crate::error::LocalFileOperation::CreateTempDirectory, || {
+                    #[cfg(test)]
+                    create_fault_tests::panic_if_armed(
+                        temp_options.parent(),
+                        crate::error::LocalFileOperation::CreateTempDirectory,
+                    );
+                    fs.create_temp_directory_with_options(&temp_options)
+                });
                 let _ = tx.send(result);
             })
             .is_err()
@@ -439,20 +421,13 @@ pub fn submit_temp_directory(
                 return Err(LocalCreateFailure::Local(primary));
             }
         };
-        let resource = LocalTempResource::new(
-            LocalTempNative::Directory(directory),
-            disk,
-            handle,
-            cleanup_permit,
-        );
+        let resource = LocalTempResource::new(LocalTempNative::Directory(directory), disk, handle, cleanup_permit);
         let id_slot = Arc::clone(&resource.id);
         let cleanup = LocalCleanup::new(task_executor.cleanup_executor());
         match reservation.commit_with(resource, cleanup) {
             Ok(reference) => {
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                Ok(LocalTempFileAccess {
-                    resource: reference,
-                })
+                Ok(LocalTempFileAccess { resource: reference })
             }
             Err(error) => {
                 let (reason, owner, cleanup, reservation) = error.into_parts();
@@ -460,10 +435,7 @@ pub fn submit_temp_directory(
                 let mut id = id_slot.lock().unwrap_or_else(|e| e.into_inner());
                 let resource_id = reservation.retain_with_for_cleanup(owner, cleanup);
                 *id = Some(resource_id);
-                Err(LocalCreateFailure::Retained {
-                    reason,
-                    resource_id,
-                })
+                Err(LocalCreateFailure::Retained { reason, resource_id })
             }
         }
     });
@@ -499,12 +471,7 @@ fn retain_partial(
     handle: super::internal::permits::Permit,
     cleanup_permit: super::internal::permits::Permit,
 ) -> LocalCreateFailure {
-    let owner = LocalTempResource::new(
-        LocalTempNative::Recovery(recovery),
-        disk,
-        handle,
-        cleanup_permit,
-    );
+    let owner = LocalTempResource::new(LocalTempNative::Recovery(recovery), disk, handle, cleanup_permit);
     let id_slot = Arc::clone(&owner.id);
     let cleanup = LocalCleanup::new(executor);
     match reservation.commit_with(owner, cleanup) {
@@ -527,7 +494,6 @@ fn retain_partial(
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::pin::Pin;
     use std::sync::Arc;
@@ -538,6 +504,7 @@ mod tests {
     use std::task::RawWakerVTable;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
     use qubit_operation::OperationOptions;
@@ -605,8 +572,7 @@ mod tests {
         std::panic::panic_any(());
     }
 
-    static PANIC_CLONE_VTABLE: RawWakerVTable =
-        RawWakerVTable::new(panic_on_clone, no_op, no_op, no_op);
+    static PANIC_CLONE_VTABLE: RawWakerVTable = RawWakerVTable::new(panic_on_clone, no_op, no_op, no_op);
     static PANIC_WAKE_VTABLE: RawWakerVTable = RawWakerVTable::new(
         |data| RawWaker::new(data, &PANIC_WAKE_VTABLE),
         panic_on_wake,
@@ -640,15 +606,8 @@ mod tests {
             Poll::Ready(9)
         ));
 
-        assert!(
-            std::panic::catch_unwind(|| super::safe_wake(raw_waker(&PANIC_WAKE_VTABLE))).is_ok()
-        );
-        assert!(
-            std::panic::catch_unwind(|| super::safe_drop_waker(Some(raw_waker(
-                &PANIC_DROP_VTABLE
-            ))))
-            .is_ok()
-        );
+        assert!(std::panic::catch_unwind(|| super::safe_wake(raw_waker(&PANIC_WAKE_VTABLE))).is_ok());
+        assert!(std::panic::catch_unwind(|| super::safe_drop_waker(Some(raw_waker(&PANIC_DROP_VTABLE)))).is_ok());
     }
 
     #[test]
@@ -663,21 +622,17 @@ mod tests {
 
     #[test]
     fn test_accepted_temp_creation_panic_returns_operation_scoped_local_error() {
-        let file_error = super::create_temp_caught::<()>(
-            crate::error::LocalFileOperation::CreateTempFile,
-            || std::panic::panic_any(PanicOnPayloadDrop),
-        )
+        let file_error = super::create_temp_caught::<()>(crate::error::LocalFileOperation::CreateTempFile, || {
+            std::panic::panic_any(PanicOnPayloadDrop)
+        })
         .expect_err("worker panic becomes a typed creation failure");
-        assert_eq!(
-            file_error.operation(),
-            crate::error::LocalFileOperation::CreateTempFile
-        );
+        assert_eq!(file_error.operation(), crate::error::LocalFileOperation::CreateTempFile);
 
-        let directory_error = super::create_temp_caught::<()>(
-            crate::error::LocalFileOperation::CreateTempDirectory,
-            || std::panic::panic_any(PanicOnPayloadDrop),
-        )
-        .expect_err("worker panic becomes a typed creation failure");
+        let directory_error =
+            super::create_temp_caught::<()>(crate::error::LocalFileOperation::CreateTempDirectory, || {
+                std::panic::panic_any(PanicOnPayloadDrop)
+            })
+            .expect_err("worker panic becomes a typed creation failure");
         assert_eq!(
             directory_error.operation(),
             crate::error::LocalFileOperation::CreateTempDirectory
@@ -699,10 +654,7 @@ mod tests {
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let async_manager = manager.as_async();
 
-        super::create_fault_tests::arm(
-            parent.path(),
-            crate::error::LocalFileOperation::CreateTempFile,
-        );
+        super::create_fault_tests::arm(parent.path(), crate::error::LocalFileOperation::CreateTempFile);
         let mut file_failure = super::submit_temp_file(
             filesystem.clone(),
             executor.clone(),
@@ -713,10 +665,7 @@ mod tests {
         .expect("file request accepted");
         match block_on(file_failure.wait_outcome()).expect("file completion") {
             OperationOutcome::Failed(LocalCreateFailure::Local(error)) => {
-                assert_eq!(
-                    error.operation(),
-                    crate::error::LocalFileOperation::CreateTempFile
-                )
+                assert_eq!(error.operation(), crate::error::LocalFileOperation::CreateTempFile)
             }
             _ => panic!("expected operation-scoped file creation error"),
         }
@@ -738,8 +687,7 @@ mod tests {
             LocalTempFileOptions::new().with_parent(parent.path()),
         )
         .expect("file retry accepted after panic completion");
-        let file_access = match block_on(file_retry.wait_outcome()).expect("file retry completion")
-        {
+        let file_access = match block_on(file_retry.wait_outcome()).expect("file retry completion") {
             OperationOutcome::Succeeded(access) => access,
             _ => panic!("expected file retry success"),
         };
@@ -747,10 +695,7 @@ mod tests {
         assert_eq!(block_on(file_retry.wait_settlement()).recovery_count, 0);
         assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
 
-        super::create_fault_tests::arm(
-            parent.path(),
-            crate::error::LocalFileOperation::CreateTempDirectory,
-        );
+        super::create_fault_tests::arm(parent.path(), crate::error::LocalFileOperation::CreateTempDirectory);
         let mut directory_failure = super::submit_temp_directory(
             filesystem.clone(),
             executor.clone(),
@@ -761,10 +706,7 @@ mod tests {
         .expect("directory request accepted");
         match block_on(directory_failure.wait_outcome()).expect("directory completion") {
             OperationOutcome::Failed(LocalCreateFailure::Local(error)) => {
-                assert_eq!(
-                    error.operation(),
-                    crate::error::LocalFileOperation::CreateTempDirectory
-                )
+                assert_eq!(error.operation(), crate::error::LocalFileOperation::CreateTempDirectory)
             }
             _ => panic!("expected operation-scoped directory creation error"),
         }
@@ -785,16 +727,12 @@ mod tests {
             LocalTempDirectoryOptions::new().with_parent(parent.path()),
         )
         .expect("directory retry accepted after panic completion");
-        let directory_access =
-            match block_on(directory_retry.wait_outcome()).expect("directory retry completion") {
-                OperationOutcome::Succeeded(access) => access,
-                _ => panic!("expected directory retry success"),
-            };
+        let directory_access = match block_on(directory_retry.wait_outcome()).expect("directory retry completion") {
+            OperationOutcome::Succeeded(access) => access,
+            _ => panic!("expected directory retry success"),
+        };
         drop(directory_access);
-        assert_eq!(
-            block_on(directory_retry.wait_settlement()).recovery_count,
-            0
-        );
+        assert_eq!(block_on(directory_retry.wait_settlement()).recovery_count, 0);
         assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
     }
     use crate::LocalFileOperation;
@@ -810,20 +748,15 @@ mod tests {
     fn test_cloning_access_keeps_the_same_registered_resource_until_last_clone_drops() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(
-            manager.clone(),
-            super::super::LocalExecutionConfig::default(),
-        )
-        .expect("local executor");
+        let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
+            .expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let parent_path = parent.path().to_path_buf();
         let completion = manager
             .run_and_settle(qubit_operation::OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
                 let file = filesystem
-                    .create_temp_file_with_options(
-                        &LocalTempFileOptions::new().with_parent(&parent_path),
-                    )
+                    .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&parent_path))
                     .expect("temporary file");
                 let owner = LocalTempResource::new(
                     LocalTempNative::File(file),
@@ -836,13 +769,10 @@ mod tests {
                     .commit_with(owner, LocalCleanup::new(executor.cleanup_executor()))
                     .expect("managed temp resource");
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                let original = LocalTempFileAccess {
-                    resource: reference,
-                };
+                let original = LocalTempFileAccess { resource: reference };
                 #[cfg(panic = "unwind")]
                 crate::operation::poison_test_mutex(&original.resource._disk);
-                original
-                    .retain_disk_permit(executor.reserve_disk(1).expect("additional disk permit"));
+                original.retain_disk_permit(executor.reserve_disk(1).expect("additional disk permit"));
                 let clone = original.clone_access();
                 assert_eq!(original.resource_id(), clone.resource_id());
 
@@ -860,8 +790,7 @@ mod tests {
     fn test_async_temp_file_and_directory_submission_create_managed_resources() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("local executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let async_manager = manager.as_async();
 
@@ -892,11 +821,10 @@ mod tests {
             LocalTempDirectoryOptions::new().with_parent(parent.path()),
         )
         .expect("directory request accepted");
-        let directory_access =
-            match block_on(directory_operation.wait_outcome()).expect("directory outcome") {
-                OperationOutcome::Succeeded(access) => access,
-                _ => panic!("expected temporary directory creation"),
-            };
+        let directory_access = match block_on(directory_operation.wait_outcome()).expect("directory outcome") {
+            OperationOutcome::Succeeded(access) => access,
+            _ => panic!("expected temporary directory creation"),
+        };
         assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 1);
         drop(directory_access);
         let directory_settlement = block_on(directory_operation.wait_settlement());
@@ -944,8 +872,7 @@ mod tests {
             crate::options::LocalTempDirectoryOptions::new().with_parent(parent.path()),
         )
         .expect("external manager view still admits directory creation");
-        let directory_access = match block_on(directory.wait_outcome()).expect("directory outcome")
-        {
+        let directory_access = match block_on(directory.wait_outcome()).expect("directory outcome") {
             OperationOutcome::Succeeded(access) => access,
             _ => panic!("expected temporary directory creation"),
         };
@@ -960,8 +887,7 @@ mod tests {
     fn test_panicking_managed_native_command_reports_failure_and_cleanup_completes() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let mut operation = super::submit_temp_file(
             LocalFileSystem::host().expect("filesystem"),
             executor.clone(),
@@ -978,9 +904,7 @@ mod tests {
         #[cfg(panic = "unwind")]
         crate::operation::poison_test_mutex(&access.resource.native);
         let command = access
-            .enqueue_native_command(&executor, |_| -> () {
-                std::panic::panic_any(PanicOnPayloadDrop)
-            })
+            .enqueue_native_command(&executor, |_| -> () { std::panic::panic_any(PanicOnPayloadDrop) })
             .expect("command queued");
         assert_eq!(block_on(command), Err(LocalTempCommandError::Panicked));
         assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 1);
@@ -1001,8 +925,7 @@ mod tests {
     fn test_resource_command_serializes_access_and_contains_panics() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let mut operation = super::submit_temp_file(
             LocalFileSystem::host().expect("filesystem"),
             executor.clone(),
@@ -1046,8 +969,7 @@ mod tests {
         let parent = tempfile::tempdir().expect("temp parent");
         let parent_path = parent.path().to_path_buf();
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let completion = manager
             .run_and_settle(qubit_operation::OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
@@ -1057,9 +979,7 @@ mod tests {
                     LocalTempNative::File(
                         LocalFileSystem::host()
                             .expect("filesystem")
-                            .create_temp_file_with_options(
-                                &LocalTempFileOptions::new().with_parent(&parent_path),
-                            )
+                            .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&parent_path))
                             .expect("temporary file"),
                     ),
                     executor.reserve_disk(1).expect("disk permit"),
@@ -1075,17 +995,9 @@ mod tests {
                 #[cfg(panic = "unwind")]
                 crate::operation::poison_test_mutex(&reference.native);
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                reference
-                    .native
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take();
-                let command = super::enqueue_resource_command(&executor, reference, |_| ())
-                    .expect("command queued");
-                assert_eq!(
-                    block_on(command),
-                    Err(LocalTempCommandError::ResourceUnavailable)
-                );
+                reference.native.lock().unwrap_or_else(|e| e.into_inner()).take();
+                let command = super::enqueue_resource_command(&executor, reference, |_| ()).expect("command queued");
+                assert_eq!(block_on(command), Err(LocalTempCommandError::ResourceUnavailable));
                 Ok::<(), ()>(())
             })
             .expect("operation completed");
@@ -1098,8 +1010,7 @@ mod tests {
         let parent = tempfile::tempdir().expect("temp parent");
         let missing_parent = parent.path().join("missing");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("local executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let async_manager = manager.as_async();
 
@@ -1205,20 +1116,15 @@ mod tests {
     fn test_normal_transition_rearms_the_returned_file_owner() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(
-            manager.clone(),
-            super::super::LocalExecutionConfig::default(),
-        )
-        .expect("local executor");
+        let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
+            .expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let parent_path = parent.path().to_path_buf();
         let completion = manager
             .run_and_settle(qubit_operation::OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
                 let file = filesystem
-                    .create_temp_file_with_options(
-                        &LocalTempFileOptions::new().with_parent(&parent_path),
-                    )
+                    .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&parent_path))
                     .expect("temporary file");
                 let owner = LocalTempResource::new(
                     LocalTempNative::File(file),
@@ -1231,19 +1137,13 @@ mod tests {
                     .commit_with(owner, LocalCleanup::new(executor.cleanup_executor()))
                     .expect("managed temp resource");
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                let access = LocalTempFileAccess {
-                    resource: reference,
-                };
+                let access = LocalTempFileAccess { resource: reference };
                 #[cfg(panic = "unwind")]
                 crate::operation::poison_test_mutex(&access.resource.native);
                 let receiver = access
-                    .enqueue_native_transition(&executor, |owner| {
-                        Ok::<_, (LocalTempNative, ())>((Some(owner), ()))
-                    })
+                    .enqueue_native_transition(&executor, |owner| Ok::<_, (LocalTempNative, ())>((Some(owner), ())))
                     .expect("command queued");
-                block_on(receiver)
-                    .expect("command result")
-                    .expect("transition result");
+                block_on(receiver).expect("command result").expect("transition result");
                 let owner = access
                     .resource
                     .native
@@ -1265,11 +1165,8 @@ mod tests {
     fn test_sealed_access_returns_unsupported_without_consuming_its_owner() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(
-            manager.clone(),
-            super::super::LocalExecutionConfig::default(),
-        )
-        .expect("local executor");
+        let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
+            .expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let parent_path = parent.path().to_path_buf();
         let invoked = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
@@ -1277,9 +1174,7 @@ mod tests {
             .run_and_settle(qubit_operation::OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
                 let file = filesystem
-                    .create_temp_file_with_options(
-                        &LocalTempFileOptions::new().with_parent(&parent_path),
-                    )
+                    .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&parent_path))
                     .expect("temporary file");
                 let sealed = file
                     .seal_with_options(&crate::options::LocalSealOptions::new())
@@ -1295,9 +1190,7 @@ mod tests {
                     .commit_with(owner, LocalCleanup::new(executor.cleanup_executor()))
                     .expect("managed temp resource");
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                let access = LocalTempFileAccess {
-                    resource: reference,
-                };
+                let access = LocalTempFileAccess { resource: reference };
                 let resource_id = access.resource_id();
                 for _ in 0..3 {
                     let invoked = Arc::clone(&invoked);
@@ -1314,9 +1207,7 @@ mod tests {
                                     LocalFileOperation::PersistTemp,
                                 );
                                 match owner {
-                                    LocalTempNative::Sealed(sealed) => {
-                                        Err((LocalTempNative::Sealed(sealed), cause))
-                                    }
+                                    LocalTempNative::Sealed(sealed) => Err((LocalTempNative::Sealed(sealed), cause)),
                                     owner => Err((owner, cause)),
                                 }
                             },
@@ -1340,23 +1231,15 @@ mod tests {
         assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
     }
 
-    fn assert_panicked_transition_cleans_anchor(
-        filesystem: LocalFileSystem,
-        parent_path: std::path::PathBuf,
-    ) {
+    fn assert_panicked_transition_cleans_anchor(filesystem: LocalFileSystem, parent_path: std::path::PathBuf) {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(
-            manager.clone(),
-            super::super::LocalExecutionConfig::default(),
-        )
-        .expect("local executor");
+        let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
+            .expect("local executor");
         let completion = manager
             .run_and_settle(qubit_operation::OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
                 let file = filesystem
-                    .create_temp_file_with_options(
-                        &LocalTempFileOptions::new().with_parent(&parent_path),
-                    )
+                    .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&parent_path))
                     .expect("temporary file");
                 let owner = LocalTempResource::new(
                     LocalTempNative::File(file),
@@ -1369,32 +1252,22 @@ mod tests {
                     .commit_with(owner, LocalCleanup::new(executor.cleanup_executor()))
                     .expect("managed temp resource");
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                let access = LocalTempFileAccess {
-                    resource: reference,
-                };
-                let payload_drop_saw_unlocked_owner =
-                    Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
+                let access = LocalTempFileAccess { resource: reference };
+                let payload_drop_saw_unlocked_owner = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
                 let resource_for_payload = access.clone_resource_ref();
                 let payload_drop_result = Arc::clone(&payload_drop_saw_unlocked_owner);
-                let receiver =
-                    access
-                        .enqueue_native_transition(
-                            &executor,
-                            move |_owner| -> Result<
-                                (Option<LocalTempNative>, ()),
-                                (LocalTempNative, ()),
-                            > {
-                                std::panic::panic_any(TransitionPanicPayload {
-                                    resource: resource_for_payload,
-                                    dropped_unlocked: payload_drop_result,
-                                })
-                            },
-                        )
-                        .expect("command queued");
-                assert!(matches!(
-                    block_on(receiver),
-                    Err(LocalTempCommandError::Panicked)
-                ));
+                let receiver = access
+                    .enqueue_native_transition(
+                        &executor,
+                        move |_owner| -> Result<(Option<LocalTempNative>, ()), (LocalTempNative, ())> {
+                            std::panic::panic_any(TransitionPanicPayload {
+                                resource: resource_for_payload,
+                                dropped_unlocked: payload_drop_result,
+                            })
+                        },
+                    )
+                    .expect("command queued");
+                assert!(matches!(block_on(receiver), Err(LocalTempCommandError::Panicked)));
                 assert!(payload_drop_saw_unlocked_owner.load_seq_cst());
                 let retry_receiver = access
                     .enqueue_native_transition(
@@ -1410,19 +1283,15 @@ mod tests {
                 ));
                 #[cfg(feature = "test-support")]
                 {
-                    let _fault =
-                        crate::test_support::install_test_fault("temp-file-sandbox-remove")
-                            .expect("first sandbox cleanup should fail");
+                    let _fault = crate::test_support::install_test_fault("temp-file-sandbox-remove")
+                        .expect("first sandbox cleanup should fail");
                     let mut native = access.resource.native.lock().expect("native lock");
-                    let Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::File(anchor))) =
-                        native.as_mut()
+                    let Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::File(anchor))) = native.as_mut()
                     else {
                         panic!("a panicked transition should retain its cleanup anchor");
                     };
                     assert!(anchor.cleanup().is_err());
-                    anchor
-                        .cleanup()
-                        .expect("retained anchor should retry cleanup");
+                    anchor.cleanup().expect("retained anchor should retry cleanup");
                     assert_eq!(anchor.source_state(), LocalTempSourceState::Released);
                 }
                 drop(access);
@@ -1458,18 +1327,13 @@ mod tests {
         parent_path: std::path::PathBuf,
     ) {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(
-            manager.clone(),
-            super::super::LocalExecutionConfig::default(),
-        )
-        .expect("local executor");
+        let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
+            .expect("local executor");
         let completion = manager
             .run_and_settle(qubit_operation::OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
                 let directory = filesystem
-                    .create_temp_directory_with_options(
-                        &LocalTempDirectoryOptions::new().with_parent(&parent_path),
-                    )
+                    .create_temp_directory_with_options(&LocalTempDirectoryOptions::new().with_parent(&parent_path))
                     .expect("temporary directory");
                 let owner = LocalTempResource::new(
                     LocalTempNative::Directory(directory),
@@ -1482,9 +1346,7 @@ mod tests {
                     .commit_with(owner, LocalCleanup::new(executor.cleanup_executor()))
                     .expect("managed temp resource");
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                let access = LocalTempFileAccess {
-                    resource: reference,
-                };
+                let access = LocalTempFileAccess { resource: reference };
                 let receiver = access
                     .enqueue_native_transition(
                         &executor,
@@ -1493,10 +1355,7 @@ mod tests {
                         },
                     )
                     .expect("directory transition queued");
-                assert!(matches!(
-                    block_on(receiver),
-                    Err(LocalTempCommandError::Panicked)
-                ));
+                assert!(matches!(block_on(receiver), Err(LocalTempCommandError::Panicked)));
                 let retry_receiver = access
                     .enqueue_native_transition(
                         &executor,
@@ -1511,20 +1370,15 @@ mod tests {
                 ));
                 #[cfg(feature = "test-support")]
                 {
-                    let _fault =
-                        crate::test_support::install_test_fault("temp-directory-sandbox-remove")
-                            .expect("first directory sandbox cleanup should fail");
+                    let _fault = crate::test_support::install_test_fault("temp-directory-sandbox-remove")
+                        .expect("first directory sandbox cleanup should fail");
                     let mut native = access.resource.native.lock().expect("native lock");
-                    let Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::Directory(
-                        anchor,
-                    ))) = native.as_mut()
+                    let Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::Directory(anchor))) = native.as_mut()
                     else {
                         panic!("a panicked directory transition should retain its anchor");
                     };
                     assert!(anchor.cleanup().is_err());
-                    anchor
-                        .cleanup()
-                        .expect("directory anchor should retry cleanup");
+                    anchor.cleanup().expect("directory anchor should retry cleanup");
                     assert_eq!(anchor.source_state(), LocalTempSourceState::Released);
                 }
                 drop(access);
@@ -1558,18 +1412,13 @@ mod tests {
         target: Option<std::path::PathBuf>,
     ) -> std::path::PathBuf {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(
-            manager.clone(),
-            super::super::LocalExecutionConfig::default(),
-        )
-        .expect("local executor");
+        let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
+            .expect("local executor");
         let completion = manager
             .run_and_settle(qubit_operation::OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
                 let directory = filesystem
-                    .create_temp_directory_with_options(
-                        &LocalTempDirectoryOptions::new().with_parent(&parent_path),
-                    )
+                    .create_temp_directory_with_options(&LocalTempDirectoryOptions::new().with_parent(&parent_path))
                     .expect("temporary directory");
                 let owner = LocalTempResource::new(
                     LocalTempNative::Directory(directory),
@@ -1582,9 +1431,7 @@ mod tests {
                     .commit_with(owner, LocalCleanup::new(executor.cleanup_executor()))
                     .expect("managed temp resource");
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                let access = LocalTempFileAccess {
-                    resource: reference,
-                };
+                let access = LocalTempFileAccess { resource: reference };
                 let receiver = access
                     .enqueue_native_transition(&executor, move |native| {
                         let LocalTempNative::Directory(directory) = native else {
@@ -1659,18 +1506,8 @@ mod tests {
         let rooted_keep_relative = rooted_keep_path
             .strip_prefix(std::path::Path::new("/"))
             .expect("Rooted Keep result should be virtual absolute");
-        assert!(
-            rooted_keep_parent
-                .path()
-                .join(rooted_keep_relative)
-                .is_dir()
-        );
-        assert_eq!(
-            std::fs::read_dir(rooted_keep_parent.path())
-                .unwrap()
-                .count(),
-            1
-        );
+        assert!(rooted_keep_parent.path().join(rooted_keep_relative).is_dir());
+        assert_eq!(std::fs::read_dir(rooted_keep_parent.path()).unwrap().count(), 1);
 
         let rooted_persist_parent = tempfile::tempdir().expect("Rooted Persist parent");
         let rooted_target = std::path::PathBuf::from("/published");
@@ -1681,32 +1518,22 @@ mod tests {
         );
         assert_eq!(rooted_persist_path, std::path::PathBuf::from("/published"));
         assert!(rooted_persist_parent.path().join("published").is_dir());
-        assert_eq!(
-            std::fs::read_dir(rooted_persist_parent.path())
-                .unwrap()
-                .count(),
-            1
-        );
+        assert_eq!(std::fs::read_dir(rooted_persist_parent.path()).unwrap().count(), 1);
     }
 
     #[test]
     fn test_normal_directory_transition_rearms_the_returned_owner() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(
-            manager.clone(),
-            super::super::LocalExecutionConfig::default(),
-        )
-        .expect("local executor");
+        let executor = LocalIoExecutor::new(manager.clone(), super::super::LocalExecutionConfig::default())
+            .expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let parent_path = parent.path().to_path_buf();
         let completion = manager
             .run_and_settle(qubit_operation::OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
                 let directory = filesystem
-                    .create_temp_directory_with_options(
-                        &LocalTempDirectoryOptions::new().with_parent(&parent_path),
-                    )
+                    .create_temp_directory_with_options(&LocalTempDirectoryOptions::new().with_parent(&parent_path))
                     .expect("temporary directory");
                 let owner = LocalTempResource::new(
                     LocalTempNative::Directory(directory),
@@ -1719,17 +1546,11 @@ mod tests {
                     .commit_with(owner, LocalCleanup::new(executor.cleanup_executor()))
                     .expect("managed temp resource");
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
-                let access = LocalTempFileAccess {
-                    resource: reference,
-                };
+                let access = LocalTempFileAccess { resource: reference };
                 let receiver = access
-                    .enqueue_native_transition(&executor, |owner| {
-                        Ok::<_, (LocalTempNative, ())>((Some(owner), ()))
-                    })
+                    .enqueue_native_transition(&executor, |owner| Ok::<_, (LocalTempNative, ())>((Some(owner), ())))
                     .expect("directory transition queued");
-                block_on(receiver)
-                    .expect("command result")
-                    .expect("transition result");
+                block_on(receiver).expect("command result").expect("transition result");
                 let owner = access
                     .resource
                     .native
@@ -1754,9 +1575,7 @@ mod tests {
         let target = tempfile::tempdir().expect("symlink target");
         let mut directory = LocalFileSystem::host()
             .expect("filesystem")
-            .create_temp_directory_with_options(
-                &LocalTempDirectoryOptions::new().with_parent(parent.path()),
-            )
+            .create_temp_directory_with_options(&LocalTempDirectoryOptions::new().with_parent(parent.path()))
             .expect("temporary directory");
         let path = directory.path().to_path_buf();
         let mut anchor = directory.cleanup_anchor();
@@ -1767,12 +1586,7 @@ mod tests {
         std::fs::rename(&path, &moved).expect("move original directory");
         std::os::unix::fs::symlink(target.path(), &path).expect("install symlink replacement");
         assert!(anchor.cleanup().is_err());
-        assert!(
-            std::fs::symlink_metadata(&path)
-                .unwrap()
-                .file_type()
-                .is_symlink()
-        );
+        assert!(std::fs::symlink_metadata(&path).unwrap().file_type().is_symlink());
         assert!(target.path().is_dir());
         assert!(moved.is_dir());
     }
@@ -1786,12 +1600,10 @@ mod tests {
         file.disarm_cleanup_on_drop();
         drop(file);
 
-        let _fault = crate::test_support::install_test_fault("temp-file-sandbox-remove")
-            .expect("sandbox cleanup fault");
+        let _fault =
+            crate::test_support::install_test_fault("temp-file-sandbox-remove").expect("sandbox cleanup fault");
         assert!(anchor.cleanup().is_err());
-        anchor
-            .cleanup()
-            .expect("anchor should retry sandbox cleanup");
+        anchor.cleanup().expect("anchor should retry sandbox cleanup");
     }
 
     #[cfg(feature = "test-support")]
@@ -1843,13 +1655,9 @@ mod tests {
             .run_and_settle(qubit_operation::OperationOptions::default(), {
                 let id = Arc::clone(&id);
                 move |scope| {
-                    let reservation = scope
-                        .reserve_resource()
-                        .expect("reservation before native creation");
+                    let reservation = scope.reserve_resource().expect("reservation before native creation");
                     let file = filesystem
-                        .create_temp_file_with_options(
-                            &LocalTempFileOptions::new().with_parent(&parent_path),
-                        )
+                        .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&parent_path))
                         .expect("construct partial native owner");
                     let recovery = crate::LocalTempRecovery::from_file(file);
                     let handle = executor.reserve_handle().expect("handle permit");
@@ -1884,12 +1692,7 @@ mod tests {
             .expect("operation completion");
         assert!(id.lock().expect("id lock").is_some());
         assert_eq!(completion.settlement.recovery_count, 0);
-        assert_eq!(
-            std::fs::read_dir(parent.path())
-                .expect("read parent")
-                .count(),
-            0
-        );
+        assert_eq!(std::fs::read_dir(parent.path()).expect("read parent").count(), 0);
     }
 
     #[test]
@@ -1911,13 +1714,9 @@ mod tests {
             .run_and_settle(qubit_operation::OperationOptions::default(), {
                 let id = Arc::clone(&id);
                 move |scope| {
-                    let reservation = scope
-                        .reserve_resource()
-                        .expect("reservation before native creation");
+                    let reservation = scope.reserve_resource().expect("reservation before native creation");
                     let file = filesystem
-                        .create_temp_file_with_options(
-                            &LocalTempFileOptions::new().with_parent(&parent_path),
-                        )
+                        .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&parent_path))
                         .expect("construct partial native owner");
                     let recovery = crate::LocalTempRecovery::from_file(file);
                     let handle = executor.reserve_handle().expect("handle permit");
@@ -1951,12 +1750,7 @@ mod tests {
             .expect("operation completion");
         assert!(id.lock().expect("id lock").is_some());
         assert_eq!(completion.settlement.recovery_count, 0);
-        assert_eq!(
-            std::fs::read_dir(parent.path())
-                .expect("read parent")
-                .count(),
-            0
-        );
+        assert_eq!(std::fs::read_dir(parent.path()).expect("read parent").count(), 0);
     }
 
     #[test]
@@ -1971,9 +1765,7 @@ mod tests {
             },
         )
         .expect("executor");
-        let occupied = executor
-            .reserve_disk(1)
-            .expect("reserve the only disk byte");
+        let occupied = executor.reserve_disk(1).expect("reserve the only disk byte");
         let filesystem = crate::LocalFileSystem::host().expect("filesystem");
         let async_manager = manager.as_async();
 
@@ -1990,12 +1782,7 @@ mod tests {
             OperationOutcome::Failed(LocalCreateFailure::Capacity)
         ));
         assert_eq!(0, block_on(file.wait_settlement()).recovery_count);
-        assert_eq!(
-            0,
-            std::fs::read_dir(parent.path())
-                .expect("read parent")
-                .count()
-        );
+        assert_eq!(0, std::fs::read_dir(parent.path()).expect("read parent").count());
 
         let mut directory = super::submit_temp_directory(
             filesystem,
@@ -2010,12 +1797,7 @@ mod tests {
             OperationOutcome::Failed(LocalCreateFailure::Capacity)
         ));
         assert_eq!(0, block_on(directory.wait_settlement()).recovery_count);
-        assert_eq!(
-            0,
-            std::fs::read_dir(parent.path())
-                .expect("read parent")
-                .count()
-        );
+        assert_eq!(0, std::fs::read_dir(parent.path()).expect("read parent").count());
         drop(occupied);
     }
 
@@ -2074,9 +1856,6 @@ mod tests {
         assert!(sender.send(42_u8).is_ok());
         let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
         let mut context = Context::from_waker(&waker);
-        assert!(matches!(
-            Pin::new(&mut receiver).poll(&mut context),
-            Poll::Ready(42)
-        ));
+        assert!(matches!(Pin::new(&mut receiver).poll(&mut context), Poll::Ready(42)));
     }
 }

@@ -109,22 +109,13 @@ fn shrink_staged_handle_quota(quota: &Mutex<Permit>, retained_handles: usize) {
 /// # Parameters
 ///
 /// * `state` is the writer failure certainty to map.
-fn writer_failure_facts(
-    state: crate::LocalWriteFailureState,
-) -> (LocalPublicationState, LocalDurabilityState) {
+fn writer_failure_facts(state: crate::LocalWriteFailureState) -> (LocalPublicationState, LocalDurabilityState) {
     match state {
-        crate::LocalWriteFailureState::NotPublished => (
-            LocalPublicationState::NotPublished,
-            LocalDurabilityState::Unknown,
-        ),
-        crate::LocalWriteFailureState::Published => (
-            LocalPublicationState::Published,
-            LocalDurabilityState::Failed,
-        ),
-        crate::LocalWriteFailureState::Indeterminate => (
-            LocalPublicationState::Unknown,
-            LocalDurabilityState::Unknown,
-        ),
+        crate::LocalWriteFailureState::NotPublished => {
+            (LocalPublicationState::NotPublished, LocalDurabilityState::Unknown)
+        }
+        crate::LocalWriteFailureState::Published => (LocalPublicationState::Published, LocalDurabilityState::Failed),
+        crate::LocalWriteFailureState::Indeterminate => (LocalPublicationState::Unknown, LocalDurabilityState::Unknown),
     }
 }
 
@@ -139,10 +130,7 @@ impl AsyncLocalFileSystem {
     /// # Parameters
     ///
     /// * `policy` - Symlink traversal policy stored on the returned facade.
-    pub fn with_symlink_policy(
-        mut self,
-        policy: crate::policy::LocalSymlinkPolicy,
-    ) -> crate::LocalResult<Self> {
+    pub fn with_symlink_policy(mut self, policy: crate::policy::LocalSymlinkPolicy) -> crate::LocalResult<Self> {
         self.filesystem.set_symlink_policy(policy)?;
         Ok(self)
     }
@@ -213,61 +201,49 @@ impl AsyncLocalFileSystem {
                         );
                     }
                     Err(error) => {
-                        return OperationOutcome::Failed(
-                            LocalWriterCommandError::ResourceCapacity(error),
-                        );
+                        return OperationOutcome::Failed(LocalWriterCommandError::ResourceCapacity(error));
                     }
                 };
                 let Some(cleanup_permit) = executor.reserve_cleanup() else {
-                    return OperationOutcome::Failed(LocalWriterCommandError::Open(
-                        LocalFileError::new(
-                            crate::LocalFileErrorKind::ResourceLimit,
-                            crate::LocalFileOperation::OpenWriter,
-                        ),
-                    ));
+                    return OperationOutcome::Failed(LocalWriterCommandError::Open(LocalFileError::new(
+                        crate::LocalFileErrorKind::ResourceLimit,
+                        crate::LocalFileOperation::OpenWriter,
+                    )));
                 };
-                let resource =
-                    LocalManagedAbortResource::new(cleanup_permit, abort_managed_file_writer);
+                let resource = LocalManagedAbortResource::new(cleanup_permit, abort_managed_file_writer);
                 let writer_resource = match reservation.commit_with(
                     resource,
-                    LocalManagedAbortCleanup::<crate::LocalFileWriter>::new(
-                        executor.cleanup_executor(),
-                    ),
+                    LocalManagedAbortCleanup::<crate::LocalFileWriter>::new(executor.cleanup_executor()),
                 ) {
                     Ok(resource) => resource,
                     Err(error) => {
                         let (reason, _resource, _cleanup, _reservation) = error.into_parts();
                         return match reason {
                             qubit_operation::ResourceManageErrorKind::Stopped => {
-                                OperationOutcome::Stopped(
-                                    stop_report(scope).expect("scope stopped before writer open"),
-                                )
+                                OperationOutcome::Stopped(stop_report(scope).expect("scope stopped before writer open"))
                             }
-                            reason => OperationOutcome::Failed(
-                                LocalWriterCommandError::ResourceCommit(reason),
-                            ),
+                            reason => OperationOutcome::Failed(LocalWriterCommandError::ResourceCommit(reason)),
                         };
                     }
                 };
                 let resource_id = writer_resource.id();
                 *lock_publication_state(&writer_resource.id) = Some(resource_id);
-                let writer =
-                    match filesystem.open_writer_with_options(&destination, &request.options) {
-                        Ok(writer) => writer,
-                        Err(error) => {
-                            let created_parent = matches!(
-                                error.effect_state(),
-                                Some(
-                                    crate::error::LocalFileEffectState::PartiallyApplied
-                                        | crate::error::LocalFileEffectState::Applied
-                                )
-                            );
-                            if created_parent {
-                                record_writer_parent_creation(scope, &observer);
-                            }
-                            return OperationOutcome::Failed(LocalWriterCommandError::Open(error));
+                let writer = match filesystem.open_writer_with_options(&destination, &request.options) {
+                    Ok(writer) => writer,
+                    Err(error) => {
+                        let created_parent = matches!(
+                            error.effect_state(),
+                            Some(
+                                crate::error::LocalFileEffectState::PartiallyApplied
+                                    | crate::error::LocalFileEffectState::Applied
+                            )
+                        );
+                        if created_parent {
+                            record_writer_parent_creation(scope, &observer);
                         }
-                    };
+                        return OperationOutcome::Failed(LocalWriterCommandError::Open(error));
+                    }
+                };
                 let created_parent = writer.created_parent();
                 if created_parent {
                     record_writer_parent_creation(scope, &observer);
@@ -364,10 +340,7 @@ impl AsyncLocalFileSystem {
                 }
                 #[cfg(feature = "test-support")]
                 if append_effect_recorded
-                    && crate::local::test_support_enabled_for_path(
-                        "lf7-append-panic-after-write",
-                        &destination,
-                    )
+                    && crate::local::test_support_enabled_for_path("lf7-append-panic-after-write", &destination)
                 {
                     let _ = crate::local::test_fault_error();
                     panic!("injected panic after direct append");
@@ -381,10 +354,7 @@ impl AsyncLocalFileSystem {
                     &destination,
                 );
                 #[cfg(feature = "test-support")]
-                crate::test_support::hit_test_gate_for_authority(
-                    "lf7-writer-before-publish",
-                    test_gate_authority,
-                );
+                crate::test_support::hit_test_gate_for_authority("lf7-writer-before-publish", test_gate_authority);
                 if let Some(stop) = stop_report(scope) {
                     return abort_managed_writer_after_stop(
                         &writer_resource,
@@ -417,11 +387,7 @@ impl AsyncLocalFileSystem {
                             update_writer_effect_observer(
                                 &observer,
                                 0,
-                                if append_mode {
-                                    0
-                                } else {
-                                    outcome.bytes_written()
-                                },
+                                if append_mode { 0 } else { outcome.bytes_written() },
                                 LocalPublicationState::Published,
                                 durability,
                             );
@@ -440,13 +406,9 @@ impl AsyncLocalFileSystem {
                         let (publication, writer_durability) = writer_failure_facts(error.state());
                         if append_effect_recorded && append_mode {
                             let durability = match error.state() {
-                                crate::LocalWriteFailureState::Published => {
-                                    LocalDurabilityState::Failed
-                                }
+                                crate::LocalWriteFailureState::Published => LocalDurabilityState::Failed,
                                 crate::LocalWriteFailureState::NotPublished
-                                | crate::LocalWriteFailureState::Indeterminate => {
-                                    LocalDurabilityState::Unknown
-                                }
+                                | crate::LocalWriteFailureState::Indeterminate => LocalDurabilityState::Unknown,
                             };
                             update_writer_effect_observer(
                                 &observer,
@@ -455,9 +417,7 @@ impl AsyncLocalFileSystem {
                                 LocalPublicationState::Published,
                                 durability,
                             );
-                        } else if parent_effect_recorded
-                            && publication == LocalPublicationState::Published
-                        {
+                        } else if parent_effect_recorded && publication == LocalPublicationState::Published {
                             record_local_effect(
                                 scope,
                                 &observer,
@@ -466,32 +426,12 @@ impl AsyncLocalFileSystem {
                                 publication,
                                 writer_durability,
                             );
-                        } else if parent_effect_recorded
-                            && publication == LocalPublicationState::Unknown
-                        {
-                            record_writer_effect(
-                                scope,
-                                &observer,
-                                0,
-                                publication,
-                                writer_durability,
-                            );
+                        } else if parent_effect_recorded && publication == LocalPublicationState::Unknown {
+                            record_writer_effect(scope, &observer, 0, publication, writer_durability);
                         } else if parent_effect_recorded {
-                            update_writer_effect_observer(
-                                &observer,
-                                0,
-                                0,
-                                publication,
-                                writer_durability,
-                            );
+                            update_writer_effect_observer(&observer, 0, 0, publication, writer_durability);
                         } else if publication != LocalPublicationState::NotPublished {
-                            record_writer_effect(
-                                scope,
-                                &observer,
-                                0,
-                                publication,
-                                writer_durability,
-                            );
+                            record_writer_effect(scope, &observer, 0, publication, writer_durability);
                         }
                         OperationOutcome::Failed(LocalWriterCommandError::Commit(error))
                     }
@@ -586,9 +526,9 @@ impl AsyncLocalFileSystem {
             let exact_bytes = exact_capacity
                 .checked_mul(std::mem::size_of::<crate::directory::LocalTreeEntry>())
                 .and_then(|bytes| {
-                    exact_entries.iter().try_fold(bytes, |total, entry| {
-                        total.checked_add(entry.relative_path_capacity())
-                    })
+                    exact_entries
+                        .iter()
+                        .try_fold(bytes, |total, entry| total.checked_add(entry.relative_path_capacity()))
                 });
             owned_bytes = owned_bytes.and_then(|bytes| bytes.checked_add(exact_bytes?));
         }
@@ -605,10 +545,7 @@ impl AsyncLocalFileSystem {
         let needs_entry_handles = request.publish_options.owner_access_policy().is_some()
             || request.publish_options.access() != crate::policy::LocalTreeFinalAccess::Preserve;
         let extra_handles = if needs_entry_handles {
-            request
-                .files
-                .len()
-                .saturating_add(usize::from(cfg!(windows)))
+            request.files.len().saturating_add(usize::from(cfg!(windows)))
         } else {
             0
         };
@@ -640,10 +577,7 @@ impl AsyncLocalFileSystem {
         let disk_limit = limits
             .max_disk_bytes
             .unwrap_or(self.executor.inner.config.max_disk_bytes);
-        if disk_limit == 0
-            || disk_limit > self.executor.inner.config.max_disk_bytes
-            || disk_bytes > disk_limit
-        {
+        if disk_limit == 0 || disk_limit > self.executor.inner.config.max_disk_bytes || disk_bytes > disk_limit {
             return Err(LocalSubmitError::new(
                 request,
                 super::super::LocalSubmitRejection::CapacityExceeded,
@@ -682,8 +616,7 @@ impl AsyncLocalFileSystem {
                 // Async publication requires direct children. Validate all
                 // paths before opening the destination parent or creating a stage.
                 let invalid_path = request.files.iter().find(|file| {
-                    crate::LocalRelativePath::new(file.path.as_path()).is_err()
-                        || file.path.components().count() != 1
+                    crate::LocalRelativePath::new(file.path.as_path()).is_err() || file.path.components().count() != 1
                 });
                 if let Some(file) = invalid_path {
                     shrink_staged_handle_quota(&handle_quota, 0);
@@ -712,15 +645,12 @@ impl AsyncLocalFileSystem {
                     "lf10-staged-publish-after-admission",
                     authority_identity,
                 );
-                let parent = match filesystem.open_directory_with_options(
-                    &parent_path,
-                    &crate::options::LocalDirectoryOpenOptions::new(),
-                ) {
+                let parent = match filesystem
+                    .open_directory_with_options(&parent_path, &crate::options::LocalDirectoryOpenOptions::new())
+                {
                     Ok(parent) => parent,
                     Err(error) => {
-                        return OperationOutcome::Failed(LocalStagedTreePublishError::Parent(
-                            error,
-                        ));
+                        return OperationOutcome::Failed(LocalStagedTreePublishError::Parent(error));
                     }
                 };
                 let mut request = request;
@@ -729,8 +659,7 @@ impl AsyncLocalFileSystem {
                 let mut stage = match parent.create_staged_directory(&stage_options) {
                     Ok(stage) => stage,
                     Err(mut error) => {
-                        let no_recovery_owner = error.mutation_state()
-                            == crate::LocalTreeMutationState::NotStarted
+                        let no_recovery_owner = error.mutation_state() == crate::LocalTreeMutationState::NotStarted
                             && error.stage_name().is_none()
                             && error.retained_resources().is_empty()
                             && error.cause().temp_recovery().is_none();
@@ -757,52 +686,42 @@ impl AsyncLocalFileSystem {
                     if let Some(stop) = stop_report(scope) {
                         return match stage.cleanup() {
                             Ok(()) => OperationOutcome::Stopped(stop),
-                            Err(error) => {
-                                OperationOutcome::Failed(LocalStagedTreePublishError::Cleanup({
-                                    shrink_staged_handle_quota(&handle_quota, 2);
-                                    LocalStagedTreeReservedError::new(error, reservation.clone())
-                                }))
-                            }
+                            Err(error) => OperationOutcome::Failed(LocalStagedTreePublishError::Cleanup({
+                                shrink_staged_handle_quota(&handle_quota, 2);
+                                LocalStagedTreeReservedError::new(error, reservation.clone())
+                            })),
                         };
                     }
-                    let entry = match crate::directory::LocalTreeEntry::new(
-                        file.path.clone(),
-                        crate::LocalFileKind::File,
-                    ) {
-                        Ok(entry) => entry,
-                        Err(mut cause) => {
-                            let retained = 2_usize.saturating_add(
-                                cause.retain_recovery_handle_quota(handle_quota.clone()),
-                            );
-                            shrink_staged_handle_quota(&handle_quota, retained);
-                            return OperationOutcome::Failed(LocalStagedTreePublishError::Write {
-                                cause,
-                                stage: LocalStagedTreeRecovery::new(stage, reservation.clone()),
-                            });
-                        }
-                    };
+                    let entry =
+                        match crate::directory::LocalTreeEntry::new(file.path.clone(), crate::LocalFileKind::File) {
+                            Ok(entry) => entry,
+                            Err(mut cause) => {
+                                let retained =
+                                    2_usize.saturating_add(cause.retain_recovery_handle_quota(handle_quota.clone()));
+                                shrink_staged_handle_quota(&handle_quota, retained);
+                                return OperationOutcome::Failed(LocalStagedTreePublishError::Write {
+                                    cause,
+                                    stage: LocalStagedTreeRecovery::new(stage, reservation.clone()),
+                                });
+                            }
+                        };
                     let mut input = file.bytes.as_slice();
                     #[cfg(test)]
                     let _native_observation_fault = if request.name == "native-observation-failure"
                         && ASYNC_NATIVE_STAGE_OBSERVATION_FAULT.seq_cst().fetch_clear()
                     {
-                        Some(
-                            crate::tests::native_io_fault_tests::NativeIoFaultGuard::fail_on(
-                                crate::tests::native_io_fault_tests::NativeIoPoint::Observation,
-                                2,
-                            ),
-                        )
+                        Some(crate::tests::native_io_fault_tests::NativeIoFaultGuard::fail_on(
+                            crate::tests::native_io_fault_tests::NativeIoPoint::Observation,
+                            2,
+                        ))
                     } else {
                         None
                     };
-                    let write_result =
-                        stage.write_file_new(&file.path, &mut input, file.bytes.len() as u64);
+                    let write_result = stage.write_file_new(&file.path, &mut input, file.bytes.len() as u64);
                     #[cfg(test)]
                     drop(_native_observation_fault);
                     if let Err(mut cause) = write_result {
-                        let retained = 2_usize.saturating_add(
-                            cause.retain_recovery_handle_quota(handle_quota.clone()),
-                        );
+                        let retained = 2_usize.saturating_add(cause.retain_recovery_handle_quota(handle_quota.clone()));
                         shrink_staged_handle_quota(&handle_quota, retained);
                         if matches!(
                             cause.effect_state(),
@@ -811,17 +730,14 @@ impl AsyncLocalFileSystem {
                                     | crate::error::LocalFileEffectState::Applied
                             )
                         ) {
-                            let bytes = if cause.effect_state()
-                                == Some(crate::error::LocalFileEffectState::Applied)
-                            {
+                            let bytes = if cause.effect_state() == Some(crate::error::LocalFileEffectState::Applied) {
                                 file.bytes.len() as u64
                             } else {
                                 0
                             };
                             record_stage_write(scope, &observer, bytes, EffectFact::Known);
                         } else if cause.effect_state().is_none()
-                            || cause.effect_state()
-                                == Some(crate::error::LocalFileEffectState::Indeterminate)
+                            || cause.effect_state() == Some(crate::error::LocalFileEffectState::Indeterminate)
                         {
                             record_stage_write(scope, &observer, 0, EffectFact::Unknown);
                         }
@@ -830,12 +746,7 @@ impl AsyncLocalFileSystem {
                             stage: LocalStagedTreeRecovery::new(stage, reservation.clone()),
                         });
                     }
-                    record_stage_write(
-                        scope,
-                        &observer,
-                        file.bytes.len() as u64,
-                        EffectFact::Known,
-                    );
+                    record_stage_write(scope, &observer, file.bytes.len() as u64, EffectFact::Known);
                     #[cfg(feature = "test-support")]
                     crate::test_support::hit_test_gate_for_authority(
                         "lf10-staged-publish-after-stage-write",
@@ -843,23 +754,19 @@ impl AsyncLocalFileSystem {
                     );
                     expected.push(entry);
                 }
-                let publish_options =
-                    std::mem::take(&mut request.publish_options).with_generated_entries(expected);
+                let publish_options = std::mem::take(&mut request.publish_options).with_generated_entries(expected);
                 if let Some(stop) = stop_report(scope) {
                     return match stage.cleanup() {
                         Ok(()) => OperationOutcome::Stopped(stop),
-                        Err(error) => {
-                            OperationOutcome::Failed(LocalStagedTreePublishError::Cleanup({
-                                shrink_staged_handle_quota(&handle_quota, 2);
-                                LocalStagedTreeReservedError::new(error, reservation.clone())
-                            }))
-                        }
+                        Err(error) => OperationOutcome::Failed(LocalStagedTreePublishError::Cleanup({
+                            shrink_staged_handle_quota(&handle_quota, 2);
+                            LocalStagedTreeReservedError::new(error, reservation.clone())
+                        })),
                     };
                 }
                 match stage.publish_new(&parent, &request.name, &publish_options) {
                     Ok(outcome) => {
-                        if outcome.publication() == crate::outcome::LocalTreePublication::Published
-                        {
+                        if outcome.publication() == crate::outcome::LocalTreePublication::Published {
                             record_local_effect(
                                 scope,
                                 &observer,
@@ -885,16 +792,14 @@ impl AsyncLocalFileSystem {
                                 LocalPublicationState::Published,
                                 LocalDurabilityState::Failed,
                             ),
-                            crate::outcome::LocalTreePublication::Indeterminate => {
-                                record_local_effect(
-                                    scope,
-                                    &observer,
-                                    0,
-                                    0,
-                                    LocalPublicationState::Unknown,
-                                    LocalDurabilityState::Unknown,
-                                )
-                            }
+                            crate::outcome::LocalTreePublication::Indeterminate => record_local_effect(
+                                scope,
+                                &observer,
+                                0,
+                                0,
+                                LocalPublicationState::Unknown,
+                                LocalDurabilityState::Unknown,
+                            ),
                             _ => {}
                         }
                         let retained_owners = error.retain_handle_quota(handle_quota.clone());
@@ -966,66 +871,53 @@ impl AsyncLocalFileSystem {
                         );
                     }
                     Err(error) => {
-                        return OperationOutcome::Failed(
-                            LocalConditionalWriterCommandError::ResourceCapacity(error),
-                        );
+                        return OperationOutcome::Failed(LocalConditionalWriterCommandError::ResourceCapacity(error));
                     }
                 };
                 let Some(cleanup_permit) = executor.reserve_cleanup() else {
-                    return OperationOutcome::Failed(LocalConditionalWriterCommandError::Open(
-                        LocalFileError::new(
-                            crate::LocalFileErrorKind::ResourceLimit,
-                            crate::LocalFileOperation::OpenWriter,
-                        ),
-                    ));
+                    return OperationOutcome::Failed(LocalConditionalWriterCommandError::Open(LocalFileError::new(
+                        crate::LocalFileErrorKind::ResourceLimit,
+                        crate::LocalFileOperation::OpenWriter,
+                    )));
                 };
-                let resource =
-                    LocalManagedAbortResource::new(cleanup_permit, abort_conditional_writer::<D>);
+                let resource = LocalManagedAbortResource::new(cleanup_permit, abort_conditional_writer::<D>);
                 let writer_resource = match reservation.commit_with(
                     resource,
-                    LocalManagedAbortCleanup::<crate::LocalConditionalWriter<D>>::new(
-                        executor.cleanup_executor(),
-                    ),
+                    LocalManagedAbortCleanup::<crate::LocalConditionalWriter<D>>::new(executor.cleanup_executor()),
                 ) {
                     Ok(resource) => resource,
                     Err(error) => {
                         let (reason, _resource, _cleanup, _reservation) = error.into_parts();
                         return match reason {
                             qubit_operation::ResourceManageErrorKind::Stopped => {
-                                OperationOutcome::Stopped(
-                                    stop_report(scope).expect("scope stopped before writer open"),
-                                )
+                                OperationOutcome::Stopped(stop_report(scope).expect("scope stopped before writer open"))
                             }
-                            reason => OperationOutcome::Failed(
-                                LocalConditionalWriterCommandError::ResourceCommit(reason),
-                            ),
+                            reason => {
+                                OperationOutcome::Failed(LocalConditionalWriterCommandError::ResourceCommit(reason))
+                            }
                         };
                     }
                 };
                 let resource_id = writer_resource.id();
                 *lock_publication_state(&writer_resource.id) = Some(resource_id);
-                let writer = match filesystem.open_conditional_writer::<D>(
-                    &destination,
-                    request.precondition,
-                    &request.options,
-                ) {
-                    Ok(writer) => writer,
-                    Err(error) => {
-                        let created_parent = matches!(
-                            error.effect_state(),
-                            Some(
-                                crate::error::LocalFileEffectState::PartiallyApplied
-                                    | crate::error::LocalFileEffectState::Applied
-                            )
-                        );
-                        if created_parent {
-                            record_writer_parent_creation(scope, &observer);
+                let writer =
+                    match filesystem.open_conditional_writer::<D>(&destination, request.precondition, &request.options)
+                    {
+                        Ok(writer) => writer,
+                        Err(error) => {
+                            let created_parent = matches!(
+                                error.effect_state(),
+                                Some(
+                                    crate::error::LocalFileEffectState::PartiallyApplied
+                                        | crate::error::LocalFileEffectState::Applied
+                                )
+                            );
+                            if created_parent {
+                                record_writer_parent_creation(scope, &observer);
+                            }
+                            return OperationOutcome::Failed(LocalConditionalWriterCommandError::Open(error));
                         }
-                        return OperationOutcome::Failed(LocalConditionalWriterCommandError::Open(
-                            error,
-                        ));
-                    }
-                };
+                    };
                 let parent_effect_recorded = writer.created_parent();
                 if parent_effect_recorded {
                     record_writer_parent_creation(scope, &observer);
@@ -1039,9 +931,7 @@ impl AsyncLocalFileSystem {
                     let write_result = {
                         let mut native = lock_publication_state(&writer_resource.native);
                         Output::write(
-                            native
-                                .as_mut()
-                                .expect("managed conditional writer is available"),
+                            native.as_mut().expect("managed conditional writer is available"),
                             &request.bytes[offset..],
                         )
                     };
@@ -1052,9 +942,10 @@ impl AsyncLocalFileSystem {
                                 crate::LocalFileOperation::Commit,
                             )
                             .with_path(destination.clone());
-                            return OperationOutcome::Failed(
-                                abort_managed_conditional_after_error(&writer_resource, error),
-                            );
+                            return OperationOutcome::Failed(abort_managed_conditional_after_error(
+                                &writer_resource,
+                                error,
+                            ));
                         }
                         Ok(written) => offset += written,
                         Err(source) => {
@@ -1064,19 +955,16 @@ impl AsyncLocalFileSystem {
                                 None,
                                 source,
                             );
-                            return OperationOutcome::Failed(
-                                abort_managed_conditional_after_error(&writer_resource, error),
-                            );
+                            return OperationOutcome::Failed(abort_managed_conditional_after_error(
+                                &writer_resource,
+                                error,
+                            ));
                         }
                     }
                 }
                 let flush_result = {
                     let mut native = lock_publication_state(&writer_resource.native);
-                    Output::flush(
-                        native
-                            .as_mut()
-                            .expect("managed conditional writer is available"),
-                    )
+                    Output::flush(native.as_mut().expect("managed conditional writer is available"))
                 };
                 if let Err(source) = flush_result {
                     let error = LocalFileError::from_io(
@@ -1085,19 +973,13 @@ impl AsyncLocalFileSystem {
                         None,
                         source,
                     );
-                    return OperationOutcome::Failed(abort_managed_conditional_after_error(
-                        &writer_resource,
-                        error,
-                    ));
+                    return OperationOutcome::Failed(abort_managed_conditional_after_error(&writer_resource, error));
                 }
                 if let Some(stop) = stop_report(scope) {
                     return abort_managed_conditional_after_stop(&writer_resource, stop);
                 }
                 #[cfg(feature = "test-support")]
-                crate::test_support::hit_test_gate_for_authority(
-                    "lf7-conditional-before-publish",
-                    test_gate_authority,
-                );
+                crate::test_support::hit_test_gate_for_authority("lf7-conditional-before-publish", test_gate_authority);
                 if let Some(stop) = stop_report(scope) {
                     return abort_managed_conditional_after_stop(&writer_resource, stop);
                 }
@@ -1202,12 +1084,8 @@ impl AsyncLocalFileSystem {
                     qubit_operation::GroupBindingError::WrongManager => {
                         super::super::LocalSubmitRejection::WrongManager
                     }
-                    qubit_operation::GroupBindingError::ScopeEnded => {
-                        super::super::LocalSubmitRejection::ScopeEnded
-                    }
-                    qubit_operation::GroupBindingError::Closed => {
-                        super::super::LocalSubmitRejection::Closed
-                    }
+                    qubit_operation::GroupBindingError::ScopeEnded => super::super::LocalSubmitRejection::ScopeEnded,
+                    qubit_operation::GroupBindingError::Closed => super::super::LocalSubmitRejection::Closed,
                     qubit_operation::GroupBindingError::CapacityExceeded => {
                         super::super::LocalSubmitRejection::CapacityExceeded
                     }
@@ -1228,60 +1106,47 @@ impl AsyncLocalFileSystem {
         let request_owner = Arc::new(Mutex::new(Some(request)));
         let request_for_body = Arc::clone(&request_owner);
         let executor = self.executor.clone();
-        let submit = scoped
-            .as_async()
-            .try_submit(operation, move |scope| async move {
-                let request = lock_publication_state(&request_for_body)
-                    .take()
-                    .expect("accepted local temp command retains its request");
-                if scope.context().stop_reason().is_some() {
-                    return Err(LocalTempLifecycleError::Stopped);
+        let submit = scoped.as_async().try_submit(operation, move |scope| async move {
+            let request = lock_publication_state(&request_for_body)
+                .take()
+                .expect("accepted local temp command retains its request");
+            if scope.context().stop_reason().is_some() {
+                return Err(LocalTempLifecycleError::Stopped);
+            }
+            let lease_access = request.access.clone_access();
+            #[cfg(feature = "test-support")]
+            let gate_resource = request.access.resource_id();
+            let context = scope.context();
+            let unsupported_operation = match request.command {
+                LocalTempLifecycleCommand::Seal { .. } => crate::LocalFileOperation::Commit,
+                LocalTempLifecycleCommand::Keep | LocalTempLifecycleCommand::Persist { .. } => {
+                    crate::LocalFileOperation::PersistTemp
                 }
-                let lease_access = request.access.clone_access();
+            };
+            let command = request.command;
+            let receiver = request.access.enqueue_native_transition(&executor, move |native| {
                 #[cfg(feature = "test-support")]
-                let gate_resource = request.access.resource_id();
-                let context = scope.context();
-                let unsupported_operation = match request.command {
-                    LocalTempLifecycleCommand::Seal { .. } => crate::LocalFileOperation::Commit,
-                    LocalTempLifecycleCommand::Keep | LocalTempLifecycleCommand::Persist { .. } => {
-                        crate::LocalFileOperation::PersistTemp
-                    }
-                };
-                let command = request.command;
-                let receiver = request
-                    .access
-                    .enqueue_native_transition(&executor, move |native| {
-                        #[cfg(feature = "test-support")]
-                        crate::test_support::hit_test_gate_for_resource(
-                            "lf7-temp-before-persist-primitive",
-                            gate_resource,
-                        );
-                        transition_temp_native(native, command, lease_access, context)
-                    });
-                let receiver = match receiver {
-                    Ok(receiver) => receiver,
-                    Err(error) => {
-                        return Err(map_temp_command_error(error, unsupported_operation));
-                    }
-                };
-                match receiver.await {
-                    Err(error) => Err(map_temp_command_error(error, unsupported_operation)),
-                    Ok(Err(error)) => {
-                        record_temp_failure(&scope, &observer_for_task, &error);
-                        Err(error)
-                    }
-                    Ok(Ok((result, publication, durability))) => {
-                        record_writer_effect(
-                            &scope,
-                            &observer_for_task,
-                            0,
-                            publication,
-                            durability,
-                        );
-                        Ok(result)
-                    }
-                }
+                crate::test_support::hit_test_gate_for_resource("lf7-temp-before-persist-primitive", gate_resource);
+                transition_temp_native(native, command, lease_access, context)
             });
+            let receiver = match receiver {
+                Ok(receiver) => receiver,
+                Err(error) => {
+                    return Err(map_temp_command_error(error, unsupported_operation));
+                }
+            };
+            match receiver.await {
+                Err(error) => Err(map_temp_command_error(error, unsupported_operation)),
+                Ok(Err(error)) => {
+                    record_temp_failure(&scope, &observer_for_task, &error);
+                    Err(error)
+                }
+                Ok(Ok((result, publication, durability))) => {
+                    record_writer_effect(&scope, &observer_for_task, 0, publication, durability);
+                    Ok(result)
+                }
+            }
+        });
         match submit {
             Ok(handle) => Ok((handle, returned_access, observer)),
             Err(error) => {
@@ -1290,20 +1155,14 @@ impl AsyncLocalFileSystem {
                     .take()
                     .expect("rejected temp command returns its original request");
                 let rejection = match reason {
-                    qubit_operation::AdmissionError::Closed
-                    | qubit_operation::AdmissionError::ExecutorUnavailable => {
+                    qubit_operation::AdmissionError::Closed | qubit_operation::AdmissionError::ExecutorUnavailable => {
                         super::super::LocalSubmitRejection::Closed
                     }
-                    qubit_operation::AdmissionError::CapacityExceeded
-                    | qubit_operation::AdmissionError::Busy => {
+                    qubit_operation::AdmissionError::CapacityExceeded | qubit_operation::AdmissionError::Busy => {
                         super::super::LocalSubmitRejection::CapacityExceeded
                     }
-                    qubit_operation::AdmissionError::ScopeEnded => {
-                        super::super::LocalSubmitRejection::ScopeEnded
-                    }
-                    qubit_operation::AdmissionError::Stopped => {
-                        super::super::LocalSubmitRejection::Stopped
-                    }
+                    qubit_operation::AdmissionError::ScopeEnded => super::super::LocalSubmitRejection::ScopeEnded,
+                    qubit_operation::AdmissionError::Stopped => super::super::LocalSubmitRejection::Stopped,
                     _ => super::super::LocalSubmitRejection::Closed,
                 };
                 Err(LocalSubmitError::new(request, rejection))
@@ -1353,8 +1212,7 @@ mod relative_host_publish_tests {
     use crate::options::LocalWritePrecondition;
 
     fn filesystem(manager: &OperationManager, root: &std::path::Path) -> AsyncLocalFileSystem {
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         AsyncLocalFileSystem::new(
             crate::LocalFileSystem::host().unwrap(),
             executor,
@@ -1415,40 +1273,26 @@ mod relative_host_publish_tests {
     #[test]
     fn test_staged_publish_quota_shrink_recovers_poisoned_mutex() {
         let pool = Arc::new(crate::operation::internal::permits::PermitPool::new(4));
-        let quota = Arc::new(Mutex::new(
-            pool.try_acquire(4).expect("reserve staged handles"),
-        ));
+        let quota = Arc::new(Mutex::new(pool.try_acquire(4).expect("reserve staged handles")));
         let quota_to_poison = Arc::clone(&quota);
         let poison = std::thread::spawn(move || {
             let _guard = quota_to_poison.lock().expect("quota mutex starts healthy");
             panic!("simulate a worker panic while holding the staged quota");
         });
-        assert!(
-            poison.join().is_err(),
-            "the worker panic poisons the quota mutex"
-        );
+        assert!(poison.join().is_err(), "the worker panic poisons the quota mutex");
         assert_eq!(4, pool.used());
 
         super::shrink_staged_handle_quota(&quota, 1);
-        assert_eq!(
-            1,
-            pool.used(),
-            "only handles retained for recovery stay charged"
-        );
+        assert_eq!(1, pool.used(), "only handles retained for recovery stay charged");
         drop(quota);
-        assert_eq!(
-            0,
-            pool.used(),
-            "dropping the reservation releases its remainder"
-        );
+        assert_eq!(0, pool.used(), "dropping the reservation releases its remainder");
     }
 
     fn create_temp_file_access(
         manager: &OperationManager,
         root: &std::path::Path,
     ) -> (crate::operation::temp::LocalTempFileAccess, LocalIoExecutor) {
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let mut creation = submit_temp_file(
             crate::LocalFileSystem::host().unwrap(),
             executor.clone(),
@@ -1517,10 +1361,7 @@ mod relative_host_publish_tests {
             OperationOutcome::Failed(LocalTempLifecycleError::Persist(_))
         ));
         assert_eq!(std::fs::read(&target).unwrap(), b"keep existing target");
-        assert_eq!(
-            facts.snapshot().publication,
-            LocalPublicationState::NotPublished
-        );
+        assert_eq!(facts.snapshot().publication, LocalPublicationState::NotPublished);
 
         let (mut keep, _, facts) = filesystem
             .submit_temp_lifecycle(
@@ -1537,10 +1378,7 @@ mod relative_host_publish_tests {
             _ => panic!("temporary resource should remain available for keep"),
         };
         assert!(kept.path().exists());
-        assert_eq!(
-            facts.snapshot().publication,
-            LocalPublicationState::Published
-        );
+        assert_eq!(facts.snapshot().publication, LocalPublicationState::Published);
         std::fs::remove_file(kept.path()).unwrap();
     }
 
@@ -1575,22 +1413,16 @@ mod relative_host_publish_tests {
         if supports_required {
             let unrelated_target = requested_parent.join("unrelated-target");
             let unrelated_fault_target = resolved_parent.join("selector-coordinate");
-            let unrelated_fault = install_test_fault_shared_for_path(
-                "temp-file-parent-sync",
-                &unrelated_fault_target,
-            )
-            .expect("unrelated persistence coordinate accepts fault");
+            let unrelated_fault = install_test_fault_shared_for_path("temp-file-parent-sync", &unrelated_fault_target)
+                .expect("unrelated persistence coordinate accepts fault");
             let unrelated_persist = crate::LocalFileSystem::host()
                 .unwrap()
-                .create_temp_file_with_options(
-                    &LocalTempFileOptions::new().with_parent(&requested_parent),
-                )
+                .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&requested_parent))
                 .unwrap();
             let unrelated_outcome = unrelated_persist
                 .persist_with(
                     &unrelated_target,
-                    LocalPersistOptions::new()
-                        .with_durability(crate::policy::LocalDurabilityRequirement::Required),
+                    LocalPersistOptions::new().with_durability(crate::policy::LocalDurabilityRequirement::Required),
                 )
                 .expect("a selector for another target must not intercept this persist");
             assert!(unrelated_outcome.path().exists());
@@ -1619,14 +1451,8 @@ mod relative_host_publish_tests {
         if supports_required {
             match outcome {
                 OperationOutcome::Failed(LocalTempLifecycleError::Persist(error)) => {
-                    assert_eq!(
-                        error.state,
-                        crate::outcome::LocalPersistFailureState::Published
-                    );
-                    assert_eq!(
-                        error.stage,
-                        crate::outcome::LocalPersistStage::SynchronizeDestination
-                    );
+                    assert_eq!(error.state, crate::outcome::LocalPersistFailureState::Published);
+                    assert_eq!(error.stage, crate::outcome::LocalPersistStage::SynchronizeDestination);
                 }
                 _ => {
                     panic!("supported Required durability must reach injected post-install failure")
@@ -1662,10 +1488,7 @@ mod relative_host_publish_tests {
         let settlement = block_on(persist.wait_settlement());
         assert_eq!(settlement.effects.len(), usize::from(supports_required));
         if supports_required {
-            assert_eq!(
-                settlement.effects[0].fact,
-                qubit_operation::EffectFact::Known
-            );
+            assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
         }
     }
 
@@ -1680,26 +1503,16 @@ mod relative_host_publish_tests {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let temporary = crate::LocalFileSystem::host()
             .unwrap()
-            .create_temp_file_with_options(
-                &LocalTempFileOptions::new().with_parent(directory.path()),
-            )
+            .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(directory.path()))
             .unwrap();
-        let fault =
-            install_test_fault_shared_for_path("temp-persist-install-indeterminate", &target)
-                .unwrap();
+        let fault = install_test_fault_shared_for_path("temp-persist-install-indeterminate", &target).unwrap();
         let error = temporary
             .persist_with(&target, LocalPersistOptions::new())
             .expect_err("injected install failure is indeterminate");
         drop(fault);
         let parts = error.into_parts();
-        assert_eq!(
-            parts.state,
-            crate::outcome::LocalPersistFailureState::Indeterminate
-        );
-        assert_eq!(
-            parts.source_state,
-            crate::outcome::LocalTempSourceState::Indeterminate
-        );
+        assert_eq!(parts.state, crate::outcome::LocalPersistFailureState::Indeterminate);
+        assert_eq!(parts.source_state, crate::outcome::LocalTempSourceState::Indeterminate);
         drop(parts.resource);
         let failure = LocalTempPersistFailure {
             error: parts.error,
@@ -1791,19 +1604,15 @@ mod relative_host_publish_tests {
             };
             #[cfg(not(target_os = "linux"))]
             let unrelated_requested_parent = unrelated_resolved_parent.clone();
-            let (unrelated_access, unrelated_executor) =
-                create_temp_file_access(&manager, &unrelated_requested_parent);
-            let unrelated_temp_path =
-                find_file(&unrelated_resolved_parent).expect("created unrelated temp file path");
+            let (unrelated_access, unrelated_executor) = create_temp_file_access(&manager, &unrelated_requested_parent);
+            let unrelated_temp_path = find_file(&unrelated_resolved_parent).expect("created unrelated temp file path");
             let unrelated_filesystem = AsyncLocalFileSystem::new(
                 crate::LocalFileSystem::host().unwrap(),
                 unrelated_executor,
                 Some(unrelated_requested_parent),
             );
-            let unrelated_fault_path =
-                unrelated_temp_path.with_file_name("unrelated-seal-coordinate");
-            let unrelated_fault =
-                install_test_fault_shared_for_path(fault_name, &unrelated_fault_path).unwrap();
+            let unrelated_fault_path = unrelated_temp_path.with_file_name("unrelated-seal-coordinate");
+            let unrelated_fault = install_test_fault_shared_for_path(fault_name, &unrelated_fault_path).unwrap();
             let (mut unrelated_seal, unrelated_returned_access, _) = unrelated_filesystem
                 .submit_temp_lifecycle(
                     &manager,
@@ -1844,9 +1653,7 @@ mod relative_host_publish_tests {
                 )
                 .unwrap();
             match block_on(seal.wait_outcome()).unwrap() {
-                OperationOutcome::Failed(LocalTempLifecycleError::Seal {
-                    access_state, ..
-                }) => {
+                OperationOutcome::Failed(LocalTempLifecycleError::Seal { access_state, .. }) => {
                     assert_eq!(access_state, expected_access);
                 }
                 _ => panic!("expected injected seal failure for {fault_name}"),
@@ -1855,10 +1662,7 @@ mod relative_host_publish_tests {
             let snapshot = facts.snapshot();
             assert_eq!(snapshot.modified_count, 0);
             assert_eq!(snapshot.publication, LocalPublicationState::NotPublished);
-            assert_eq!(
-                snapshot.durability,
-                crate::operation::LocalDurabilityState::Unknown
-            );
+            assert_eq!(snapshot.durability, crate::operation::LocalDurabilityState::Unknown);
             if expected_fact == Some(qubit_operation::EffectFact::Unknown) {
                 assert!(snapshot.range_unknown);
             }
@@ -1868,18 +1672,11 @@ mod relative_host_publish_tests {
                 Some(expected) => {
                     assert_eq!(settlement.effects.len(), 1);
                     assert_eq!(settlement.effects[0].fact, expected);
-                    assert!(
-                        settlement.effects[0]
-                            .description
-                            .as_str()
-                            .contains("temporary")
-                    );
+                    assert!(settlement.effects[0].description.as_str().contains("temporary"));
                 }
             }
             if expected_access == crate::LocalTempAccessState::ReadOnly {
-                let fault =
-                    install_test_fault_shared_for_path("temp-seal-file-sync-before", &temp_path)
-                        .unwrap();
+                let fault = install_test_fault_shared_for_path("temp-seal-file-sync-before", &temp_path).unwrap();
                 let (mut retry, _, retry_facts) = filesystem
                     .submit_temp_lifecycle(
                         &manager,
@@ -1887,9 +1684,8 @@ mod relative_host_publish_tests {
                         LocalTempLifecycleRequest {
                             access: returned_access,
                             command: LocalTempLifecycleCommand::Seal {
-                                options: crate::LocalSealOptions::default().with_file_sync(
-                                    crate::policy::LocalFileSyncRequirement::Required,
-                                ),
+                                options: crate::LocalSealOptions::default()
+                                    .with_file_sync(crate::policy::LocalFileSyncRequirement::Required),
                             },
                         },
                     )
@@ -1905,10 +1701,7 @@ mod relative_host_publish_tests {
                 assert_eq!(retry_facts.snapshot().modified_count, 0);
                 let settlement = block_on(retry.wait_settlement());
                 assert_eq!(settlement.effects.len(), 1);
-                assert_eq!(
-                    settlement.effects[0].fact,
-                    qubit_operation::EffectFact::Known
-                );
+                assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
             }
         }
     }
@@ -1999,10 +1792,7 @@ mod relative_host_publish_tests {
             Err(rejection) => rejection,
             Ok(_) => panic!("a drained executor must reject temp lifecycle work"),
         };
-        assert_eq!(
-            rejection.rejection(),
-            crate::operation::LocalSubmitRejection::Closed
-        );
+        assert_eq!(rejection.rejection(), crate::operation::LocalSubmitRejection::Closed);
         let request = rejection.into_request();
         assert_eq!(request.access.resource_id(), resource_id);
         drop(request);
@@ -2101,10 +1891,7 @@ mod relative_host_publish_tests {
             std::fs::read(directory.path().join("published")).unwrap(),
             b"relative writer"
         );
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::Published
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     }
 
     #[test]
@@ -2130,10 +1917,7 @@ mod relative_host_publish_tests {
             OperationOutcome::Succeeded(_)
         ));
         assert_eq!(std::fs::read(directory.path().join("empty")).unwrap(), b"");
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::Published
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     }
 
     #[test]
@@ -2161,10 +1945,7 @@ mod relative_host_publish_tests {
             OperationOutcome::Succeeded(_)
         ));
         assert_eq!(std::fs::read(destination).unwrap(), b"before:after");
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::Published
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     }
 
     #[test]
@@ -2185,15 +1966,9 @@ mod relative_host_publish_tests {
             )
             .unwrap();
 
-        assert!(matches!(
-            operation.wait_outcome().unwrap(),
-            OperationOutcome::Failed(_)
-        ));
+        assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
         assert!(!directory.path().join("missing/output").exists());
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::NotPublished
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
     }
 
     #[test]
@@ -2227,10 +2002,7 @@ mod relative_host_publish_tests {
             std::fs::read(directory.path().join("relative-tree/item")).unwrap(),
             b"relative tree"
         );
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::Published
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     }
 
     #[test]
@@ -2259,15 +2031,10 @@ mod relative_host_publish_tests {
         ));
         assert!(directory.path().join("empty-tree").is_dir());
         assert_eq!(
-            std::fs::read_dir(directory.path().join("empty-tree"))
-                .unwrap()
-                .count(),
+            std::fs::read_dir(directory.path().join("empty-tree")).unwrap().count(),
             0
         );
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::Published
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     }
 
     #[test]
@@ -2299,18 +2066,12 @@ mod relative_host_publish_tests {
         let retained = match operation.wait_outcome().unwrap() {
             OperationOutcome::Failed(LocalStagedTreePublishError::Write { cause, stage }) => {
                 assert_eq!(cause.kind(), crate::LocalFileErrorKind::Io);
-                assert_eq!(
-                    cause.effect_state(),
-                    Some(crate::error::LocalFileEffectState::Applied)
-                );
+                assert_eq!(cause.effect_state(), Some(crate::error::LocalFileEffectState::Applied));
                 stage
             }
             outcome => panic!("expected native stage observation failure, got {outcome:?}"),
         };
-        let staged_file = directory
-            .path()
-            .join(retained.relative_name())
-            .join("payload");
+        let staged_file = directory.path().join(retained.relative_name()).join("payload");
         assert_eq!(std::fs::read(staged_file).unwrap(), b"native evidence");
         let facts = observer.snapshot();
         assert_eq!(facts.modified_count, 1);
@@ -2318,10 +2079,7 @@ mod relative_host_publish_tests {
         assert!(!facts.range_unknown);
         let settlement = operation.wait_settlement().unwrap();
         assert_eq!(settlement.effects.len(), 1);
-        assert_eq!(
-            settlement.effects[0].fact,
-            qubit_operation::EffectFact::Known
-        );
+        assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
         retained.cleanup().unwrap();
     }
 
@@ -2333,16 +2091,14 @@ mod relative_host_publish_tests {
 
         let directory = tempfile::tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let filesystem = AsyncLocalFileSystem::new(
             crate::LocalFileSystem::rooted(directory.path()).unwrap(),
             executor,
             None,
         );
         let target = directory.path().join("indeterminate-tree");
-        let fault =
-            install_test_fault_shared_for_path("rooted-rename-indeterminate", &target).unwrap();
+        let fault = install_test_fault_shared_for_path("rooted-rename-indeterminate", &target).unwrap();
         let (mut operation, observer) = filesystem
             .submit_staged_tree_publish(
                 &manager,
@@ -2362,10 +2118,7 @@ mod relative_host_publish_tests {
             .unwrap();
         match operation.wait_outcome().unwrap() {
             OperationOutcome::Failed(LocalStagedTreePublishError::Publish(error)) => {
-                assert_eq!(
-                    error.publication(),
-                    crate::outcome::LocalTreePublication::Indeterminate
-                );
+                assert_eq!(error.publication(), crate::outcome::LocalTreePublication::Indeterminate);
             }
             outcome => panic!("expected indeterminate tree publication, got {outcome:?}"),
         }
@@ -2377,14 +2130,8 @@ mod relative_host_publish_tests {
         assert!(facts.range_unknown);
         let settlement = operation.wait_settlement().unwrap();
         assert_eq!(settlement.effects.len(), 2);
-        assert_eq!(
-            settlement.effects[0].fact,
-            qubit_operation::EffectFact::Known
-        );
-        assert_eq!(
-            settlement.effects[1].fact,
-            qubit_operation::EffectFact::Unknown
-        );
+        assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+        assert_eq!(settlement.effects[1].fact, qubit_operation::EffectFact::Unknown);
     }
 
     #[test]
@@ -2413,19 +2160,10 @@ mod relative_host_publish_tests {
             )
             .unwrap();
 
-        assert!(matches!(
-            operation.wait_outcome().unwrap(),
-            OperationOutcome::Failed(_)
-        ));
-        assert_eq!(
-            std::fs::read(destination.join("original")).unwrap(),
-            b"keep me"
-        );
+        assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
+        assert_eq!(std::fs::read(destination.join("original")).unwrap(), b"keep me");
         assert!(!destination.join("replacement").exists());
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::NotPublished
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
     }
 
     #[test]
@@ -2451,16 +2189,10 @@ mod relative_host_publish_tests {
             )
             .unwrap();
 
-        assert!(matches!(
-            operation.wait_outcome().unwrap(),
-            OperationOutcome::Failed(_)
-        ));
+        assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
         assert!(!directory.path().join("tree").exists());
         assert!(!directory.path().join("outside").exists());
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::NotPublished
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
     }
 
     #[test]
@@ -2487,15 +2219,9 @@ mod relative_host_publish_tests {
             )
             .unwrap();
 
-        assert!(matches!(
-            operation.wait_outcome().unwrap(),
-            OperationOutcome::Failed(_)
-        ));
+        assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
         assert!(!missing_parent.exists());
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::NotPublished
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
     }
 
     #[test]
@@ -2568,10 +2294,7 @@ mod relative_host_publish_tests {
             std::fs::read(host_base.join("conditional")).unwrap(),
             b"relative conditional"
         );
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::Published
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Published);
     }
 
     #[cfg(feature = "digest")]
@@ -2600,15 +2323,9 @@ mod relative_host_publish_tests {
             )
             .unwrap();
 
-        assert!(matches!(
-            operation.wait_outcome().unwrap(),
-            OperationOutcome::Failed(_)
-        ));
+        assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
         assert_eq!(std::fs::read(destination).unwrap(), b"original");
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::NotPublished
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
     }
 
     #[cfg(all(feature = "digest", feature = "test-support", unix))]
@@ -2636,8 +2353,7 @@ mod relative_host_publish_tests {
             std::os::unix::fs::symlink(&external_in_hook, &destination_in_hook)
         });
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let filesystem = AsyncLocalFileSystem::new(
             crate::LocalFileSystem::host()
                 .unwrap()
@@ -2661,14 +2377,8 @@ mod relative_host_publish_tests {
             )
             .unwrap();
 
-        assert!(matches!(
-            operation.wait_outcome().unwrap(),
-            OperationOutcome::Failed(_)
-        ));
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::Unknown
-        );
+        assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::Unknown);
         assert_eq!(observer.snapshot().modified_count, 0);
         assert_eq!(observer.snapshot().modified_bytes, 0);
         assert!(observer.snapshot().range_unknown);
@@ -2690,20 +2400,16 @@ mod relative_host_publish_tests {
         let destination = host_base.join("conditional-write-error");
         std::fs::write(&destination, b"original").unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let filesystem = AsyncLocalFileSystem::new(
             crate::LocalFileSystem::host()
                 .unwrap()
-                .with_conditional_test_hooks(TestConditionalHooks::once(
-                    TestConditionalPoint::BeforeWrite,
-                    || {
-                        Err(std::io::Error::new(
-                            std::io::ErrorKind::PermissionDenied,
-                            "injected write failure",
-                        ))
-                    },
-                )),
+                .with_conditional_test_hooks(TestConditionalHooks::once(TestConditionalPoint::BeforeWrite, || {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "injected write failure",
+                    ))
+                })),
             executor,
             Some(host_base),
         )
@@ -2736,9 +2442,6 @@ mod relative_host_publish_tests {
             other => panic!("expected managed conditional write failure, got {other:?}"),
         }
         assert_eq!(std::fs::read(destination).unwrap(), b"original");
-        assert_eq!(
-            observer.snapshot().publication,
-            LocalPublicationState::NotPublished
-        );
+        assert_eq!(observer.snapshot().publication, LocalPublicationState::NotPublished);
     }
 }

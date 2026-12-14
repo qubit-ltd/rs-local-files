@@ -64,8 +64,8 @@ fn test_lf3_native_windows_observes_directories_and_read_only_handles() {
 #[test]
 fn test_lf3_native_windows_optional_io_failure_preserves_source_and_required_classification() {
     use std::error::Error;
-    use qubit_atomic::atomic::primitive::AtomicU32;
 
+    use qubit_atomic::atomic::primitive::AtomicU32;
     use windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED;
     use windows_sys::Win32::Foundation::SetLastError;
     use windows_sys::Win32::Storage::FileSystem::FILE_INFO_BY_HANDLE_CLASS;
@@ -121,7 +121,6 @@ fn test_lf3_native_windows_optional_io_failure_preserves_source_and_required_cla
 #[test]
 fn test_lf3_native_windows_optional_explicitly_unsupported_query_keeps_metadata() {
     use qubit_atomic::atomic::primitive::AtomicU32;
-
     use windows_sys::Win32::Foundation::ERROR_INVALID_PARAMETER;
     use windows_sys::Win32::Foundation::ERROR_NOT_SUPPORTED;
     use windows_sys::Win32::Foundation::SetLastError;

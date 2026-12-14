@@ -14,6 +14,7 @@
 
 use std::io;
 use std::sync::Arc;
+
 #[cfg(test)]
 use qubit_atomic::atomic::primitive::AtomicBool;
 #[cfg(test)]
@@ -34,7 +35,9 @@ struct WalkerWorkerPanicPayload;
 #[cfg(test)]
 impl Drop for StreamWorkerPanicPayload {
     fn drop(&mut self) {
-        STREAM_WORKER_PANIC_PAYLOAD_DROPS.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).fetch_add(1);
+        STREAM_WORKER_PANIC_PAYLOAD_DROPS
+            .rmw(qubit_atomic::atomic::RmwOrder::SeqCst)
+            .fetch_add(1);
         panic!("stream worker panic payload destructor panicked");
     }
 }
@@ -42,7 +45,9 @@ impl Drop for StreamWorkerPanicPayload {
 #[cfg(test)]
 impl Drop for WalkerWorkerPanicPayload {
     fn drop(&mut self) {
-        WALKER_WORKER_PANIC_PAYLOAD_DROPS.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).fetch_add(1);
+        WALKER_WORKER_PANIC_PAYLOAD_DROPS
+            .rmw(qubit_atomic::atomic::RmwOrder::SeqCst)
+            .fetch_add(1);
         panic!("walker worker panic payload destructor panicked");
     }
 }
@@ -256,7 +261,11 @@ fn drain_stream_commands(inner: Arc<WorkerStreamInner>) {
         let result = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let mut native = inner.native.lock().unwrap_or_else(|e| e.into_inner());
             #[cfg(test)]
-            if inner.panic_next_command.rmw(qubit_atomic::atomic::RmwOrder::SeqCst).swap(false) {
+            if inner
+                .panic_next_command
+                .rmw(qubit_atomic::atomic::RmwOrder::SeqCst)
+                .swap(false)
+            {
                 std::panic::panic_any(StreamWorkerPanicPayload);
             }
             execute_stream_command_at(&mut native, &request.request.command, request.write_offset)
@@ -520,13 +529,14 @@ mod tests {
     use std::fs::File;
     use std::io::SeekFrom;
     use std::sync::Mutex;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
-    use qubit_atomic::atomic::primitive::AtomicU64;
-    use qubit_atomic::atomic::primitive::AtomicBool;
     use std::task::Wake;
     use std::task::Waker;
     use std::time::SystemTime;
     use std::time::UNIX_EPOCH;
+
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicU64;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::LocalNativeStream;
     use super::LocalStreamCommand;
@@ -881,15 +891,17 @@ mod tests {
                     },
                 )]),
             }),
-            queue: Mutex::new(VecDeque::from([super::worker_stream_queued_request::WorkerStreamQueuedRequest {
-                request: super::LocalStreamRequest {
-                    id: 43,
-                    command: LocalStreamCommand::Write {
-                        bytes: std::sync::Arc::from(&b"xy"[..]),
+            queue: Mutex::new(VecDeque::from([
+                super::worker_stream_queued_request::WorkerStreamQueuedRequest {
+                    request: super::LocalStreamRequest {
+                        id: 43,
+                        command: LocalStreamCommand::Write {
+                            bytes: std::sync::Arc::from(&b"xy"[..]),
+                        },
                     },
+                    write_offset: 0,
                 },
-                write_offset: 0,
-            }])),
+            ])),
             native_write_ids: Mutex::new(HashMap::new()),
             next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(true),

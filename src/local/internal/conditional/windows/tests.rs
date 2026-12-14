@@ -539,6 +539,7 @@ fn test_conditional_windows_absent_race_never_overwrites_late_target() {
 #[test]
 fn test_conditional_windows_candidate_name_change_keeps_recovery_copy() {
     use std::sync::Arc;
+
     use qubit_atomic::atomic::primitive::AtomicBool;
 
     let directory = tempfile::tempdir().expect("fixture directory should be created");

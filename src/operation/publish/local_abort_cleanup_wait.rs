@@ -38,20 +38,9 @@ impl<W: Send + 'static> Future for LocalAbortCleanupWait<W> {
     /// * `self` - Pending cleanup wait future.
     /// * `context` - Task context used to install the completion waker.
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
-        let result = {
-            self.0
-                .result
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .take()
-        };
+        let result = { self.0.result.lock().unwrap_or_else(|error| error.into_inner()).take() };
         if let Some(result) = result {
-            let old_waker = self
-                .0
-                .waker
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .take();
+            let old_waker = self.0.waker.lock().unwrap_or_else(|error| error.into_inner()).take();
             super::super::temp::safe_drop_waker(old_waker);
             return Poll::Ready(result);
         }
@@ -59,20 +48,9 @@ impl<W: Send + 'static> Future for LocalAbortCleanupWait<W> {
             // The worker may have published while cloning the hostile waker.
             // Recheck before returning Pending, and release this waiter's old
             // registration when no further notification is needed.
-            let result = {
-                self.0
-                    .result
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .take()
-            };
+            let result = { self.0.result.lock().unwrap_or_else(|error| error.into_inner()).take() };
             if let Some(result) = result {
-                let old_waker = self
-                    .0
-                    .waker
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .take();
+                let old_waker = self.0.waker.lock().unwrap_or_else(|error| error.into_inner()).take();
                 super::super::temp::safe_drop_waker(old_waker);
                 return Poll::Ready(result);
             }
@@ -85,21 +63,10 @@ impl<W: Send + 'static> Future for LocalAbortCleanupWait<W> {
             .unwrap_or_else(|error| error.into_inner())
             .replace(new_waker);
         super::super::temp::safe_drop_waker(old_waker);
-        let result = {
-            self.0
-                .result
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .take()
-        };
+        let result = { self.0.result.lock().unwrap_or_else(|error| error.into_inner()).take() };
         match result {
             Some(result) => {
-                let old_waker = self
-                    .0
-                    .waker
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .take();
+                let old_waker = self.0.waker.lock().unwrap_or_else(|error| error.into_inner()).take();
                 super::super::temp::safe_drop_waker(old_waker);
                 Poll::Ready(result)
             }
@@ -110,8 +77,6 @@ impl<W: Send + 'static> Future for LocalAbortCleanupWait<W> {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicBool;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Mutex;
@@ -119,6 +84,8 @@ mod tests {
     use std::task::Poll;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::CleanupOutcome;
 
     use super::super::LocalAbortCleanupState;
@@ -144,20 +111,14 @@ mod tests {
         probe.drops.seq_cst().fetch_add(1);
         let result_available = probe.state.result.try_lock().is_ok();
         let waker_available = probe.state.waker.try_lock().is_ok();
-        probe
-            .locks_available
-            .store_seq_cst(result_available && waker_available);
+        probe.locks_available.store_seq_cst(result_available && waker_available);
         if probe.panic_on_drop {
             panic!("injected abort waiter waker drop panic");
         }
     }
 
-    static PUBLISH_ON_CLONE_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
-        publish_abort_during_clone,
-        |_| {},
-        |_| {},
-        drop_publish_on_clone_waker,
-    );
+    static PUBLISH_ON_CLONE_VTABLE: std::task::RawWakerVTable =
+        std::task::RawWakerVTable::new(publish_abort_during_clone, |_| {}, |_| {}, drop_publish_on_clone_waker);
 
     fn wait<W: Send + 'static>() -> (LocalAbortCleanupWait<W>, Arc<LocalAbortCleanupState<W>>) {
         let state = Arc::new(LocalAbortCleanupState {
@@ -208,8 +169,7 @@ mod tests {
         let (mut wait, state) = wait::<u8>();
         let result_state = Arc::clone(&state);
         let poisoner = std::thread::spawn(move || {
-            *result_state.result.lock().expect("cleanup result lock") =
-                Some(CleanupOutcome::Released);
+            *result_state.result.lock().expect("cleanup result lock") = Some(CleanupOutcome::Released);
             panic!("poison cleanup result lock");
         });
         assert!(poisoner.join().is_err());
@@ -237,13 +197,7 @@ mod tests {
             Future::poll(std::pin::Pin::new(&mut wait), &mut context),
             Poll::Ready(CleanupOutcome::Released)
         ));
-        assert!(
-            state
-                .waker
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
+        assert!(state.waker.lock().unwrap_or_else(|error| error.into_inner()).is_none());
     }
 
     #[test]
@@ -265,13 +219,8 @@ mod tests {
             Future::poll(std::pin::Pin::new(&mut wait), &mut context),
             Poll::Pending
         ));
-        let registered_waker = state
-            .waker
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let registered_waker = registered_waker
-            .as_ref()
-            .expect("pending poll registers a waker");
+        let registered_waker = state.waker.lock().unwrap_or_else(|error| error.into_inner());
+        let registered_waker = registered_waker.as_ref().expect("pending poll registers a waker");
         registered_waker.wake_by_ref();
         assert_eq!(1, wake_count.load_seq_cst());
     }
@@ -301,8 +250,7 @@ mod tests {
             Poll::Pending
         ));
 
-        let replacement_waker =
-            Waker::from(Arc::new(TestWake(Arc::clone(&replacement_wake_count))));
+        let replacement_waker = Waker::from(Arc::new(TestWake(Arc::clone(&replacement_wake_count))));
         let mut replacement_context = Context::from_waker(&replacement_waker);
         assert!(matches!(
             Future::poll(std::pin::Pin::new(&mut wait), &mut replacement_context),
@@ -332,9 +280,7 @@ mod tests {
     }
 
     #[cfg(panic = "unwind")]
-    unsafe fn publish_then_poison_result_and_panic_on_clone(
-        data: *const (),
-    ) -> std::task::RawWaker {
+    unsafe fn publish_then_poison_result_and_panic_on_clone(data: *const ()) -> std::task::RawWaker {
         // SAFETY: the raw waker owns one Arc reference and this callback
         // temporarily increments it before accessing the shared test state.
         unsafe { Arc::<LocalAbortCleanupState<u8>>::increment_strong_count(data.cast()) };
@@ -358,23 +304,14 @@ mod tests {
         std::task::RawWakerVTable::new(publish_then_panic_on_clone, no_op, no_op, drop_arc);
 
     #[cfg(panic = "unwind")]
-    static POISON_RESULT_PANIC_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
-        publish_then_poison_result_and_panic_on_clone,
-        no_op,
-        no_op,
-        drop_arc,
-    );
+    static POISON_RESULT_PANIC_VTABLE: std::task::RawWakerVTable =
+        std::task::RawWakerVTable::new(publish_then_poison_result_and_panic_on_clone, no_op, no_op, drop_arc);
 
     #[test]
     fn test_abort_wait_stays_pending_when_waker_clone_panics() {
         let (mut wait, state) = wait::<u8>();
         // The static vtable uses null data and never dereferences it.
-        let hostile = unsafe {
-            Waker::from_raw(std::task::RawWaker::new(
-                std::ptr::null(),
-                &PANIC_CLONE_VTABLE,
-            ))
-        };
+        let hostile = unsafe { Waker::from_raw(std::task::RawWaker::new(std::ptr::null(), &PANIC_CLONE_VTABLE)) };
         let mut context = Context::from_waker(&hostile);
 
         assert!(matches!(
@@ -397,12 +334,7 @@ mod tests {
         let data = Arc::into_raw(Arc::clone(&state)).cast_mut().cast::<()>();
         // SAFETY: the clone callback publishes through this Arc and panics;
         // drop releases the initial Arc reference exactly once.
-        let hostile = unsafe {
-            Waker::from_raw(std::task::RawWaker::new(
-                data.cast_const(),
-                &PUBLISH_PANIC_VTABLE,
-            ))
-        };
+        let hostile = unsafe { Waker::from_raw(std::task::RawWaker::new(data.cast_const(), &PUBLISH_PANIC_VTABLE)) };
         let mut context = Context::from_waker(&hostile);
 
         assert!(matches!(
@@ -425,32 +357,16 @@ mod tests {
         let data = Arc::into_raw(Arc::clone(&state)).cast_mut().cast::<()>();
         // SAFETY: the raw waker owns one Arc reference; its clone callback
         // publishes the result while panicking with the result mutex held.
-        let hostile = unsafe {
-            Waker::from_raw(std::task::RawWaker::new(
-                data.cast_const(),
-                &POISON_RESULT_PANIC_VTABLE,
-            ))
-        };
+        let hostile =
+            unsafe { Waker::from_raw(std::task::RawWaker::new(data.cast_const(), &POISON_RESULT_PANIC_VTABLE)) };
         let mut context = Context::from_waker(&hostile);
 
         assert!(matches!(
             Future::poll(std::pin::Pin::new(&mut wait), &mut context),
             Poll::Ready(CleanupOutcome::Released)
         ));
-        assert!(
-            state
-                .result
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
-        assert!(
-            state
-                .waker
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
+        assert!(state.result.lock().unwrap_or_else(|error| error.into_inner()).is_none());
+        assert!(state.waker.lock().unwrap_or_else(|error| error.into_inner()).is_none());
     }
 
     #[cfg(panic = "unwind")]
@@ -460,32 +376,16 @@ mod tests {
         let data = Arc::into_raw(Arc::clone(&state)).cast_mut().cast::<()>();
         // SAFETY: the clone callback poisons the result lock while publishing;
         // drop releases the initial Arc reference exactly once.
-        let hostile = unsafe {
-            Waker::from_raw(std::task::RawWaker::new(
-                data.cast_const(),
-                &POISON_RESULT_PANIC_VTABLE,
-            ))
-        };
+        let hostile =
+            unsafe { Waker::from_raw(std::task::RawWaker::new(data.cast_const(), &POISON_RESULT_PANIC_VTABLE)) };
         let mut context = Context::from_waker(&hostile);
 
         assert!(matches!(
             Future::poll(std::pin::Pin::new(&mut wait), &mut context),
             Poll::Ready(CleanupOutcome::Released)
         ));
-        assert!(
-            state
-                .result
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
-        assert!(
-            state
-                .waker
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
+        assert!(state.result.lock().unwrap_or_else(|error| error.into_inner()).is_none());
+        assert!(state.waker.lock().unwrap_or_else(|error| error.into_inner()).is_none());
     }
 
     #[test]
@@ -568,24 +468,13 @@ mod tests {
         let data = Arc::into_raw(Arc::clone(&state)).cast_mut().cast::<()>();
         // SAFETY: the clone callback publishes through this Arc and panics;
         // drop releases the initial Arc reference exactly once.
-        let hostile = unsafe {
-            Waker::from_raw(std::task::RawWaker::new(
-                data.cast_const(),
-                &PUBLISH_PANIC_VTABLE,
-            ))
-        };
+        let hostile = unsafe { Waker::from_raw(std::task::RawWaker::new(data.cast_const(), &PUBLISH_PANIC_VTABLE)) };
         let mut hostile_context = Context::from_waker(&hostile);
         assert!(matches!(
             Future::poll(std::pin::Pin::new(&mut wait), &mut hostile_context),
             Poll::Ready(CleanupOutcome::Released)
         ));
-        assert!(
-            state
-                .waker
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
+        assert!(state.waker.lock().unwrap_or_else(|error| error.into_inner()).is_none());
         assert_eq!(0, wake_count.load_seq_cst());
     }
 }

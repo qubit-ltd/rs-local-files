@@ -15,8 +15,9 @@ use std::os::windows::fs::symlink_file;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::time::Instant;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 use crate::LocalCopyConflictPolicy;
 use crate::LocalCopyDirOptions;

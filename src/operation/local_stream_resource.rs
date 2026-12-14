@@ -9,9 +9,10 @@
 use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::task::Context;
 use std::task::Poll;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 use super::LocalStreamCompletion;
 use super::LocalStreamDriver;
@@ -203,9 +204,10 @@ impl LocalStreamResource {
 mod tests {
     use std::io;
     use std::sync::Arc;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::super::LocalStreamCompletion;
     use super::super::LocalStreamDriver;

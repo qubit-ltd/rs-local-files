@@ -7,9 +7,10 @@
 // =============================================================================
 
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::time::Duration;
 use std::time::Instant;
+
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use crate::LocalResult;
 use crate::error::LocalFileErrorKind;

@@ -47,9 +47,11 @@ impl Permit {
             return Err((self.state.limit, 0, amount));
         };
         let limit = self.state.limit;
-        match self.state.used.try_fetch_update(|current| {
-            current.checked_add(amount).filter(|&next| next <= limit)
-        }) {
+        match self
+            .state
+            .used
+            .try_fetch_update(|current| current.checked_add(amount).filter(|&next| next <= limit))
+        {
             Ok(_) => {
                 self.amount = next_amount;
                 Ok(())

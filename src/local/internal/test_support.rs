@@ -12,8 +12,11 @@ use std::io;
 use std::sync::Condvar;
 #[cfg(feature = "test-support")]
 use std::sync::Mutex;
+
 #[cfg(feature = "test-support")]
-use qubit_atomic::atomic::primitive::{AtomicBool, AtomicUsize};
+use qubit_atomic::atomic::primitive::AtomicBool;
+#[cfg(feature = "test-support")]
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 #[cfg(feature = "test-support")]
 use super::active_fault::ActiveFault;
@@ -311,10 +314,7 @@ pub(crate) fn take(name: &str) -> bool {
 #[cfg(feature = "test-support")]
 #[inline]
 pub(crate) fn take_for_path(name: &str, path: &std::path::Path) -> bool {
-    is_enabled_impl(name, Some(path))
-        && ONE_SHOT_FAULT_TAKEN
-            .relaxed().compare_exchange(false, true)
-            .is_ok()
+    is_enabled_impl(name, Some(path)) && ONE_SHOT_FAULT_TAKEN.relaxed().compare_exchange(false, true).is_ok()
 }
 
 /// Takes the selected fault for each of its configured matching calls.
@@ -329,8 +329,7 @@ pub(crate) fn take_for_path(name: &str, path: &std::path::Path) -> bool {
 #[cfg(feature = "test-support")]
 #[inline]
 pub(crate) fn take_repeated(name: &str) -> bool {
-    is_enabled(name)
-        && NTH_FAULT_OCCURRENCES.relaxed().fetch_add(1) < REPEATED_FAULT_COUNT.load_relaxed()
+    is_enabled(name) && NTH_FAULT_OCCURRENCES.relaxed().fetch_add(1) < REPEATED_FAULT_COUNT.load_relaxed()
 }
 
 /// Returns how many matching fault boundaries have been reached in the active
@@ -411,10 +410,7 @@ fn is_enabled_impl(_name: &str, _path: Option<&std::path::Path>) -> bool {
 #[cfg(feature = "test-support")]
 #[inline]
 fn take_impl(name: &str) -> bool {
-    is_enabled_impl(name, None)
-        && ONE_SHOT_FAULT_TAKEN
-            .relaxed().compare_exchange(false, true)
-            .is_ok()
+    is_enabled_impl(name, None) && ONE_SHOT_FAULT_TAKEN.relaxed().compare_exchange(false, true).is_ok()
 }
 
 /// Takes a process-local fault on the requested one-based occurrence.

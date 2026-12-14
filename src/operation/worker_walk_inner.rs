@@ -13,9 +13,10 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::task::Poll;
 use std::task::Waker;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 use super::worker_walk_close_state::WorkerWalkCloseState;
 use super::worker_walk_command::WorkerWalkCommand;

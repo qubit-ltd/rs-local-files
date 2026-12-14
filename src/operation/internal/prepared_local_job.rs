@@ -6,12 +6,13 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use qubit_atomic::atomic::primitive::AtomicBool;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 mod port;
 mod task;
@@ -225,10 +226,7 @@ where
             let Some(current) = wakers[index].as_ref() else {
                 continue;
             };
-            duplicate[index] = wakers[..index]
-                .iter()
-                .flatten()
-                .any(|prior| prior.will_wake(current));
+            duplicate[index] = wakers[..index].iter().flatten().any(|prior| prior.will_wake(current));
         }
         for index in 0..wakers.len() {
             let Some(waker) = wakers[index].take() else {
@@ -241,9 +239,7 @@ where
             {
                 dispose_panic_payload(payload);
             }
-            if let Err(payload) =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker)))
-            {
+            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker))) {
                 dispose_panic_payload(payload);
             }
         }
@@ -267,8 +263,7 @@ where
     /// - `waker` — optional waker to discard.
     fn discard_waker(waker: Option<Waker>) {
         if let Some(waker) = waker
-            && let Err(payload) =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker)))
+            && let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker)))
         {
             dispose_panic_payload(payload);
         }
@@ -279,33 +274,18 @@ impl<R: Send + 'static, T: Send + 'static, E: Send + 'static> PreparedLocalJob<R
     /// Runs the take request behavior while preserving the operation lifecycle
     /// invariants.
     pub(crate) fn take_request(&self) -> Option<R> {
-        self.request
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
+        self.request.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
     /// Releases retained job resources and marks the operation as finished.
     /// # Parameters
     /// - `id` — operation identifier stored in the empty settlement report.
     fn finish_released(&self, id: OperationId) {
         self.task.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.request
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        self.request.lock().unwrap_or_else(|e| e.into_inner()).take();
         self._slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self._owned_permit
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        self._handle_permit
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        self._fact_observer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        self._owned_permit.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self._handle_permit.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self._fact_observer.lock().unwrap_or_else(|e| e.into_inner()).take();
         let wakers = {
             let mut port = self.port.lock().unwrap_or_else(|e| e.into_inner());
             port.phase = ExecutionPhase::Finished;
@@ -388,20 +368,13 @@ where
     /// - `cx` — task context whose waker is registered while the summary is
     ///   pending.
     fn poll_outcome(&self, cx: &mut Context<'_>) -> Poll<ChildOutcomeSummary> {
-        if let Some(value) = self
-            .port
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .summary
-            .clone()
-        {
+        if let Some(value) = self.port.lock().unwrap_or_else(|e| e.into_inner()).summary.clone() {
             return Poll::Ready(value);
         }
-        let (mut new_waker, mut clone_panic) =
-            match super::super::stream::clone_poll_waker(cx.waker()) {
-                Ok(waker) => (Some(waker), None),
-                Err(payload) => (None, Some(payload)),
-            };
+        let (mut new_waker, mut clone_panic) = match super::super::stream::clone_poll_waker(cx.waker()) {
+            Ok(waker) => (Some(waker), None),
+            Err(payload) => (None, Some(payload)),
+        };
         let mut port = self.port.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(value) = &port.summary {
             let value = value.clone();
@@ -436,11 +409,10 @@ where
         if let Some(released) = ready {
             return Poll::Ready(released);
         }
-        let (mut new_waker, mut clone_panic) =
-            match super::super::stream::clone_poll_waker(cx.waker()) {
-                Ok(waker) => (Some(waker), None),
-                Err(payload) => (None, Some(payload)),
-            };
+        let (mut new_waker, mut clone_panic) = match super::super::stream::clone_poll_waker(cx.waker()) {
+            Ok(waker) => (Some(waker), None),
+            Err(payload) => (None, Some(payload)),
+        };
         let mut port = self.port.lock().unwrap_or_else(|e| e.into_inner());
         if port.released {
             let released = ChildRelease {
@@ -469,20 +441,13 @@ where
     /// - `cx` — task context whose waker is registered while settlement is
     ///   pending.
     fn poll_settlement(&self, cx: &mut Context<'_>) -> Poll<Arc<SettlementReport>> {
-        if let Some(value) = self
-            .port
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .settlement
-            .clone()
-        {
+        if let Some(value) = self.port.lock().unwrap_or_else(|e| e.into_inner()).settlement.clone() {
             return Poll::Ready(value);
         }
-        let (mut new_waker, mut clone_panic) =
-            match super::super::stream::clone_poll_waker(cx.waker()) {
-                Ok(waker) => (Some(waker), None),
-                Err(payload) => (None, Some(payload)),
-            };
+        let (mut new_waker, mut clone_panic) = match super::super::stream::clone_poll_waker(cx.waker()) {
+            Ok(waker) => (Some(waker), None),
+            Err(payload) => (None, Some(payload)),
+        };
         let mut port = self.port.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(value) = &port.settlement {
             let value = Arc::clone(value);
@@ -552,11 +517,7 @@ where
             });
         };
         let this = Arc::clone(&self);
-        let request = self
-            .request
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        let request = self.request.lock().unwrap_or_else(|e| e.into_inner()).take();
         let Some(request) = request else {
             self.finish_released(id);
             return Err(ExecutionFailure {
@@ -588,12 +549,7 @@ where
                 // reservation. Keep cleanup outside the result port lock.
                 drop(task);
                 drop(request);
-                if let Some(permit) = this
-                    ._owned_permit
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take()
-                {
+                if let Some(permit) = this._owned_permit.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     let mut permit = permit.lock().unwrap_or_else(|e| e.into_inner());
                     let amount = permit.amount();
                     permit.shrink(amount);
@@ -602,15 +558,9 @@ where
                     reason,
                     accepted_at: None,
                 });
-                this._handle_permit
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take();
+                this._handle_permit.lock().unwrap_or_else(|e| e.into_inner()).take();
                 let wakers = {
-                    this._fact_observer
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .take();
+                    this._fact_observer.lock().unwrap_or_else(|e| e.into_inner()).take();
                     let mut port = this.port.lock().unwrap_or_else(|e| e.into_inner());
                     port.phase = ExecutionPhase::Finished;
                     port.summary = Some(outcome_summary(id, &outcome));
@@ -622,13 +572,8 @@ where
                 Self::wake_all(wakers);
                 return;
             }
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                task(request, &scope_guard)
-            }));
-            this._handle_permit
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| task(request, &scope_guard)));
+            this._handle_permit.lock().unwrap_or_else(|e| e.into_inner()).take();
             let outcome = match result {
                 Ok(outcome) => outcome,
                 Err(payload) => {
@@ -643,10 +588,7 @@ where
             let summary = outcome_summary(id, &outcome);
             let settlement = empty_settlement(id);
             let wakers = {
-                this._fact_observer
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take();
+                this._fact_observer.lock().unwrap_or_else(|e| e.into_inner()).take();
                 let mut port = this.port.lock().unwrap_or_else(|e| e.into_inner());
                 port.phase = ExecutionPhase::Finished;
                 port.summary = Some(summary);
@@ -679,23 +621,11 @@ where
     /// invariants.
     fn abandon(self: Arc<Self>) {
         self.task.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self.request
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        self.request.lock().unwrap_or_else(|e| e.into_inner()).take();
         self._slot.lock().unwrap_or_else(|e| e.into_inner()).take();
-        self._owned_permit
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        self._handle_permit
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        self._fact_observer
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        self._owned_permit.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self._handle_permit.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self._fact_observer.lock().unwrap_or_else(|e| e.into_inner()).take();
         let wakers = {
             let mut port = self.port.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(id) = port.id {
@@ -714,31 +644,19 @@ where
     /// - `cx` — task context whose waker is registered until an outcome is
     ///   ready.
     fn poll_take_outcome(&self, cx: &mut Context<'_>) -> Poll<OperationOutcome<T, E>> {
-        let ready = self
-            .port
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .outcome
-            .take();
+        let ready = self.port.lock().unwrap_or_else(|e| e.into_inner()).outcome.take();
         if let Some(value) = ready {
-            self._owned_permit
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
+            self._owned_permit.lock().unwrap_or_else(|e| e.into_inner()).take();
             return Poll::Ready(value);
         }
-        let (mut new_waker, mut clone_panic) =
-            match super::super::stream::clone_poll_waker(cx.waker()) {
-                Ok(waker) => (Some(waker), None),
-                Err(payload) => (None, Some(payload)),
-            };
+        let (mut new_waker, mut clone_panic) = match super::super::stream::clone_poll_waker(cx.waker()) {
+            Ok(waker) => (Some(waker), None),
+            Err(payload) => (None, Some(payload)),
+        };
         let mut port = self.port.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(value) = port.outcome.take() {
             drop(port);
-            self._owned_permit
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take();
+            self._owned_permit.lock().unwrap_or_else(|e| e.into_inner()).take();
             Self::discard_waker(new_waker.take());
             if let Some(payload) = clone_panic.take() {
                 dispose_panic_payload(payload);
@@ -766,14 +684,10 @@ where
 fn outcome_summary<T, E>(id: OperationId, outcome: &OperationOutcome<T, E>) -> ChildOutcomeSummary {
     let (kind, text) = match outcome {
         OperationOutcome::Succeeded(_) => (ChildOutcomeKind::Succeeded, "child succeeded"),
-        OperationOutcome::Failed(_) | OperationOutcome::ChildFailed(_) => {
-            (ChildOutcomeKind::Failed, "child failed")
-        }
+        OperationOutcome::Failed(_) | OperationOutcome::ChildFailed(_) => (ChildOutcomeKind::Failed, "child failed"),
         OperationOutcome::Stopped(_) => (ChildOutcomeKind::Stopped, "child stopped"),
         OperationOutcome::Panicked(panic) => (ChildOutcomeKind::Panicked, panic.summary.as_str()),
-        OperationOutcome::ExecutionFailed(error) => {
-            (ChildOutcomeKind::ExecutionFailed, error.summary.as_str())
-        }
+        OperationOutcome::ExecutionFailed(error) => (ChildOutcomeKind::ExecutionFailed, error.summary.as_str()),
     };
     ChildOutcomeSummary {
         operation_id: id,
@@ -872,11 +786,11 @@ mod outcome_summary_tests {
 
 #[cfg(test)]
 mod waker_tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ExecutionPhase;
 
     use super::Port;
@@ -944,10 +858,7 @@ mod waker_tests {
 
         let old = PreparedLocalJob::<(), (), ()>::register(&mut port, 1, &mut replacement);
         assert_eq!(old.is_none(), replacement.is_some());
-        assert!(
-            port.wakers[1].is_some(),
-            "registered waker remains in its slot"
-        );
+        assert!(port.wakers[1].is_some(), "registered waker remains in its slot");
         PreparedLocalJob::<(), (), ()>::discard_waker(old);
         drop(replacement);
         assert_eq!(0, target.0.load_seq_cst());
@@ -1035,10 +946,10 @@ mod waker_tests {
 
 #[cfg(test)]
 mod activation_state_tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
     use std::sync::Mutex;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationControl;
     use qubit_operation::OperationManager;
@@ -1053,8 +964,7 @@ mod activation_state_tests {
     #[test]
     fn test_activation_rejects_a_second_attempt_without_disturbing_original_job() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let prepared_slot = Arc::new(Mutex::new(None));
         let slot_for_first = Arc::clone(&prepared_slot);
         let mut first = manager
@@ -1071,9 +981,7 @@ mod activation_state_tests {
                 PreparedExternalOperation::bind(&*job, scope.id()).expect("bind job identity");
                 PreparedExternalOperation::activate(Arc::clone(&job), scope)
                     .expect("first activation queues the worker");
-                *slot_for_first
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(job);
+                *slot_for_first.lock().unwrap_or_else(|error| error.into_inner()) = Some(job);
                 Ok::<_, ()>(())
             })
             .expect("first operation");
@@ -1092,10 +1000,7 @@ mod activation_state_tests {
             .try_submit(Default::default(), move |scope| {
                 let failure = PreparedExternalOperation::activate(job, scope)
                     .expect_err("a prepared job accepts only one activation attempt");
-                assert_eq!(
-                    "local job activation was already attempted",
-                    failure.summary.as_str()
-                );
+                assert_eq!("local job activation was already attempted", failure.summary.as_str());
                 Ok::<_, ()>(())
             })
             .expect("second operation");
@@ -1104,10 +1009,7 @@ mod activation_state_tests {
             OperationOutcome::Succeeded(())
         ));
         let snapshot = qubit_operation::OperationControl::snapshot(&*job_after_retry);
-        assert_eq!(
-            qubit_operation::ExecutionPhase::Finished,
-            snapshot.execution
-        );
+        assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
         assert!(snapshot.input_released);
         assert_eq!(
             Some(qubit_operation::SettlementStatus::Released),
@@ -1118,8 +1020,7 @@ mod activation_state_tests {
     #[test]
     fn test_activation_releases_job_when_scope_identity_does_not_match_binding() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let other_id = manager
             .try_submit(Default::default(), |_| Ok::<_, ()>(()))
             .expect("other operation")
@@ -1141,21 +1042,13 @@ mod activation_state_tests {
                     .expect_err("activation must reject a scope with a different identity");
                 assert_eq!("local job identity mismatch", failure.summary.as_str());
                 let snapshot = OperationControl::snapshot(&*job);
-                assert_eq!(
-                    qubit_operation::ExecutionPhase::Finished,
-                    snapshot.execution
-                );
+                assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
                 assert!(snapshot.input_released);
                 assert_eq!(
                     Some(qubit_operation::SettlementStatus::Released),
                     snapshot.settlement.map(|s| s.status)
                 );
-                assert!(
-                    job.task
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .is_none()
-                );
+                assert!(job.task.lock().unwrap_or_else(|error| error.into_inner()).is_none());
                 Ok::<_, ()>(())
             })
             .expect("parent operation");
@@ -1169,8 +1062,7 @@ mod activation_state_tests {
     #[test]
     fn test_activation_rejects_a_prepared_job_without_its_task() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let mut operation = manager
             .try_submit(Default::default(), move |scope| {
                 let job = PreparedLocalJob::new(
@@ -1182,10 +1074,7 @@ mod activation_state_tests {
                     LocalFactObserver::new(),
                     |_| OperationOutcome::<(), ()>::Succeeded(()),
                 );
-                job.task
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner())
-                    .take();
+                job.task.lock().unwrap_or_else(|error| error.into_inner()).take();
                 PreparedExternalOperation::bind(&*job, scope.id()).expect("bind job identity");
                 let failure = PreparedExternalOperation::activate(job.clone(), scope)
                     .expect_err("activation reports a job whose one-shot task was consumed");
@@ -1203,8 +1092,7 @@ mod activation_state_tests {
     #[test]
     fn test_activation_releases_job_when_request_was_already_taken() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let observed = Arc::new(Mutex::new(None));
         let observed_job = Arc::clone(&observed);
         let mut operation = manager
@@ -1226,9 +1114,7 @@ mod activation_state_tests {
                 let failure = PreparedExternalOperation::activate(Arc::clone(&job), scope)
                     .expect_err("activation must fail after the owned request was consumed");
                 assert_eq!("local request already taken", failure.summary.as_str());
-                *observed_job
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(job);
+                *observed_job.lock().unwrap_or_else(|error| error.into_inner()) = Some(job);
                 Ok::<_, ()>(())
             })
             .expect("parent operation");
@@ -1243,28 +1129,19 @@ mod activation_state_tests {
             .take()
             .expect("prepared job");
         let snapshot = OperationControl::snapshot(&*job);
-        assert_eq!(
-            qubit_operation::ExecutionPhase::Finished,
-            snapshot.execution
-        );
+        assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
         assert!(snapshot.input_released);
         assert_eq!(
             Some(qubit_operation::SettlementStatus::Released),
             snapshot.settlement.map(|s| s.status)
         );
-        assert!(
-            job.task
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
+        assert!(job.task.lock().unwrap_or_else(|error| error.into_inner()).is_none());
     }
 
     #[test]
     fn test_activation_releases_job_when_worker_queue_is_stopped() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let mut operation = manager
             .try_submit(Default::default(), move |scope| {
                 let job = PreparedLocalJob::new(
@@ -1283,21 +1160,13 @@ mod activation_state_tests {
                     .expect_err("activation must report a stopped worker queue");
                 assert_eq!("local worker queue is full", failure.summary.as_str());
                 let snapshot = OperationControl::snapshot(&*job);
-                assert_eq!(
-                    qubit_operation::ExecutionPhase::Finished,
-                    snapshot.execution
-                );
+                assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
                 assert!(snapshot.input_released);
                 assert_eq!(
                     Some(qubit_operation::SettlementStatus::Released),
                     snapshot.settlement.map(|settlement| settlement.status)
                 );
-                assert!(
-                    job.task
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .is_none()
-                );
+                assert!(job.task.lock().unwrap_or_else(|error| error.into_inner()).is_none());
                 Ok::<_, ()>(())
             })
             .expect("parent operation");
@@ -1340,8 +1209,7 @@ mod activation_state_tests {
             .expect("worker reaches the barrier");
 
         let queued_work = Arc::new(AtomicUsize::new(0));
-        let queue_limit =
-            executor.inner.config.queue_capacity + executor.inner.config.waiter_capacity;
+        let queue_limit = executor.inner.config.queue_capacity + executor.inner.config.waiter_capacity;
         for _ in 0..queue_limit {
             let queued_work = Arc::clone(&queued_work);
             assert!(
@@ -1369,12 +1237,8 @@ mod activation_state_tests {
                 let job = PreparedLocalJob::<String, (), ()>::new(
                     Arc::clone(&executor_for_job.inner),
                     String::from("rejected request"),
-                    executor_for_job
-                        .reserve_slot()
-                        .expect("queue or waiter permit"),
-                    Arc::new(Mutex::new(
-                        executor_for_job.reserve_bytes(7).expect("owned permit"),
-                    )),
+                    executor_for_job.reserve_slot().expect("queue or waiter permit"),
+                    Arc::new(Mutex::new(executor_for_job.reserve_bytes(7).expect("owned permit"))),
                     executor_for_job.reserve_handle().expect("handle permit"),
                     LocalFactObserver::new(),
                     |_| panic!("a rejected worker job must not run"),
@@ -1385,28 +1249,15 @@ mod activation_state_tests {
                 assert_eq!("local worker queue is full", failure.summary.as_str());
 
                 let snapshot = OperationControl::snapshot(&*job);
-                assert_eq!(
-                    qubit_operation::ExecutionPhase::Finished,
-                    snapshot.execution
-                );
+                assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
                 assert!(snapshot.input_released);
                 assert_eq!(
                     Some(qubit_operation::SettlementStatus::Released),
                     snapshot.settlement.map(|s| s.status)
                 );
                 assert_eq!(None, job.take_request());
-                assert!(
-                    job.task
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .is_none()
-                );
-                assert!(
-                    job._slot
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .is_none()
-                );
+                assert!(job.task.lock().unwrap_or_else(|error| error.into_inner()).is_none());
+                assert!(job._slot.lock().unwrap_or_else(|error| error.into_inner()).is_none());
                 assert!(
                     job._owned_permit
                         .lock()
@@ -1424,9 +1275,7 @@ mod activation_state_tests {
                 assert_eq!(0, executor_for_job.inner.byte_slots.used());
                 assert_eq!(0, executor_for_job.inner.handle_slots.used());
                 assert_eq!(0, queued_work_for_job.load_seq_cst());
-                *observed_job
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(job);
+                *observed_job.lock().unwrap_or_else(|error| error.into_inner()) = Some(job);
                 Ok::<_, ()>(())
             })
             .expect("parent operation");
@@ -1441,26 +1290,18 @@ mod activation_state_tests {
             .send(())
             .expect("worker is still waiting");
         let drain_deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while queued_work.load_seq_cst() < queue_limit && std::time::Instant::now() < drain_deadline
-        {
+        while queued_work.load_seq_cst() < queue_limit && std::time::Instant::now() < drain_deadline {
             std::thread::yield_now();
         }
-        assert_eq!(
-            queue_limit,
-            queued_work.load_seq_cst(),
-            "accepted queue entries drain"
-        );
+        assert_eq!(queue_limit, queued_work.load_seq_cst(), "accepted queue entries drain");
         let job = observed
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .take()
             .expect("rejected prepared job");
         assert!(
-            OperationControl::poll_release(
-                &*job,
-                &mut std::task::Context::from_waker(std::task::Waker::noop())
-            )
-            .is_ready()
+            OperationControl::poll_release(&*job, &mut std::task::Context::from_waker(std::task::Waker::noop()))
+                .is_ready()
         );
     }
 }
@@ -1521,8 +1362,7 @@ mod lifecycle_tests {
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let executor_for_assertions = executor.clone();
         let observed = Arc::new(Mutex::new(None));
         let observed_job = Arc::clone(&observed);
@@ -1532,9 +1372,7 @@ mod lifecycle_tests {
                     Arc::clone(&executor.inner),
                     (),
                     executor.reserve_slot().expect("queue slot"),
-                    Arc::new(Mutex::new(
-                        executor.reserve_bytes(19).expect("owned permit"),
-                    )),
+                    Arc::new(Mutex::new(executor.reserve_bytes(19).expect("owned permit"))),
                     executor.reserve_handle().expect("handle permit"),
                     LocalFactObserver::new(),
                     |_| panic!("a stop accepted before start must skip the worker"),
@@ -1546,15 +1384,12 @@ mod lifecycle_tests {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .wakers[0] = Some(Waker::from(Arc::new(PanicPayloadWake)));
                 PreparedExternalOperation::bind(&*job, scope.id()).expect("bind job identity");
-                *observed_job
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(Arc::clone(&job));
+                *observed_job.lock().unwrap_or_else(|error| error.into_inner()) = Some(Arc::clone(&job));
                 // Cancellation may already be accepted by the operation
                 // scope while forwarding it to this local control is queued.
                 assert!(scope.context().request_stop(StopReason::UserCancelled));
                 assert!(!scope.context().request_stop(StopReason::Timeout));
-                PreparedExternalOperation::activate(job, scope)
-                    .expect("activation queues the stopped job");
+                PreparedExternalOperation::activate(job, scope).expect("activation queues the stopped job");
 
                 // Parent completion does not imply that its queued child has
                 // been dequeued and settled. Wait on the child's lifecycle
@@ -1592,10 +1427,7 @@ mod lifecycle_tests {
         let snapshot = OperationControl::snapshot(&*job);
         assert_eq!(ExecutionPhase::Finished, snapshot.execution);
         assert!(snapshot.input_released);
-        assert_eq!(
-            Some(StopReason::UserCancelled),
-            snapshot.stop.map(|stop| stop.reason)
-        );
+        assert_eq!(Some(StopReason::UserCancelled), snapshot.stop.map(|stop| stop.reason));
         assert_eq!(
             Some(qubit_operation::ChildOutcomeKind::Stopped),
             snapshot.outcome.map(|outcome| outcome.kind)
@@ -1606,14 +1438,8 @@ mod lifecycle_tests {
             .expect("stopped queued work returns its byte reservation before settlement");
 
         let mut cx = Context::from_waker(Waker::noop());
-        assert!(matches!(
-            OperationControl::poll_outcome(&*job, &mut cx),
-            Poll::Ready(_)
-        ));
-        assert!(matches!(
-            OperationControl::poll_release(&*job, &mut cx),
-            Poll::Ready(_)
-        ));
+        assert!(matches!(OperationControl::poll_outcome(&*job, &mut cx), Poll::Ready(_)));
+        assert!(matches!(OperationControl::poll_release(&*job, &mut cx), Poll::Ready(_)));
         assert!(
             matches!(OperationControl::poll_settlement(&*job, &mut cx), Poll::Ready(report) if report.status == qubit_operation::SettlementStatus::Released)
         );
@@ -1650,7 +1476,6 @@ mod tests {
     struct AlternateError(u8);
 
     use qubit_atomic::atomic::primitive::AtomicUsize;
-
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationControl;
     use qubit_operation::OperationManager;
@@ -1662,10 +1487,7 @@ mod tests {
     use crate::operation::LocalFactObserver;
     use crate::operation::executor::LocalIoExecutor;
 
-    fn prepare<T, E, F>(
-        executor: &LocalIoExecutor,
-        task: F,
-    ) -> std::sync::Arc<PreparedLocalJob<(), T, E>>
+    fn prepare<T, E, F>(executor: &LocalIoExecutor, task: F) -> std::sync::Arc<PreparedLocalJob<(), T, E>>
     where
         T: Send + 'static,
         E: Send + 'static,
@@ -1685,8 +1507,7 @@ mod tests {
     #[test]
     fn test_external_bind_is_one_shot_and_success_is_observable() {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let prepared = prepare(&executor, |_| OperationOutcome::<u8, ()>::Succeeded(42));
         let mut handle = manager
             .try_submit_external(Default::default(), std::sync::Arc::clone(&prepared))
@@ -1711,8 +1532,7 @@ mod tests {
         use std::task::Waker;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let prepared = PreparedLocalJob::new(
             std::sync::Arc::clone(&executor.inner),
             String::from("request payload"),
@@ -1722,9 +1542,7 @@ mod tests {
             LocalFactObserver::new(),
             |request| {
                 assert_eq!("request payload", request);
-                OperationOutcome::<usize, std::io::Error>::Failed(std::io::Error::other(
-                    "domain failure",
-                ))
+                OperationOutcome::<usize, std::io::Error>::Failed(std::io::Error::other("domain failure"))
             },
         );
         let mut handle = manager
@@ -1752,8 +1570,7 @@ mod tests {
     #[test]
     fn test_external_lifecycle_matrix_covers_distinct_typed_jobs_and_release() {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
 
         let first = PreparedLocalJob::new(
             Arc::clone(&executor.inner),
@@ -1764,9 +1581,7 @@ mod tests {
             LocalFactObserver::new(),
             |request| {
                 assert_eq!(7, request.0);
-                OperationOutcome::<MatrixResult, MatrixError>::Succeeded(MatrixResult(
-                    "seven".into(),
-                ))
+                OperationOutcome::<MatrixResult, MatrixError>::Succeeded(MatrixResult("seven".into()))
             },
         );
         let mut first_handle = manager
@@ -1812,11 +1627,7 @@ mod tests {
                     Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
                     executor.reserve_handle().unwrap(),
                     LocalFactObserver::new(),
-                    |_| {
-                        OperationOutcome::<AlternateResult, AlternateError>::Succeeded(
-                            AlternateResult(1),
-                        )
-                    },
+                    |_| OperationOutcome::<AlternateResult, AlternateError>::Succeeded(AlternateResult(1)),
                 );
                 PreparedExternalOperation::bind(&*job, other_id).unwrap();
                 let failure = PreparedExternalOperation::activate(job.clone(), scope).unwrap_err();
@@ -1842,22 +1653,17 @@ mod tests {
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
 
         let failed = prepare(&executor, |_| OperationOutcome::<(), _>::Failed("expected"));
-        let mut failed_handle = manager
-            .try_submit_external(Default::default(), failed)
-            .unwrap();
+        let mut failed_handle = manager.try_submit_external(Default::default(), failed).unwrap();
         assert!(matches!(
             failed_handle.wait_outcome().unwrap(),
             OperationOutcome::Failed("expected")
         ));
 
         let panicked = prepare::<(), (), _>(&executor, |_| std::panic::panic_any(PanicOnDrop));
-        let mut panic_handle = manager
-            .try_submit_external(Default::default(), panicked)
-            .unwrap();
+        let mut panic_handle = manager.try_submit_external(Default::default(), panicked).unwrap();
         assert!(matches!(
             panic_handle.wait_outcome().unwrap(),
             OperationOutcome::ExecutionFailed(_)
@@ -1883,8 +1689,7 @@ mod tests {
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let mut release = ReleaseGuard(Some(release_tx));
@@ -1898,9 +1703,7 @@ mod tests {
         let mut handle = manager
             .try_submit_external(Default::default(), std::sync::Arc::clone(&prepared))
             .unwrap();
-        started_rx
-            .recv_timeout(std::time::Duration::from_secs(5))
-            .unwrap();
+        started_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
 
         OperationControl::request_stop(&*prepared, qubit_operation::StopReason::UserCancelled);
         let stopped = OperationControl::snapshot(&*prepared);
@@ -1917,10 +1720,7 @@ mod tests {
         // wait_outcome is the synchronization point: the worker has completed
         // and published all lifecycle state before the adapter is polled.
         let completed = OperationControl::snapshot(&*prepared);
-        assert_eq!(
-            qubit_operation::ExecutionPhase::Finished,
-            completed.execution
-        );
+        assert_eq!(qubit_operation::ExecutionPhase::Finished, completed.execution);
         assert!(completed.input_released);
         assert_eq!(
             Some(qubit_operation::SettlementStatus::Released),
@@ -1950,8 +1750,7 @@ mod tests {
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor =
-            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let prepared = prepare(&executor, |_| OperationOutcome::<(), ()>::Succeeded(()));
         let id = manager
             .try_submit(Default::default(), |_| Ok::<(), ()>(()))
@@ -1969,10 +1768,7 @@ mod tests {
             let port = prepared.port.lock().unwrap();
             assert!(port.wakers[1].is_some(), "outcome poll registers its waker");
             assert!(port.wakers[2].is_some(), "release poll registers its waker");
-            assert!(
-                port.wakers[3].is_some(),
-                "settlement poll registers its waker"
-            );
+            assert!(port.wakers[3].is_some(), "settlement poll registers its waker");
         }
 
         OperationControl::request_stop(&*prepared, qubit_operation::StopReason::UserCancelled);
@@ -1990,7 +1786,6 @@ mod tests {
 
 #[cfg(test)]
 mod prepared_job_ownership_tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::task::Context;
@@ -1998,6 +1793,7 @@ mod prepared_job_ownership_tests {
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationControl;
     use qubit_operation::OperationManager;
@@ -2039,8 +1835,7 @@ mod prepared_job_ownership_tests {
         use std::task::Poll;
 
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let job = make_job(&executor);
         let id = operation_id(&manager);
         PreparedExternalOperation::bind(&*job, id).expect("bind identity");
@@ -2083,10 +1878,7 @@ mod prepared_job_ownership_tests {
         // SAFETY: the RawWaker owns an Arc reference retained through the poll.
         unsafe { Arc::<PreparedLocalJob<String, (), ()>>::increment_strong_count(data.cast()) };
         let job = unsafe { &*(data.cast::<PreparedLocalJob<String, (), ()>>()) };
-        job.port
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .outcome = Some(OperationOutcome::Succeeded(()));
+        job.port.lock().unwrap_or_else(|error| error.into_inner()).outcome = Some(OperationOutcome::Succeeded(()));
         std::task::RawWaker::new(data, &PUBLISH_OUTCOME_VTABLE)
     }
 
@@ -2112,20 +1904,14 @@ mod prepared_job_ownership_tests {
     #[test]
     fn test_outcome_poll_rechecks_after_waker_clone_publishes_result() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let job = make_job(&executor);
         #[cfg(panic = "unwind")]
         crate::operation::poison_test_mutex(&job._owned_permit);
         let raw = Arc::into_raw(Arc::clone(&job)).cast_mut().cast::<()>();
         // SAFETY: the RawWaker owns an Arc reference and is dropped after the
         // poll; its clone callback publishes the worker result between checks.
-        let hostile = unsafe {
-            Waker::from_raw(std::task::RawWaker::new(
-                raw.cast_const(),
-                &PUBLISH_OUTCOME_VTABLE,
-            ))
-        };
+        let hostile = unsafe { Waker::from_raw(std::task::RawWaker::new(raw.cast_const(), &PUBLISH_OUTCOME_VTABLE)) };
         let mut context = Context::from_waker(&hostile);
 
         assert!(matches!(
@@ -2138,12 +1924,10 @@ mod prepared_job_ownership_tests {
     #[cfg(panic = "unwind")]
     fn test_request_stop_recovers_poisoned_port_and_wakes_registered_waiter() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let job = make_job(&executor);
         let wake_count = Arc::new(WakeCount(AtomicUsize::new(0)));
-        job.port.lock().expect("job state port").wakers[0] =
-            Some(Waker::from(Arc::clone(&wake_count)));
+        job.port.lock().expect("job state port").wakers[0] = Some(Waker::from(Arc::clone(&wake_count)));
         job.poison_lifecycle_locks();
 
         OperationControl::request_stop(&*job, qubit_operation::StopReason::UserCancelled);
@@ -2151,10 +1935,7 @@ mod prepared_job_ownership_tests {
         assert_eq!(1, wake_count.0.load_seq_cst());
         assert_eq!(
             Some(qubit_operation::StopReason::UserCancelled),
-            job.port
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .stop
+            job.port.lock().unwrap_or_else(|error| error.into_inner()).stop
         );
     }
 
@@ -2163,8 +1944,7 @@ mod prepared_job_ownership_tests {
         use qubit_operation::StopReason;
 
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let task_ran = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
         let observed = Arc::new(Mutex::new(None));
         let observed_job = Arc::clone(&observed);
@@ -2178,9 +1958,7 @@ mod prepared_job_ownership_tests {
                     String::from("cancel before activation"),
                     executor_for_job.reserve_slot().expect("queue slot"),
                     Arc::new(Mutex::new(
-                        executor_for_job
-                            .reserve_bytes(17)
-                            .expect("owned byte permit"),
+                        executor_for_job.reserve_bytes(17).expect("owned byte permit"),
                     )),
                     executor_for_job.reserve_handle().expect("handle permit"),
                     LocalFactObserver::new(),
@@ -2224,10 +2002,7 @@ mod prepared_job_ownership_tests {
             .take()
             .expect("prepared job");
         let snapshot = OperationControl::snapshot(&*job);
-        assert_eq!(
-            qubit_operation::ExecutionPhase::Finished,
-            snapshot.execution
-        );
+        assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
         assert!(snapshot.input_released);
         assert_eq!(0, executor.inner.byte_slots.used());
     }
@@ -2242,8 +2017,7 @@ mod prepared_job_ownership_tests {
     #[test]
     fn test_prepared_request_is_transferred_at_most_once() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor =
-            LocalIoExecutor::new(manager, LocalExecutionConfig::default()).expect("executor");
+        let executor = LocalIoExecutor::new(manager, LocalExecutionConfig::default()).expect("executor");
         let job = make_job(&executor);
 
         assert_eq!(Some(String::from("owned request")), job.take_request());
@@ -2253,14 +2027,11 @@ mod prepared_job_ownership_tests {
     #[test]
     fn test_finish_released_clears_prepared_state_and_publishes_settlement() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let job = make_job(&executor);
         let id = operation_id(&manager);
         PreparedExternalOperation::bind(&*job, id).expect("bind job identity");
-        let wakes: Vec<_> = (0..4)
-            .map(|_| Arc::new(WakeCount(AtomicUsize::new(0))))
-            .collect();
+        let wakes: Vec<_> = (0..4).map(|_| Arc::new(WakeCount(AtomicUsize::new(0)))).collect();
         {
             let mut port = job.port.lock().unwrap_or_else(|error| error.into_inner());
             port.wakers = std::array::from_fn(|index| Some(Waker::from(Arc::clone(&wakes[index]))));
@@ -2271,28 +2042,15 @@ mod prepared_job_ownership_tests {
         job.finish_released(id);
 
         let snapshot = OperationControl::snapshot(&*job);
-        assert_eq!(
-            qubit_operation::ExecutionPhase::Finished,
-            snapshot.execution
-        );
+        assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
         assert!(snapshot.input_released);
         assert_eq!(
             Some(qubit_operation::SettlementStatus::Released),
             snapshot.settlement.map(|s| s.status)
         );
         assert_eq!(None, job.take_request());
-        assert!(
-            job.task
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
-        assert!(
-            job._slot
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_none()
-        );
+        assert!(job.task.lock().unwrap_or_else(|error| error.into_inner()).is_none());
+        assert!(job._slot.lock().unwrap_or_else(|error| error.into_inner()).is_none());
         assert!(
             job._owned_permit
                 .lock()
@@ -2317,16 +2075,12 @@ mod prepared_job_ownership_tests {
     #[test]
     fn test_abandon_only_publishes_terminal_state_after_binding() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
 
         let unbound = make_job(&executor);
         PreparedExternalOperation::abandon(Arc::clone(&unbound));
         {
-            let port = unbound
-                .port
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
+            let port = unbound.port.lock().unwrap_or_else(|error| error.into_inner());
             assert_eq!(qubit_operation::ExecutionPhase::Queued, port.phase);
             assert!(!port.released);
             assert!(port.settlement.is_none());
@@ -2337,10 +2091,7 @@ mod prepared_job_ownership_tests {
         PreparedExternalOperation::bind(&*bound, id).expect("bind job identity");
         PreparedExternalOperation::abandon(Arc::clone(&bound));
         let snapshot = OperationControl::snapshot(&*bound);
-        assert_eq!(
-            qubit_operation::ExecutionPhase::Finished,
-            snapshot.execution
-        );
+        assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
         assert!(snapshot.input_released);
         assert_eq!(
             Some(qubit_operation::SettlementStatus::Released),
@@ -2355,8 +2106,7 @@ mod prepared_job_ownership_tests {
         use std::task::Poll;
 
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let job = make_job(&executor);
         let id = operation_id(&manager);
         #[cfg(panic = "unwind")]
@@ -2388,10 +2138,7 @@ mod prepared_job_ownership_tests {
             Poll::Ready(report) if report.operation_id == id && report.status == qubit_operation::SettlementStatus::Released
         ));
         let snapshot = OperationControl::snapshot(&*job);
-        assert_eq!(
-            qubit_operation::ExecutionPhase::Finished,
-            snapshot.execution
-        );
+        assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
         assert!(snapshot.input_released);
         assert!(snapshot.outcome.is_none());
     }
@@ -2399,8 +2146,7 @@ mod prepared_job_ownership_tests {
     #[test]
     fn test_activation_after_request_transfer_fails_and_releases_job() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let mut parent = manager
             .try_submit(Default::default(), move |scope| {
                 let job = make_job(&executor);
@@ -2412,10 +2158,7 @@ mod prepared_job_ownership_tests {
                 assert_eq!("local request already taken", failure.summary.as_str());
 
                 let snapshot = OperationControl::snapshot(&*job);
-                assert_eq!(
-                    qubit_operation::ExecutionPhase::Finished,
-                    snapshot.execution
-                );
+                assert_eq!(qubit_operation::ExecutionPhase::Finished, snapshot.execution);
                 assert!(snapshot.input_released);
                 assert_eq!(
                     Some(qubit_operation::SettlementStatus::Released),
@@ -2455,8 +2198,7 @@ mod scoped_job_tests {
     #[test]
     fn test_scoped_worker_receives_bound_identity_and_manager_consumes_result_once() {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let observed_id = Arc::new(Mutex::new(None));
         let worker_id = Arc::clone(&observed_id);
         let job = PreparedLocalJob::new_scoped(
@@ -2494,12 +2236,7 @@ mod scoped_job_tests {
             Poll::Ready(report) if report.operation_id == id
                 && report.status == qubit_operation::SettlementStatus::Released
         ));
-        assert_eq!(
-            Some(id),
-            *observed_id
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-        );
+        assert_eq!(Some(id), *observed_id.lock().unwrap_or_else(|error| error.into_inner()));
         assert!(matches!(outcome, OperationOutcome::Succeeded(37)));
         assert!(matches!(
             PreparedExternalOperation::poll_take_outcome(&*job, &mut context),

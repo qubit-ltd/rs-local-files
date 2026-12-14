@@ -41,24 +41,14 @@ impl CloseWaitRegistration {
     /// # Parameters
     /// - `waker` — current task waker to notify when close is published.
     pub(super) fn poll(&mut self, waker: &Waker) -> Poll<io::Result<()>> {
-        let result = {
-            self.state
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .result()
-        };
+        let result = { self.state.lock().unwrap_or_else(|error| error.into_inner()).result() };
         if let Some(result) = result {
             return Poll::Ready(result);
         }
         let registered_waker = match super::clone_poll_waker(waker) {
             Ok(waker) => waker,
             Err(payload) => {
-                let result = {
-                    self.state
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .result()
-                };
+                let result = { self.state.lock().unwrap_or_else(|error| error.into_inner()).result() };
                 if let Some(result) = result {
                     super::dispose_panic_payload(payload);
                     return Poll::Ready(result);
@@ -93,12 +83,13 @@ impl Drop for CloseWaitRegistration {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::panic::catch_unwind;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::task::Poll;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::CloseWaitRegistration;
     use super::WorkerWalkCloseState;
@@ -109,8 +100,7 @@ mod tests {
     }
 
     unsafe fn panic_drop_clone(data: *const ()) -> std::task::RawWaker {
-        let probe =
-            std::mem::ManuallyDrop::new(unsafe { Arc::<PanicDropProbe>::from_raw(data.cast()) });
+        let probe = std::mem::ManuallyDrop::new(unsafe { Arc::<PanicDropProbe>::from_raw(data.cast()) });
         std::task::RawWaker::new(Arc::into_raw(Arc::clone(&probe)).cast(), &PANIC_DROP_VTABLE)
     }
 
@@ -119,8 +109,7 @@ mod tests {
     }
 
     unsafe fn panic_drop_wake_by_ref(data: *const ()) {
-        let _probe =
-            std::mem::ManuallyDrop::new(unsafe { Arc::<PanicDropProbe>::from_raw(data.cast()) });
+        let _probe = std::mem::ManuallyDrop::new(unsafe { Arc::<PanicDropProbe>::from_raw(data.cast()) });
     }
 
     unsafe fn panic_drop_drop(data: *const ()) {
@@ -156,13 +145,12 @@ mod tests {
 
     unsafe fn no_op_waker_callback(_: *const ()) {}
 
-    static PUBLISH_CLOSE_THEN_PANIC_VTABLE: std::task::RawWakerVTable =
-        std::task::RawWakerVTable::new(
-            publish_close_then_panic_clone,
-            no_op_waker_callback,
-            no_op_waker_callback,
-            no_op_waker_callback,
-        );
+    static PUBLISH_CLOSE_THEN_PANIC_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
+        publish_close_then_panic_clone,
+        no_op_waker_callback,
+        no_op_waker_callback,
+        no_op_waker_callback,
+    );
 
     static PANIC_DROP_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
         panic_drop_clone,
@@ -232,9 +220,7 @@ mod tests {
             let waker = panic_drop_waker(Arc::clone(&probe));
             let mut registration = CloseWaitRegistration::new(Arc::clone(&state));
 
-            let polled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                registration.poll(&waker)
-            }));
+            let polled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| registration.poll(&waker)));
             assert!(
                 polled.is_ok(),
                 "unused waker destructor must not replace terminal result"
@@ -309,10 +295,7 @@ mod tests {
             Arc::strong_count(&probe),
             "published waiter releases its stored waker"
         );
-        assert!(matches!(
-            registration.poll(Waker::noop()),
-            Poll::Ready(Ok(()))
-        ));
+        assert!(matches!(registration.poll(Waker::noop()), Poll::Ready(Ok(()))));
     }
 
     #[test]
@@ -323,17 +306,12 @@ mod tests {
         let canceled_probe = panic_drop_probe();
         let canceled_waker = panic_drop_waker(Arc::clone(&canceled_probe));
         assert!(canceled.poll(&canceled_waker).is_pending());
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(canceled_waker)))
-                .is_err()
-        );
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(canceled_waker))).is_err());
         canceled_probe.panic_on_drop.store_seq_cst(true);
 
         let replacement_probe = panic_drop_probe();
         let replacement_waker = panic_drop_waker(Arc::clone(&replacement_probe));
-        let replaced = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            canceled.poll(&replacement_waker)
-        }));
+        let replaced = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| canceled.poll(&replacement_waker)));
         assert!(replaced.is_ok());
         assert!(replaced.unwrap().is_pending());
         assert_eq!(
@@ -341,16 +319,12 @@ mod tests {
             canceled_probe.drops.load_seq_cst(),
             "replaced registration waker was disposed"
         );
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(replacement_waker)))
-                .is_err()
-        );
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(replacement_waker))).is_err());
         replacement_probe.panic_on_drop.store_seq_cst(true);
 
         let mut other = CloseWaitRegistration::new(Arc::clone(&state));
         assert!(other.poll(Waker::noop()).is_pending());
-        let canceled_drop =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(canceled)));
+        let canceled_drop = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(canceled)));
         assert!(
             canceled_drop.is_ok(),
             "cancellation must contain the removed waker destructor panic"

@@ -8,7 +8,6 @@
 
 #![cfg(feature = "async")]
 
-use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -17,6 +16,7 @@ use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_local_files::LocalExecutionConfig;
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::operation::LocalCreateFailure;
@@ -75,8 +75,7 @@ fn block_on<F: Future>(future: F) -> F::Output {
 #[test]
 fn test_local_temp_resource_is_a_send_sync_control_port() {
     assert_send_sync::<qubit_local_files::operation::LocalTempResource>();
-    assert_send_sync::<qubit_operation::ResourceRef<qubit_local_files::operation::LocalTempResource>>(
-    );
+    assert_send_sync::<qubit_operation::ResourceRef<qubit_local_files::operation::LocalTempResource>>();
 }
 
 #[test]
@@ -106,21 +105,11 @@ fn test_created_temp_file_is_cleaned_after_scope_ends_and_access_returns() {
     let OperationOutcome::Succeeded(access) = outcome else {
         panic!("temp creation should succeed");
     };
-    assert_eq!(
-        std::fs::read_dir(parent.path())
-            .expect("read parent")
-            .count(),
-        1
-    );
+    assert_eq!(std::fs::read_dir(parent.path()).expect("read parent").count(), 1);
     drop(access);
     let settlement = block_on(operation.wait_settlement());
     assert_eq!(settlement.recovery_count, 0);
-    assert_eq!(
-        std::fs::read_dir(parent.path())
-            .expect("read parent")
-            .count(),
-        0
-    );
+    assert_eq!(std::fs::read_dir(parent.path()).expect("read parent").count(), 0);
     let mut next = submit_temp_file(
         filesystem,
         executor,
@@ -129,8 +118,7 @@ fn test_created_temp_file_is_cleaned_after_scope_ends_and_access_returns() {
         LocalTempFileOptions::new().with_parent(parent.path()),
     )
     .expect("one-byte disk reservation returned after confirmed cleanup");
-    let OperationOutcome::Succeeded(access) = block_on(next.wait_outcome()).expect("outcome")
-    else {
+    let OperationOutcome::Succeeded(access) = block_on(next.wait_outcome()).expect("outcome") else {
         panic!("disk permit should be reusable");
     };
     drop(access);
@@ -142,8 +130,7 @@ fn test_created_temp_directory_is_cleaned_after_scope_ends_and_access_returns() 
     let _guard = lock_temp_operation_test();
     let parent = tempfile::tempdir().expect("temporary parent");
     let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-    let executor =
-        LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
+    let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let mut operation = submit_temp_directory(
         filesystem,
@@ -157,28 +144,17 @@ fn test_created_temp_directory_is_cleaned_after_scope_ends_and_access_returns() 
     let OperationOutcome::Succeeded(access) = outcome else {
         panic!("temp creation should succeed");
     };
-    assert_eq!(
-        std::fs::read_dir(parent.path())
-            .expect("read parent")
-            .count(),
-        1
-    );
+    assert_eq!(std::fs::read_dir(parent.path()).expect("read parent").count(), 1);
     drop(access);
     let settlement = block_on(operation.wait_settlement());
     assert_eq!(settlement.recovery_count, 0);
-    assert_eq!(
-        std::fs::read_dir(parent.path())
-            .expect("read parent")
-            .count(),
-        0
-    );
+    assert_eq!(std::fs::read_dir(parent.path()).expect("read parent").count(), 0);
 }
 
 #[test]
 fn test_rejected_temp_creation_returns_the_original_request_options() {
     let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-    let executor =
-        LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
+    let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
     let filesystem = LocalFileSystem::host().expect("filesystem");
     manager.close_admission();
 
@@ -237,9 +213,7 @@ fn test_temp_handle_capacity_rejects_without_mutation_and_recovers_for_retry() {
         LocalTempFileOptions::new().with_parent(parent.path()),
     )
     .expect("first request admitted");
-    let OperationOutcome::Succeeded(access) =
-        block_on(first.wait_outcome()).expect("first outcome")
-    else {
+    let OperationOutcome::Succeeded(access) = block_on(first.wait_outcome()).expect("first outcome") else {
         panic!("first temporary file should be created");
     };
 
@@ -269,25 +243,12 @@ fn test_temp_handle_capacity_rejects_without_mutation_and_recovers_for_retry() {
         block_on(rejected_directory.wait_outcome()).expect("rejected directory outcome"),
         OperationOutcome::Failed(LocalCreateFailure::Capacity)
     ));
-    assert_eq!(
-        0,
-        block_on(rejected_directory.wait_settlement()).recovery_count
-    );
-    assert_eq!(
-        1,
-        std::fs::read_dir(parent.path())
-            .expect("read parent")
-            .count()
-    );
+    assert_eq!(0, block_on(rejected_directory.wait_settlement()).recovery_count);
+    assert_eq!(1, std::fs::read_dir(parent.path()).expect("read parent").count());
 
     drop(access);
     assert_eq!(0, block_on(first.wait_settlement()).recovery_count);
-    assert_eq!(
-        0,
-        std::fs::read_dir(parent.path())
-            .expect("read parent")
-            .count()
-    );
+    assert_eq!(0, std::fs::read_dir(parent.path()).expect("read parent").count());
 
     let mut retry = submit_temp_directory(
         filesystem,
@@ -297,19 +258,12 @@ fn test_temp_handle_capacity_rejects_without_mutation_and_recovers_for_retry() {
         LocalTempDirectoryOptions::new().with_parent(parent.path()),
     )
     .expect("released handle capacity should admit retry");
-    let OperationOutcome::Succeeded(access) =
-        block_on(retry.wait_outcome()).expect("retry outcome")
-    else {
+    let OperationOutcome::Succeeded(access) = block_on(retry.wait_outcome()).expect("retry outcome") else {
         panic!("retry should create a directory");
     };
     drop(access);
     assert_eq!(0, block_on(retry.wait_settlement()).recovery_count);
-    assert_eq!(
-        0,
-        std::fs::read_dir(parent.path())
-            .expect("read parent")
-            .count()
-    );
+    assert_eq!(0, std::fs::read_dir(parent.path()).expect("read parent").count());
 }
 
 #[cfg(feature = "test-support")]
@@ -402,8 +356,7 @@ fn test_resolved_temp_recovery_releases_manager_and_cleanup_workers_within_bound
 
     let parent = tempfile::tempdir().expect("temporary parent");
     let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-    let executor =
-        LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
+    let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
     let mut operation = submit_temp_file(
         LocalFileSystem::host().expect("host filesystem"),
         executor.clone(),
@@ -412,20 +365,14 @@ fn test_resolved_temp_recovery_releases_manager_and_cleanup_workers_within_bound
         LocalTempFileOptions::new().with_parent(parent.path()),
     )
     .expect("operation admitted");
-    let OperationOutcome::Succeeded(access) =
-        block_on(operation.wait_outcome()).expect("operation outcome")
-    else {
+    let OperationOutcome::Succeeded(access) = block_on(operation.wait_outcome()).expect("operation outcome") else {
         panic!("temp creation should succeed");
     };
     let fault = install_test_fault_shared("temp-file-sandbox-remove").expect("cleanup fault");
     drop(access);
 
     let settlement = block_on(operation.wait_settlement());
-    let recovery = settlement
-        .recoveries
-        .first()
-        .expect("cleanup failure recovery")
-        .clone();
+    let recovery = settlement.recoveries.first().expect("cleanup failure recovery").clone();
     assert_eq!(recovery.snapshot().phase, RecoveryPhase::Pending);
 
     drop(fault);
@@ -434,11 +381,7 @@ fn test_resolved_temp_recovery_releases_manager_and_cleanup_workers_within_bound
         .expect("recovery retry accepted")
         .wait()
         .expect("retry completed");
-    assert_eq!(
-        retry.recovery.phase,
-        RecoveryPhase::Resolved,
-        "retry report: {retry:?}"
-    );
+    assert_eq!(retry.recovery.phase, RecoveryPhase::Resolved, "retry report: {retry:?}");
     assert_eq!(std::fs::read_dir(parent.path()).unwrap().count(), 0);
 
     drop(settlement);
@@ -471,11 +414,7 @@ struct RetryOnceCleanup {
     attempts: AtomicUsize,
 }
 impl AsyncCleanup<RetryOwner> for RetryOnceCleanup {
-    fn cleanup(
-        self: Arc<Self>,
-        owner: RetryOwner,
-        _context: CleanupContext,
-    ) -> CleanupFuture<RetryOwner> {
+    fn cleanup(self: Arc<Self>, owner: RetryOwner, _context: CleanupContext) -> CleanupFuture<RetryOwner> {
         let attempt = self.attempts.seq_cst().fetch_add(1);
         if attempt == 0 {
             let failure = CleanupFailure {
@@ -622,9 +561,7 @@ fn test_stop_after_creation_before_commit_retains_the_original_owner() {
             let id_slot = Arc::clone(&id_slot);
             let cleanup = Arc::clone(&cleanup);
             move |scope| async move {
-                let reservation = scope
-                    .reserve_resource()
-                    .map_err(LocalCreateFailure::Reservation)?;
+                let reservation = scope.reserve_resource().map_err(LocalCreateFailure::Reservation)?;
                 started_tx.send(()).expect("test receiver");
                 gate.await;
                 live.seq_cst().fetch_add(1);
@@ -644,10 +581,7 @@ fn test_stop_after_creation_before_commit_retains_the_original_owner() {
                         let mut id = id_slot.lock().expect("id lock");
                         let resource_id = reservation.retain_with_for_cleanup(owner, cleanup);
                         *id = Some(resource_id);
-                        Err(LocalCreateFailure::Retained {
-                            reason,
-                            resource_id,
-                        })
+                        Err(LocalCreateFailure::Retained { reason, resource_id })
                     }
                 }
             }
@@ -664,10 +598,7 @@ fn test_stop_after_creation_before_commit_retains_the_original_owner() {
     assert_eq!(settlement.recoveries.len(), 1);
     assert_eq!(
         settlement.recoveries[0].snapshot().resources.as_ref(),
-        &[id_slot
-            .lock()
-            .expect("id lock")
-            .expect("retained resource id")]
+        &[id_slot.lock().expect("id lock").expect("retained resource id")]
     );
     let retry = settlement.recoveries[0]
         .try_retry()
@@ -691,9 +622,7 @@ fn test_exhausted_resource_capacity_skips_creation() {
             move |scope| {
                 let _first = scope.reserve_resource().expect("first reservation");
                 match scope.reserve_resource() {
-                    Err(qubit_operation::ResourceCapacityError::CapacityExceeded) => {
-                        Ok::<(), ()>(())
-                    }
+                    Err(qubit_operation::ResourceCapacityError::CapacityExceeded) => Ok::<(), ()>(()),
                     Err(error) => panic!("unexpected reservation error: {error}"),
                     Ok(_reservation) => {
                         creates.seq_cst().fetch_add(1);
@@ -722,9 +651,7 @@ fn test_open_zero_reference_resource_can_be_reacquired_but_ended_scope_cannot() 
             let key = reference.key();
             let id = reference.id();
             drop(reference);
-            let reacquired = resource_scope
-                .get_resource(key)
-                .expect("Open+0 remains reachable");
+            let reacquired = resource_scope.get_resource(key).expect("Open+0 remains reachable");
             assert_eq!(reacquired.id(), id);
             drop(reacquired);
             resource_scope.end();

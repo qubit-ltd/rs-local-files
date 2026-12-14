@@ -56,11 +56,7 @@ impl<T: WorkerClosable> qubit_operation::AsyncCleanup<T> for WorkerCleanup<T> {
         resource.request_cleanup();
         let mut resource = Some(resource);
         Box::pin(std::future::poll_fn(move |cx| {
-            match resource
-                .as_ref()
-                .expect("cleanup resource retained")
-                .poll_cleanup(cx)
-            {
+            match resource.as_ref().expect("cleanup resource retained").poll_cleanup(cx) {
                 Poll::Pending => Poll::Pending,
                 Poll::Ready(Ok(())) => {
                     drop(resource.take());
@@ -89,13 +85,13 @@ impl<T: WorkerClosable> qubit_operation::AsyncCleanup<T> for WorkerCleanup<T> {
 
 #[cfg(test)]
 mod tests {
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::io;
     use std::sync::Arc;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::AsyncCleanup;
 
     use super::super::worker_closable::WorkerClosable;
@@ -123,9 +119,7 @@ mod tests {
             match &self.result {
                 Poll::Pending => Poll::Pending,
                 Poll::Ready(Ok(())) => Poll::Ready(Ok(())),
-                Poll::Ready(Err(error)) => {
-                    Poll::Ready(Err(io::Error::new(error.kind(), error.to_string())))
-                }
+                Poll::Ready(Err(error)) => Poll::Ready(Err(io::Error::new(error.kind(), error.to_string()))),
             }
         }
 
@@ -160,8 +154,7 @@ mod tests {
     #[test]
     fn test_worker_cleanup_retains_resource_until_worker_confirmation() {
         let (pending_resource, requests, drops) = resource(Poll::Pending, None);
-        let mut cleanup =
-            Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(pending_resource, context()));
+        let mut cleanup = Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(pending_resource, context()));
         let mut cx = Context::from_waker(Waker::noop());
 
         assert!(cleanup.as_mut().poll(&mut cx).is_pending());
@@ -171,8 +164,7 @@ mod tests {
         assert_eq!(drops.load_seq_cst(), 1);
 
         let (resource, requests, drops) = resource(Poll::Ready(Ok(())), None);
-        let mut cleanup =
-            Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
+        let mut cleanup = Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
         assert!(matches!(
             cleanup.as_mut().poll(&mut cx),
             Poll::Ready(qubit_operation::CleanupOutcome::Released)
@@ -191,9 +183,8 @@ mod tests {
 
     #[test]
     fn test_worker_cleanup_failure_returns_resource_with_failure_identity() {
-        let manager =
-            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default())
-                .expect("operation manager should be created");
+        let manager = qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default())
+            .expect("operation manager should be created");
         let resource_id = Arc::new(std::sync::Mutex::new(None));
         let id_for_operation = Arc::clone(&resource_id);
         let completion = manager
@@ -201,9 +192,7 @@ mod tests {
                 let resource_scope = scope
                     .resource_scope(qubit_operation::ResourceScopeOptions { capacity: 1 })
                     .expect("resource scope should be created");
-                let managed = resource_scope
-                    .manage(())
-                    .expect("resource should be registered");
+                let managed = resource_scope.manage(()).expect("resource should be registered");
                 *id_for_operation.lock().unwrap() = Some(managed.id());
                 drop(managed);
                 resource_scope.end();
@@ -219,8 +208,7 @@ mod tests {
         );
         #[cfg(panic = "unwind")]
         crate::operation::poison_test_mutex(&resource.resource_id);
-        let mut cleanup =
-            Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
+        let mut cleanup = Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
         let mut cx = Context::from_waker(Waker::noop());
         let outcome = cleanup.as_mut().poll(&mut cx);
 

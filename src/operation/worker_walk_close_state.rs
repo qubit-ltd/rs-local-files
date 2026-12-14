@@ -168,12 +168,13 @@ impl WorkerWalkCloseState {
 mod tests {
     use std::sync::Arc;
     use std::sync::Mutex;
-    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::task::Poll;
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::super::close_wait_registration::CloseWaitRegistration;
     use super::WorkerWalkCloseState;
@@ -194,7 +195,9 @@ mod tests {
 
     impl Wake for LockCheckingWake {
         fn wake(self: Arc<Self>) {
-            self.unlocked_drops.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
+            self.unlocked_drops
+                .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+                .fetch_add(1);
         }
     }
 
@@ -202,7 +205,9 @@ mod tests {
         fn drop(&mut self) {
             if let Ok(guard) = self.state.try_lock() {
                 drop(guard);
-                self.unlocked_drops.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
+                self.unlocked_drops
+                    .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+                    .fetch_add(1);
             }
         }
     }
@@ -308,7 +313,10 @@ mod tests {
 
     fn record_callback(probe: &CallbackProbe) {
         if probe.state.try_lock().is_err() {
-            probe.locked_callbacks.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
+            probe
+                .locked_callbacks
+                .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+                .fetch_add(1);
         }
     }
 

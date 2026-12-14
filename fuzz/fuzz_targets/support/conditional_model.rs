@@ -21,8 +21,8 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use qubit_atomic::atomic::primitive::AtomicBool;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
 use qubit_io::Output;
 use qubit_io::Streams;
 use qubit_local_files::LocalConditionalWriter;
@@ -243,9 +243,7 @@ pub(crate) fn run_model(data: &[u8], rooted: bool) -> Result<ConditionalWitness,
                 if let Some(opened) = writer.take() {
                     match opened.commit() {
                         Ok(saved) => {
-                            let hook_invoked = pending_hook_invoked
-                                .as_ref()
-                                .is_some_and(|flag| flag.load_seq_cst());
+                            let hook_invoked = pending_hook_invoked.as_ref().is_some_and(|flag| flag.load_seq_cst());
                             assert!(
                                 !(pending_hook_io_error && hook_invoked),
                                 "injected hook I/O error was ignored"
@@ -267,9 +265,7 @@ pub(crate) fn run_model(data: &[u8], rooted: bool) -> Result<ConditionalWitness,
                             pending_hook_invoked = None;
                         }
                         Err(error) => {
-                            let hook_invoked = pending_hook_invoked
-                                .as_ref()
-                                .is_some_and(|flag| flag.load_seq_cst());
+                            let hook_invoked = pending_hook_invoked.as_ref().is_some_and(|flag| flag.load_seq_cst());
                             let was_race = pending_race && hook_invoked;
                             if was_race {
                                 assert_eq!(error.publication(), LocalConditionalPublicationState::NotPublished);

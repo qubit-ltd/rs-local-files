@@ -135,8 +135,7 @@ pub(super) fn copy_symlink(
     let replaced_existing = action == CopyDestinationAction::Replace;
     match action {
         CopyDestinationAction::Skip => {
-            statistics.skipped =
-                checked_add(statistics.skipped, 1, source, destination, statistics)?;
+            statistics.skipped = checked_add(statistics.skipped, 1, source, destination, statistics)?;
             return Ok(statistics);
         }
         CopyDestinationAction::Replace => {}
@@ -327,8 +326,7 @@ mod rooted_copy_contract_tests {
         let parent = directory.path().join("missing-parent");
         let root = Root::open(directory.path()).expect("root authority should open");
         let source = Path::new("source-link").expect("source path should be valid");
-        let destination =
-            Path::new("missing-parent/target").expect("destination path should be valid");
+        let destination = Path::new("missing-parent/target").expect("destination path should be valid");
         let options = entry_options(LocalCopyConflictPolicy::Fail);
         let mut budget = CopyBudget::new(options);
 
@@ -342,15 +340,9 @@ mod rooted_copy_contract_tests {
         )
         .expect_err("actual symbolic-link publication requires unavailable permissions");
 
-        assert_eq!(
-            Some(LocalFileErrorKind::RequirementNotMet),
-            error.local_kind()
-        );
+        assert_eq!(Some(LocalFileErrorKind::RequirementNotMet), error.local_kind());
         assert!(!parent.exists(), "destination parent should remain absent");
-        assert!(
-            !parent.join("target").exists(),
-            "destination should remain absent"
-        );
+        assert!(!parent.join("target").exists(), "destination should remain absent");
     }
 }
 

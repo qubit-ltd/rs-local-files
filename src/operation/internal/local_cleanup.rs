@@ -57,13 +57,7 @@ fn clear_waker(state: &CleanupState) {
 ///
 /// * `state` — worker result and waiter state shared with the cleanup future.
 fn publish_cleanup_result(state: &CleanupState) {
-    let result = {
-        state
-            .pending_result
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-    };
+    let result = { state.pending_result.lock().unwrap_or_else(|e| e.into_inner()).take() };
     if let Some(result) = result {
         *state.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
     }
@@ -91,17 +85,11 @@ fn safe_wake(waker: Waker) {
 /// # Parameters
 ///
 /// * `result` — absent on successful release, or the native error and owner.
-fn cleanup_outcome(
-    result: Option<(crate::LocalFileError, LocalTempResource)>,
-) -> CleanupOutcome<LocalTempResource> {
+fn cleanup_outcome(result: Option<(crate::LocalFileError, LocalTempResource)>) -> CleanupOutcome<LocalTempResource> {
     match result {
         None => CleanupOutcome::Released,
         Some((error, resource)) => {
-            let failure = cleanup_failure(
-                &resource,
-                "native temporary cleanup failed",
-                Some(Arc::new(error)),
-            );
+            let failure = cleanup_failure(&resource, "native temporary cleanup failed", Some(Arc::new(error)));
             CleanupOutcome::Failed { failure, resource }
         }
     }
@@ -148,11 +136,9 @@ fn cleanup_resource_with(
             Some(LocalTempNative::Recovery(value)) => value.cleanup().map(|()| {
                 native.take();
             }),
-            Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::File(anchor))) => {
-                anchor.cleanup().map(|()| {
-                    native.take();
-                })
-            }
+            Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::File(anchor))) => anchor.cleanup().map(|()| {
+                native.take();
+            }),
             Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::Directory(anchor))) => {
                 anchor.cleanup().map(|()| {
                     native.take();
@@ -300,16 +286,10 @@ mod tests {
     unsafe fn wake_panics(_: *const ()) {
         std::panic::panic_any(())
     }
-    static CLONE_PANIC_VTABLE: RawWakerVTable =
-        RawWakerVTable::new(clone_panics, raw_noop, raw_noop, raw_noop);
-    static WAKE_PANIC_VTABLE: RawWakerVTable =
-        RawWakerVTable::new(raw_clone, wake_panics, wake_panics, raw_noop);
-    static COMPLETION_ON_CLONE_VTABLE: RawWakerVTable = RawWakerVTable::new(
-        publish_completion_on_clone,
-        raw_noop,
-        raw_noop,
-        drop_state_waker,
-    );
+    static CLONE_PANIC_VTABLE: RawWakerVTable = RawWakerVTable::new(clone_panics, raw_noop, raw_noop, raw_noop);
+    static WAKE_PANIC_VTABLE: RawWakerVTable = RawWakerVTable::new(raw_clone, wake_panics, wake_panics, raw_noop);
+    static COMPLETION_ON_CLONE_VTABLE: RawWakerVTable =
+        RawWakerVTable::new(publish_completion_on_clone, raw_noop, raw_noop, drop_state_waker);
     static COMPLETION_THEN_CLONE_PANIC_VTABLE: RawWakerVTable = RawWakerVTable::new(
         publish_completion_then_panic_on_clone,
         raw_noop,
@@ -338,9 +318,7 @@ mod tests {
 
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
-        release_tx
-            .send(())
-            .expect("release is ready before the wake");
+        release_tx.send(()).expect("release is ready before the wake");
         let blocking_wake = Arc::new(BlockingWake {
             entered: entered_tx,
             release: Mutex::new(release_rx),
@@ -348,15 +326,9 @@ mod tests {
         std::task::Wake::wake_by_ref(&blocking_wake);
         entered_rx.recv().expect("by-reference wake is observed");
 
-        let panic_waker =
-            unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &WAKE_PANIC_VTABLE)) };
+        let panic_waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &WAKE_PANIC_VTABLE)) };
         let cloned_panic_waker = panic_waker.clone();
-        assert!(
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-                || cloned_panic_waker.wake_by_ref()
-            ))
-            .is_err()
-        );
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| cloned_panic_waker.wake_by_ref())).is_err());
 
         safe_wake(Waker::from(Arc::new(DropPanics)));
     }
@@ -374,10 +346,7 @@ mod tests {
         }
     }
 
-    fn poll_for<F: Future>(
-        mut future: Pin<&mut F>,
-        timeout: std::time::Duration,
-    ) -> Option<F::Output> {
+    fn poll_for<F: Future>(mut future: Pin<&mut F>, timeout: std::time::Duration) -> Option<F::Output> {
         let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
         let mut context = Context::from_waker(&waker);
         let deadline = std::time::Instant::now() + timeout;
@@ -427,11 +396,7 @@ mod tests {
     }
 
     #[cfg(feature = "test-support")]
-    fn assert_cleanup_dispatch_retries(
-        resource: LocalTempResource,
-        parent: &std::path::Path,
-        fault: &str,
-    ) {
+    fn assert_cleanup_dispatch_retries(resource: LocalTempResource, parent: &std::path::Path, fault: &str) {
         let _fault = crate::test_support::install_test_fault(fault).expect("cleanup fault");
         let Err(_error) = cleanup_resource(&resource) else {
             panic!("first cleanup should retain the owner after injected failure");
@@ -446,8 +411,7 @@ mod tests {
     fn test_local_cleanup_dispatch_retries_file_and_directory_anchors() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
 
         let file_resource = test_owner(&manager, &executor, parent.path());
         {
@@ -458,9 +422,7 @@ mod tests {
             let anchor = file.cleanup_anchor();
             file.disarm_cleanup_on_drop();
             drop(file);
-            *native = Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::File(
-                anchor,
-            )));
+            *native = Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::File(anchor)));
         }
         assert_cleanup_dispatch_retries(file_resource, parent.path(), "temp-file-sandbox-remove");
 
@@ -473,36 +435,23 @@ mod tests {
             drop(file);
             let mut directory = LocalFileSystem::host()
                 .expect("filesystem")
-                .create_temp_directory_with_options(
-                    &LocalTempDirectoryOptions::new().with_parent(parent.path()),
-                )
+                .create_temp_directory_with_options(&LocalTempDirectoryOptions::new().with_parent(parent.path()))
                 .expect("temporary directory");
             let anchor = directory.cleanup_anchor();
             directory.disarm_cleanup_on_drop();
             drop(directory);
-            *native = Some(LocalTempNative::Unconfirmed(
-                LocalTempCleanupAnchor::Directory(anchor),
-            ));
+            *native = Some(LocalTempNative::Unconfirmed(LocalTempCleanupAnchor::Directory(anchor)));
         }
-        assert_cleanup_dispatch_retries(
-            directory_resource,
-            parent.path(),
-            "temp-directory-sandbox-remove",
-        );
+        assert_cleanup_dispatch_retries(directory_resource, parent.path(), "temp-directory-sandbox-remove");
     }
 
     #[test]
     fn test_cleanup_panic_releases_native_lock_and_retries_same_resource_id() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let resource = test_owner(&manager, &executor, parent.path());
-        let resource_id = resource
-            .id
-            .lock()
-            .expect("resource id lock")
-            .expect("registered id");
+        let resource_id = resource.id.lock().expect("resource id lock").expect("registered id");
 
         let error = super::cleanup_resource_with(&resource, || panic!("injected cleanup panic"))
             .expect_err("panic becomes an indeterminate cleanup error");
@@ -510,44 +459,25 @@ mod tests {
         assert_eq!(crate::LocalFileOperation::Cleanup, error.operation());
         assert_eq!(
             resource_id,
-            resource
-                .id
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .unwrap()
+            resource.id.lock().unwrap_or_else(|error| error.into_inner()).unwrap()
         );
         assert!(
             cleanup_resource(&resource).is_ok(),
             "poisoned native lock remains retryable"
         );
-        assert_eq!(
-            0,
-            std::fs::read_dir(parent.path())
-                .expect("temp parent")
-                .count()
-        );
+        assert_eq!(0, std::fs::read_dir(parent.path()).expect("temp parent").count());
     }
 
     #[test]
     fn test_local_cleanup_falls_back_to_reserving_capacity_and_recovers_poisoned_permit_lock() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let cleanup = Arc::new(LocalCleanup::new(executor.cleanup_executor()));
-        let context = || {
-            CleanupContext::new(qubit_operation::ContextOptions::default())
-                .expect("cleanup context")
-        };
+        let context = || CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
 
         let owner = test_owner(&manager, &executor, parent.path());
-        drop(
-            owner
-                .cleanup_permit
-                .lock()
-                .expect("cleanup permit lock")
-                .take(),
-        );
+        drop(owner.cleanup_permit.lock().expect("cleanup permit lock").take());
         assert!(matches!(
             block_on(Arc::clone(&cleanup).cleanup(owner, context())),
             CleanupOutcome::Released
@@ -569,12 +499,7 @@ mod tests {
             block_on(cleanup.cleanup(owner, context())),
             CleanupOutcome::Released
         ));
-        assert_eq!(
-            0,
-            std::fs::read_dir(parent.path())
-                .expect("temp parent")
-                .count()
-        );
+        assert_eq!(0, std::fs::read_dir(parent.path()).expect("temp parent").count());
     }
 
     #[test]
@@ -609,8 +534,7 @@ mod tests {
         );
         started_rx.recv().expect("worker reaches the gate");
         let owner = test_owner(&manager, &executor, parent.path());
-        let context = CleanupContext::new(qubit_operation::ContextOptions::default())
-            .expect("cleanup context");
+        let context = CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
         let mut future = Box::pin(cleanup.cleanup(owner, context));
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -622,9 +546,7 @@ mod tests {
 
         assert!(matches!(future.as_mut().poll(&mut context), Poll::Pending));
         gate_release_tx.send(()).expect("release worker gate");
-        entered_rx
-            .recv()
-            .expect("worker starts publishing cleanup result");
+        entered_rx.recv().expect("worker starts publishing cleanup result");
         assert!(matches!(
             future.as_mut().poll(&mut context),
             Poll::Ready(CleanupOutcome::Released)
@@ -658,9 +580,7 @@ mod tests {
                 .queue
                 .push(
                     Box::new(move || {
-                        gate_started_tx
-                            .send(())
-                            .expect("gate receiver remains open");
+                        gate_started_tx.send(()).expect("gate receiver remains open");
                         gate_release_rx.recv().expect("test releases worker gate");
                     }),
                     false,
@@ -678,15 +598,11 @@ mod tests {
             };
             file.path().to_path_buf()
         };
-        let context = CleanupContext::new(qubit_operation::ContextOptions::default())
-            .expect("cleanup context");
+        let context = CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
         let mut wait = Box::pin(Arc::clone(&cleanup).cleanup(owner, context));
         let waker = plain_waker();
         let mut task_context = Context::from_waker(&waker);
-        assert!(matches!(
-            wait.as_mut().poll(&mut task_context),
-            Poll::Pending
-        ));
+        assert!(matches!(wait.as_mut().poll(&mut task_context), Poll::Pending));
         drop(wait);
 
         let (following_tx, following_rx) = std::sync::mpsc::channel();
@@ -696,9 +612,7 @@ mod tests {
                 .queue
                 .push(
                     Box::new(move || {
-                        following_tx
-                            .send(())
-                            .expect("test observes following worker task");
+                        following_tx.send(()).expect("test observes following worker task");
                     }),
                     false,
                     1,
@@ -709,10 +623,7 @@ mod tests {
         following_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .expect("worker continues after detached cleanup wait");
-        assert!(
-            !path.exists(),
-            "detaching the wait does not cancel native cleanup"
-        );
+        assert!(!path.exists(), "detaching the wait does not cancel native cleanup");
         assert!(
             executor.reserve_cleanup().is_some(),
             "cleanup permit returns after completion"
@@ -741,9 +652,7 @@ mod tests {
                 .queue
                 .push(
                     Box::new(move || {
-                        gate_started_tx
-                            .send(())
-                            .expect("gate receiver remains open");
+                        gate_started_tx.send(()).expect("gate receiver remains open");
                         gate_release_rx
                             .recv_timeout(std::time::Duration::from_secs(2))
                             .expect("test releases the worker gate");
@@ -768,9 +677,7 @@ mod tests {
                 let reservation = scope.reserve_resource().expect("resource reservation");
                 let file = LocalFileSystem::host()
                     .expect("filesystem")
-                    .create_temp_file_with_options(
-                        &LocalTempFileOptions::new().with_parent(&parent_path),
-                    )
+                    .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(&parent_path))
                     .expect("native temp file");
                 let owner = LocalTempResource::new(
                     LocalTempNative::File(file),
@@ -791,9 +698,7 @@ mod tests {
                     .send(reference.id())
                     .expect("test records resource identity");
                 drop(reference);
-                body_done_tx
-                    .send(())
-                    .expect("test observes body completion");
+                body_done_tx.send(()).expect("test observes body completion");
                 Ok::<(), ()>(())
             },
         )) {
@@ -852,28 +757,17 @@ mod tests {
         let report = poll_for(settlement.as_mut(), std::time::Duration::from_secs(2))
             .expect("cleanup panic is settled as a failure");
         assert_eq!(1, report.cleanup_failures_total);
-        let failure = report
-            .cleanup_failures
-            .first()
-            .expect("indeterminate cleanup failure");
+        let failure = report.cleanup_failures.first().expect("indeterminate cleanup failure");
         assert_eq!("native temporary cleanup failed", failure.summary.as_str());
         let resource_id = resource_id_rx.recv().expect("recorded resource identity");
         assert_eq!(resource_id, failure.resource_id);
-        let source = failure
-            .source
-            .as_ref()
-            .expect("indeterminate error diagnostic");
+        let source = failure.source.as_ref().expect("indeterminate error diagnostic");
         let error = source
             .downcast_ref::<crate::LocalFileError>()
             .expect("local file error");
         assert_eq!(crate::LocalFileErrorKind::Indeterminate, error.kind());
         assert_eq!(crate::LocalFileOperation::Cleanup, error.operation());
-        assert_eq!(
-            1,
-            std::fs::read_dir(parent.path())
-                .expect("temp parent")
-                .count()
-        );
+        assert_eq!(1, std::fs::read_dir(parent.path()).expect("temp parent").count());
 
         let recovery = report
             .recoveries
@@ -890,16 +784,8 @@ mod tests {
             .expect("cleanup recovery retry is admitted")
             .wait()
             .expect("cleanup recovery retry completes");
-        assert_eq!(
-            qubit_operation::RecoveryPhase::Resolved,
-            retry.recovery.phase
-        );
-        assert_eq!(
-            0,
-            std::fs::read_dir(parent.path())
-                .expect("temp parent")
-                .count()
-        );
+        assert_eq!(qubit_operation::RecoveryPhase::Resolved, retry.recovery.phase);
+        assert_eq!(0, std::fs::read_dir(parent.path()).expect("temp parent").count());
     }
 
     #[test]
@@ -922,10 +808,7 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(None);
         let wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let waker = Waker::from(Arc::new(CountingWake(Arc::clone(&wake_count))));
-        *state
-            .waker
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(waker);
+        *state.waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(waker);
 
         publish_cleanup_result(&state);
 
@@ -959,8 +842,7 @@ mod tests {
     fn test_panicking_waker_clone_and_drop_do_not_lose_failed_cleanup_owner() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let owner = test_owner(&manager, &executor, parent.path());
         let state = Arc::new(CleanupState {
             result: Mutex::new(None),
@@ -975,22 +857,12 @@ mod tests {
 
         let clone_panicking = clone_panic_waker();
         let mut clone_context = Context::from_waker(&clone_panicking);
-        assert!(matches!(
-            wait.as_mut().poll(&mut clone_context),
-            Poll::Pending
-        ));
+        assert!(matches!(wait.as_mut().poll(&mut clone_context), Poll::Pending));
         assert!(state.owner.lock().expect("owner lock").is_some());
 
         *state.waker.lock().expect("waker lock") =
             Some(unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &WAKE_PANIC_VTABLE)) });
-        safe_wake(
-            state
-                .waker
-                .lock()
-                .expect("waker lock")
-                .take()
-                .expect("wake waker"),
-        );
+        safe_wake(state.waker.lock().expect("waker lock").take().expect("wake waker"));
 
         let owner = state
             .owner
@@ -1011,18 +883,12 @@ mod tests {
         };
 
         let cleanup = Arc::new(LocalCleanup::new(executor.cleanup_executor()));
-        let context = CleanupContext::new(qubit_operation::ContextOptions::default())
-            .expect("cleanup context");
+        let context = CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
         assert!(matches!(
             block_on(cleanup.cleanup(resource, context)),
             CleanupOutcome::Released
         ));
-        assert_eq!(
-            std::fs::read_dir(parent.path())
-                .expect("read temp parent")
-                .count(),
-            0
-        );
+        assert_eq!(std::fs::read_dir(parent.path()).expect("read temp parent").count(), 0);
     }
 
     #[test]
@@ -1037,10 +903,7 @@ mod tests {
             state: Arc::clone(&state),
             marker: std::marker::PhantomData,
         });
-        let raw = RawWaker::new(
-            Arc::into_raw(Arc::clone(&state)).cast(),
-            &COMPLETION_ON_CLONE_VTABLE,
-        );
+        let raw = RawWaker::new(Arc::into_raw(Arc::clone(&state)).cast(), &COMPLETION_ON_CLONE_VTABLE);
         let waker = unsafe { Waker::from_raw(raw) };
         let mut context = Context::from_waker(&waker);
 
@@ -1173,10 +1036,7 @@ mod tests {
             .expect("pending cleanup registers its waker")
             .wake_by_ref();
         assert_eq!(1, wake_count.load_seq_cst());
-        *state
-            .result
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(None);
+        *state.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(None);
         assert!(matches!(
             wait.as_mut().poll(&mut context),
             Poll::Ready(CleanupOutcome::Released)
@@ -1208,10 +1068,7 @@ mod tests {
 
         assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));
         let stored_waker = state.waker.lock().expect("cleanup waker lock");
-        stored_waker
-            .as_ref()
-            .expect("current waker is stored")
-            .wake_by_ref();
+        stored_waker.as_ref().expect("current waker is stored").wake_by_ref();
         assert_eq!(1, wake_count.load_seq_cst());
     }
 
@@ -1234,16 +1091,10 @@ mod tests {
         let mut first_context = Context::from_waker(&first_waker);
         let mut second_context = Context::from_waker(&second_waker);
 
-        assert!(matches!(
-            wait.as_mut().poll(&mut first_context),
-            Poll::Pending
-        ));
+        assert!(matches!(wait.as_mut().poll(&mut first_context), Poll::Pending));
         assert!(state.waker.lock().expect("cleanup waker lock").is_some());
 
-        assert!(matches!(
-            wait.as_mut().poll(&mut second_context),
-            Poll::Pending
-        ));
+        assert!(matches!(wait.as_mut().poll(&mut second_context), Poll::Pending));
         let stored_waker = state.waker.lock().expect("cleanup waker lock");
         let stored_waker = stored_waker.as_ref().expect("second poll retains a waker");
         stored_waker.wake_by_ref();
@@ -1264,10 +1115,7 @@ mod tests {
         )
         .expect("executor");
         let cleanup = Arc::new(LocalCleanup::new(executor.cleanup_executor()));
-        let context = || {
-            CleanupContext::new(qubit_operation::ContextOptions::default())
-                .expect("cleanup context")
-        };
+        let context = || CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
 
         let owner = test_owner(&manager, &executor, parent.path());
         let cleanup_future = Arc::clone(&cleanup).cleanup(owner, context());
@@ -1276,26 +1124,15 @@ mod tests {
         assert_eq!(0, std::fs::read_dir(parent.path()).unwrap().count());
 
         let owner = test_owner(&manager, &executor, parent.path());
-        drop(
-            owner
-                .cleanup_permit
-                .lock()
-                .expect("cleanup permit lock")
-                .take(),
-        );
+        drop(owner.cleanup_permit.lock().expect("cleanup permit lock").take());
         #[cfg(panic = "unwind")]
         crate::operation::poison_test_mutex(&owner.id);
-        let held = executor
-            .reserve_cleanup()
-            .expect("consume the only cleanup slot");
+        let held = executor.reserve_cleanup().expect("consume the only cleanup slot");
         let outcome = block_on(Arc::clone(&cleanup).cleanup(owner, context()));
         let CleanupOutcome::Failed { failure, resource } = outcome else {
             panic!("cleanup without a reservation returns the recoverable owner");
         };
-        assert_eq!(
-            "local cleanup queue capacity exhausted",
-            failure.summary.as_str()
-        );
+        assert_eq!("local cleanup queue capacity exhausted", failure.summary.as_str());
         assert!(resource.native.lock().expect("native lock").is_some());
         drop(held);
         assert!(matches!(
@@ -1309,8 +1146,7 @@ mod tests {
     fn test_cleanup_returns_owner_when_reserved_job_cannot_be_enqueued() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let cleanup = Arc::new(LocalCleanup::new(executor.cleanup_executor()));
         let owner = test_owner(&manager, &executor, parent.path());
         let path = {
@@ -1325,54 +1161,35 @@ mod tests {
         // reservation and enqueue. The rejected job must leave ownership with
         // the caller so it can diagnose or recover the still-existing file.
         executor.inner.queue.stop();
-        let context = CleanupContext::new(qubit_operation::ContextOptions::default())
-            .expect("cleanup context");
+        let context = CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
         let cleanup_future = cleanup.cleanup(owner, context);
         let outcome = block_on(cleanup_future);
         let CleanupOutcome::Failed { failure, resource } = outcome else {
             panic!("rejected cleanup enqueue should return the resource");
         };
-        assert_eq!(
-            "local cleanup worker is unavailable",
-            failure.summary.as_str()
-        );
-        assert!(
-            path.exists(),
-            "rejected enqueue must not release the native resource"
-        );
+        assert_eq!("local cleanup worker is unavailable", failure.summary.as_str());
+        assert!(path.exists(), "rejected enqueue must not release the native resource");
         assert!(resource.native.lock().expect("native lock").is_some());
         drop(resource);
-        assert!(
-            !path.exists(),
-            "dropping the returned owner still cleans up the file"
-        );
+        assert!(!path.exists(), "dropping the returned owner still cleans up the file");
     }
 
     #[test]
     fn test_cleanup_recovers_poisoned_worker_state_locks() {
         let parent = tempfile::tempdir().expect("temp parent");
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default())
-            .expect("executor");
+        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
         let cleanup = Arc::new(LocalCleanup::new(executor.cleanup_executor()));
         *cleanup.poison_state_locks.lock().expect("poison hook lock") = true;
         let owner = test_owner(&manager, &executor, parent.path());
 
-        let outcome = block_on(
-            cleanup.cleanup(
-                owner,
-                CleanupContext::new(qubit_operation::ContextOptions::default())
-                    .expect("cleanup context"),
-            ),
-        );
+        let outcome = block_on(cleanup.cleanup(
+            owner,
+            CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context"),
+        ));
 
         assert!(matches!(outcome, CleanupOutcome::Released));
-        assert_eq!(
-            0,
-            std::fs::read_dir(parent.path())
-                .expect("read parent")
-                .count()
-        );
+        assert_eq!(0, std::fs::read_dir(parent.path()).expect("read parent").count());
     }
 
     #[test]
@@ -1388,10 +1205,7 @@ mod tests {
         )
         .expect("executor");
         let cleanup = Arc::new(LocalCleanup::new(executor.cleanup_executor()));
-        let context = || {
-            CleanupContext::new(qubit_operation::ContextOptions::default())
-                .expect("cleanup context")
-        };
+        let context = || CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
 
         let owner = test_owner(&manager, &executor, parent.path());
         let path = {
@@ -1401,16 +1215,8 @@ mod tests {
             };
             file.path().to_path_buf()
         };
-        drop(
-            owner
-                .cleanup_permit
-                .lock()
-                .expect("cleanup permit lock")
-                .take(),
-        );
-        let held = executor
-            .reserve_cleanup()
-            .expect("consume cleanup capacity");
+        drop(owner.cleanup_permit.lock().expect("cleanup permit lock").take());
+        let held = executor.reserve_cleanup().expect("consume cleanup capacity");
         drop(Arc::clone(&cleanup).cleanup(owner, context()));
         drop(held);
         assert!(
@@ -1478,15 +1284,11 @@ mod tests {
             .expect("temporary file has a sandbox")
             .join("cleanup-blocker");
         std::fs::write(&blocker, b"keep sandbox nonempty").expect("block sandbox release");
-        let context = CleanupContext::new(qubit_operation::ContextOptions::default())
-            .expect("cleanup context");
+        let context = CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
         let mut wait = Box::pin(Arc::clone(&cleanup).cleanup(owner, context));
         let waker = plain_waker();
         let mut task_context = Context::from_waker(&waker);
-        assert!(matches!(
-            wait.as_mut().poll(&mut task_context),
-            Poll::Pending
-        ));
+        assert!(matches!(wait.as_mut().poll(&mut task_context), Poll::Pending));
 
         release_tx.send(()).expect("release cleanup worker");
         let outcome = loop {
@@ -1499,17 +1301,14 @@ mod tests {
             panic!("native worker error should return the cleanup owner");
         };
         std::fs::remove_file(blocker).expect("allow sandbox recovery");
-        let retry_context =
-            CleanupContext::new(qubit_operation::ContextOptions::default()).expect("retry context");
+        let retry_context = CleanupContext::new(qubit_operation::ContextOptions::default()).expect("retry context");
         assert!(matches!(
             block_on(cleanup.cleanup(resource, retry_context)),
             CleanupOutcome::Released
         ));
         assert_eq!(
             0,
-            std::fs::read_dir(parent.path())
-                .expect("temp parent remains")
-                .count()
+            std::fs::read_dir(parent.path()).expect("temp parent remains").count()
         );
     }
 }
