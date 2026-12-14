@@ -89,7 +89,10 @@ impl LocalCopyOutcome {
             method,
             atomic,
             durable,
-            destination_changed: stats.files() > 0 || stats.directories() > 0 || stats.symlinks() > 0 || stats.overwritten() > 0,
+            destination_changed: stats.files() > 0
+                || stats.directories() > 0
+                || stats.symlinks() > 0
+                || stats.overwritten() > 0,
             metadata_preservation,
         }
     }
@@ -97,7 +100,9 @@ impl LocalCopyOutcome {
     /// Marks a destination side effect that is not represented by a copied
     /// source entry, such as creating parent directories before a skipped
     /// publication.
-    #[must_use]
+    ///
+    /// # Returns
+    /// This outcome with the destination change recorded.
     #[inline]
     pub const fn with_destination_changed(mut self) -> Self {
         self.destination_changed = true;
