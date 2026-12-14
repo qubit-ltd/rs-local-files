@@ -165,13 +165,24 @@ async fn stage_bytes_in_scope(
     if context.stop_reason().is_some() {
         return Err(LocalStageFailure::Stopped);
     }
-    let access = create_temp_access(filesystem, executor.clone(), &scope, operation, temp_options, disk).await?;
+    let access = create_temp_access(
+        filesystem,
+        executor.clone(),
+        &scope,
+        operation,
+        temp_options,
+        disk,
+    )
+    .await?;
     if context.stop_reason().is_some() {
         return Err(LocalStageFailure::Stopped);
     }
     write_access_chunk(&access, &executor, bytes, context.clone()).await?;
     #[cfg(feature = "test-support")]
-    crate::test_support::hit_test_gate_for_authority("lf6-stage-bytes-after-write", authority_identity);
+    crate::test_support::hit_test_gate_for_authority(
+        "lf6-stage-bytes-after-write",
+        authority_identity,
+    );
     if context.stop_reason().is_some() {
         return Err(LocalStageFailure::Stopped);
     }
@@ -285,16 +296,19 @@ async fn seal_access(
                 return Err((LocalTempNative::File(file), LocalStageFailure::Stopped));
             }
             #[cfg(all(test, feature = "test-support"))]
-            tests::SEAL_ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let transition = match file
-                .seal_with_options(&crate::options::LocalSealOptions::new().with_file_sync(stage.file_sync))
-            {
+            tests::SEAL_ATTEMPTS.seq_cst().fetch_add(1);
+            let transition = match file.seal_with_options(
+                &crate::options::LocalSealOptions::new().with_file_sync(stage.file_sync),
+            ) {
                 Ok(sealed) => Ok((Some(LocalTempNative::Sealed(sealed)), ())),
                 Err(error) => {
                     let (cause, access_state, file) = error.into_parts();
                     Err((
                         LocalTempNative::File(file),
-                        LocalStageFailure::Seal { cause, access_state },
+                        LocalStageFailure::Seal {
+                            cause,
+                            access_state,
+                        },
                     ))
                 }
             };
@@ -303,7 +317,10 @@ async fn seal_access(
             // transition bridge still stores the sealed owner before waking
             // the operation future.
             #[cfg(feature = "test-support")]
-            crate::test_support::hit_test_gate_for_authority("lf6-stage-bytes-after-native-seal", _authority_identity);
+            crate::test_support::hit_test_gate_for_authority(
+                "lf6-stage-bytes-after-native-seal",
+                _authority_identity,
+            );
             transition
         })
         .map_err(command_error)?;
@@ -314,7 +331,10 @@ async fn seal_access(
         // normal scope cleanup remove the sealed file.
         return Err(LocalStageFailure::Stopped);
     }
-    Ok(LocalReadLease::from_temp_access(&access, stage.export_read_handle))
+    Ok(LocalReadLease::from_temp_access(
+        &access,
+        stage.export_read_handle,
+    ))
 }
 
 /// Reads and stages an owned asynchronous input in bounded chunks.
@@ -476,18 +496,20 @@ fn command_error(error: LocalTempCommandError) -> LocalStageFailure {
         LocalTempCommandError::Capacity => "local worker queue capacity exhausted",
         LocalTempCommandError::ResourceUnavailable => "managed temp resource is unavailable",
         LocalTempCommandError::UnsupportedKind => "managed temp resource kind is unsupported",
-        LocalTempCommandError::Panicked => "managed temp command panicked; completion is unconfirmed",
+        LocalTempCommandError::Panicked => {
+            "managed temp command panicked; completion is unconfirmed"
+        }
     };
     LocalStageFailure::Command(detail.to_owned())
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(feature = "test-support")]
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
     #[cfg(feature = "test-support")]
     use std::sync::Mutex;
-    #[cfg(feature = "test-support")]
-    use std::sync::atomic::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
@@ -506,7 +528,7 @@ mod tests {
     use crate::operation::temp::submit_temp_file;
 
     #[cfg(feature = "test-support")]
-    pub(super) static SEAL_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static SEAL_ATTEMPTS: AtomicUsize = AtomicUsize::const_new(0);
     #[cfg(feature = "test-support")]
     static SEAL_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -535,9 +557,13 @@ mod tests {
     #[test]
     fn test_lease_from_temp_access_reuses_the_registered_resource() {
         let manager =
-            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default())
-            .expect("local executor");
+            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default())
+                .expect("manager");
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            crate::operation::LocalExecutionConfig::default(),
+        )
+        .expect("local executor");
         let filesystem = crate::LocalFileSystem::host().expect("filesystem");
         let mut create = submit_temp_file(
             filesystem,
@@ -565,11 +591,17 @@ mod tests {
         use std::io::Read;
 
         #[cfg(feature = "test-support")]
-        let _guard = SEAL_TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = SEAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let manager =
-            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default())
-            .expect("local executor");
+            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default())
+                .expect("manager");
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            crate::operation::LocalExecutionConfig::default(),
+        )
+        .expect("local executor");
         let mut operation = stage_bytes(
             crate::LocalFileSystem::host().expect("filesystem"),
             executor.clone(),
@@ -579,17 +611,25 @@ mod tests {
             LocalStageOptions::default(),
         )
         .expect("stage accepted");
-        let OperationOutcome::Succeeded(lease) = block_on(operation.wait_outcome()).expect("stage outcome") else {
+        let OperationOutcome::Succeeded(lease) =
+            block_on(operation.wait_outcome()).expect("stage outcome")
+        else {
             panic!("stage should produce a lease");
         };
         let mut first = block_on(lease.export_read_handle(&executor)).expect("first export");
         let mut second = block_on(lease.export_read_handle(&executor)).expect("second export");
 
         let mut prefix = [0_u8; 7];
-        first.file.read_exact(&mut prefix).expect("read first prefix");
+        first
+            .file
+            .read_exact(&mut prefix)
+            .expect("read first prefix");
         assert_eq!(&prefix, b"shared ");
         let mut suffix = Vec::new();
-        second.file.read_to_end(&mut suffix).expect("read shared suffix");
+        second
+            .file
+            .read_to_end(&mut suffix)
+            .expect("read shared suffix");
         assert_eq!(suffix, b"cursor");
 
         drop(lease);
@@ -607,7 +647,10 @@ mod tests {
     #[test]
     fn test_command_error_preserves_each_worker_failure_category() {
         let cases = [
-            (LocalTempCommandError::Capacity, "local worker queue capacity exhausted"),
+            (
+                LocalTempCommandError::Capacity,
+                "local worker queue capacity exhausted",
+            ),
             (
                 LocalTempCommandError::ResourceUnavailable,
                 "managed temp resource is unavailable",
@@ -632,18 +675,24 @@ mod tests {
     #[cfg(feature = "test-support")]
     #[test]
     fn test_stop_after_queued_write_prevents_the_following_seal_command() {
-        let _guard = SEAL_TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = SEAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let manager =
-            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default())
-            .expect("local executor");
+            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default())
+                .expect("manager");
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            crate::operation::LocalExecutionConfig::default(),
+        )
+        .expect("local executor");
         let filesystem = crate::LocalFileSystem::host().expect("filesystem");
         let gate = crate::test_support::install_test_gate_for_authority(
             "lf6-stage-bytes-after-write",
             Arc::as_ptr(&filesystem.core) as usize,
         )
         .expect("write boundary gate");
-        SEAL_ATTEMPTS.store(0, std::sync::atomic::Ordering::SeqCst);
+        SEAL_ATTEMPTS.store_seq_cst(0);
         let mut operation = stage_bytes(
             filesystem,
             executor,
@@ -660,25 +709,31 @@ mod tests {
             block_on(operation.wait_outcome()).expect("operation outcome"),
             OperationOutcome::Stopped(_) | OperationOutcome::Failed(LocalStageFailure::Stopped)
         ));
-        assert_eq!(SEAL_ATTEMPTS.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(SEAL_ATTEMPTS.load_seq_cst(), 0);
         assert_eq!(block_on(operation.wait_settlement()).recovery_count, 0);
     }
 
     #[cfg(feature = "test-support")]
     #[test]
     fn test_stop_after_native_seal_keeps_the_sealed_owner_for_managed_cleanup() {
-        let _guard = SEAL_TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        let _guard = SEAL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let manager =
-            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).expect("manager");
-        let executor = LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default())
-            .expect("local executor");
+            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default())
+                .expect("manager");
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            crate::operation::LocalExecutionConfig::default(),
+        )
+        .expect("local executor");
         let filesystem = crate::LocalFileSystem::host().expect("filesystem");
         let gate = crate::test_support::install_test_gate_for_authority(
             "lf6-stage-bytes-after-native-seal",
             Arc::as_ptr(&filesystem.core) as usize,
         )
         .expect("post-seal gate");
-        SEAL_ATTEMPTS.store(0, std::sync::atomic::Ordering::SeqCst);
+        SEAL_ATTEMPTS.store_seq_cst(0);
         let mut operation = stage_bytes(
             filesystem,
             executor,
@@ -695,7 +750,7 @@ mod tests {
             block_on(operation.wait_outcome()).expect("operation outcome"),
             OperationOutcome::Stopped(_) | OperationOutcome::Failed(LocalStageFailure::Stopped)
         ));
-        assert_eq!(SEAL_ATTEMPTS.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(SEAL_ATTEMPTS.load_seq_cst(), 1);
         let settlement = block_on(operation.wait_settlement());
         assert_eq!(settlement.recovery_count, 0);
         assert!(settlement.cleanup_failures.is_empty());

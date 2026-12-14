@@ -28,7 +28,12 @@ pub(super) struct AsyncReceiver<T>(
 impl<T> Drop for AsyncReceiver<T> {
     /// Releases the registered wakeup when this future is abandoned.
     fn drop(&mut self) {
-        let waker = self.0.waker.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let waker = self
+            .0
+            .waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         safe_drop_waker(waker);
     }
 }
@@ -43,16 +48,36 @@ impl<T> Future for AsyncReceiver<T> {
     /// * `self` — pinned receiver future that owns the completion cell.
     /// * `cx` — task context used to register a wakeup.
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
-        let value = self.0.value.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let value = self
+            .0
+            .value
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if let Some(value) = value {
-            let old_waker = self.0.waker.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let old_waker = self
+                .0
+                .waker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             safe_drop_waker(old_waker);
             return Poll::Ready(value);
         }
         let Some(new_waker) = safe_clone_waker(cx.waker()) else {
-            let value = self.0.value.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let value = self
+                .0
+                .value
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             if let Some(value) = value {
-                let old_waker = self.0.waker.lock().unwrap_or_else(|e| e.into_inner()).take();
+                let old_waker = self
+                    .0
+                    .waker
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
                 safe_drop_waker(old_waker);
                 return Poll::Ready(value);
             }
@@ -65,9 +90,19 @@ impl<T> Future for AsyncReceiver<T> {
             .unwrap_or_else(|e| e.into_inner())
             .replace(new_waker);
         safe_drop_waker(old_waker);
-        let value = self.0.value.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let value = self
+            .0
+            .value
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
         if let Some(value) = value {
-            let old_waker = self.0.waker.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let old_waker = self
+                .0
+                .waker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
             safe_drop_waker(old_waker);
             Poll::Ready(value)
         } else {
@@ -78,10 +113,9 @@ impl<T> Future for AsyncReceiver<T> {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Wake;
     use std::task::Waker;
 
@@ -95,7 +129,7 @@ mod tests {
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -108,10 +142,11 @@ mod tests {
     unsafe fn send_during_waker_clone(data: *const ()) -> std::task::RawWaker {
         // SAFETY: this waker is used only while the pointed-to sender cell is
         // alive, and its callbacks do not outlive the receiver poll.
-        let sender = unsafe { &*(data as *const std::sync::Mutex<Option<super::super::AsyncSender<u8>>>) }
-            .lock()
-            .unwrap()
-            .take();
+        let sender =
+            unsafe { &*(data as *const std::sync::Mutex<Option<super::super::AsyncSender<u8>>>) }
+                .lock()
+                .unwrap()
+                .take();
         assert!(sender.expect("sender available").send(31).is_ok());
         std::task::RawWaker::new(data, &SEND_DURING_CLONE_VTABLE)
     }
@@ -144,10 +179,9 @@ mod tests {
     unsafe fn drop_receiver_waker(data: *const ()) {
         // SAFETY: the probe outlives the receiver and its registered waker.
         let probe = unsafe { &*(data.cast::<ReceiverDropProbe>()) };
-        probe.drops.fetch_add(1, Ordering::SeqCst);
-        probe.locks_available.store(
+        probe.drops.seq_cst().fetch_add(1);
+        probe.locks_available.store_seq_cst(
             probe.result.value.try_lock().is_ok() && probe.result.waker.try_lock().is_ok(),
-            Ordering::SeqCst,
         );
     }
 
@@ -155,8 +189,12 @@ mod tests {
         std::task::RawWaker::new(data, &RECEIVER_DROP_VTABLE)
     }
 
-    const RECEIVER_DROP_VTABLE: std::task::RawWakerVTable =
-        std::task::RawWakerVTable::new(clone_receiver_drop_waker, |_| {}, |_| {}, drop_receiver_waker);
+    const RECEIVER_DROP_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
+        clone_receiver_drop_waker,
+        |_| {},
+        |_| {},
+        drop_receiver_waker,
+    );
 
     struct ClonePublishProbe {
         sender: std::sync::Mutex<Option<super::super::AsyncSender<u8>>>,
@@ -175,8 +213,15 @@ mod tests {
     unsafe fn publish_and_poison_during_clone(data: *const ()) -> std::task::RawWaker {
         // SAFETY: the probe outlives the test poll and all raw-waker callbacks.
         let probe = unsafe { &*(data.cast::<PoisoningCloneProbe>()) };
-        let sender = probe.sender.lock().unwrap().take().expect("sender available");
-        sender.send(83).expect("result publishes during waker clone");
+        let sender = probe
+            .sender
+            .lock()
+            .unwrap()
+            .take()
+            .expect("sender available");
+        sender
+            .send(83)
+            .expect("result publishes during waker clone");
         crate::operation::poison_test_mutex(&probe.result.waker);
         if probe.panic_after_publish {
             panic!("injected waker clone panic after publishing completion");
@@ -190,27 +235,38 @@ mod tests {
     unsafe fn publish_during_clone(data: *const ()) -> std::task::RawWaker {
         // SAFETY: the probe outlives the test poll and all raw-waker callbacks.
         let probe = unsafe { &*(data.cast::<ClonePublishProbe>()) };
-        let sender = probe.sender.lock().unwrap().take().expect("sender available");
-        sender.send(53).expect("result published during successful clone");
+        let sender = probe
+            .sender
+            .lock()
+            .unwrap()
+            .take()
+            .expect("sender available");
+        sender
+            .send(53)
+            .expect("result published during successful clone");
         std::task::RawWaker::new(data, &CLONE_PUBLISH_VTABLE)
     }
 
     unsafe fn drop_clone_publish_waker(data: *const ()) {
         // SAFETY: the probe outlives the registered raw waker.
         let probe = unsafe { &*(data.cast::<ClonePublishProbe>()) };
-        probe.drops.fetch_add(1, Ordering::SeqCst);
+        probe.drops.seq_cst().fetch_add(1);
         let value_available = probe.result.value.try_lock().is_ok();
         let waker_available = probe.result.waker.try_lock().is_ok();
         probe
             .locks_available
-            .store(value_available && waker_available, Ordering::SeqCst);
+            .store_seq_cst(value_available && waker_available);
         if probe.panic_on_drop {
             panic!("injected registered waker drop panic");
         }
     }
 
-    const CLONE_PUBLISH_VTABLE: std::task::RawWakerVTable =
-        std::task::RawWakerVTable::new(publish_during_clone, |_| {}, |_| {}, drop_clone_publish_waker);
+    const CLONE_PUBLISH_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
+        publish_during_clone,
+        |_| {},
+        |_| {},
+        drop_clone_publish_waker,
+    );
 
     unsafe fn clone_counted_waker(data: *const ()) -> std::task::RawWaker {
         // SAFETY: the Arc allocation stays alive until all cloned raw wakers drop.
@@ -223,7 +279,7 @@ mod tests {
     unsafe fn drop_counted_waker(data: *const ()) {
         // SAFETY: every raw waker owns one Arc strong reference.
         let count = unsafe { Arc::<DropCount>::from_raw(data.cast()) };
-        count.0.fetch_add(1, Ordering::SeqCst);
+        count.0.seq_cst().fetch_add(1);
     }
 
     const COUNTED_DROP_VTABLE: std::task::RawWakerVTable =
@@ -232,18 +288,32 @@ mod tests {
     const PANIC_CLONE_VTABLE: std::task::RawWakerVTable =
         std::task::RawWakerVTable::new(panic_on_clone, |_| {}, |_| {}, drop_raw_waker);
 
-    const PANIC_DROP_VTABLE: std::task::RawWakerVTable =
-        std::task::RawWakerVTable::new(clone_waker_with_panicking_drop, |_| {}, |_| {}, panic_on_drop);
+    const PANIC_DROP_VTABLE: std::task::RawWakerVTable = std::task::RawWakerVTable::new(
+        clone_waker_with_panicking_drop,
+        |_| {},
+        |_| {},
+        panic_on_drop,
+    );
 
     fn panic_clone_waker() -> Waker {
         // SAFETY: the callbacks never access or drop the null data pointer.
-        unsafe { Waker::from_raw(std::task::RawWaker::new(std::ptr::null(), &PANIC_CLONE_VTABLE)) }
+        unsafe {
+            Waker::from_raw(std::task::RawWaker::new(
+                std::ptr::null(),
+                &PANIC_CLONE_VTABLE,
+            ))
+        }
     }
 
     fn panic_drop_waker() -> Waker {
         // SAFETY: clone and wake callbacks do not access the null data pointer;
         // the drop callback intentionally panics to exercise panic containment.
-        unsafe { Waker::from_raw(std::task::RawWaker::new(std::ptr::null(), &PANIC_DROP_VTABLE)) }
+        unsafe {
+            Waker::from_raw(std::task::RawWaker::new(
+                std::ptr::null(),
+                &PANIC_DROP_VTABLE,
+            ))
+        }
     }
 
     #[test]
@@ -334,8 +404,8 @@ mod tests {
             std::pin::Pin::new(&mut receiver).poll(&mut context),
             std::task::Poll::Ready(53)
         ));
-        assert_eq!(1, probe.drops.load(Ordering::SeqCst));
-        assert!(probe.locks_available.load(Ordering::SeqCst));
+        assert_eq!(1, probe.drops.load_seq_cst());
+        assert!(probe.locks_available.load_seq_cst());
         std::mem::forget(waker);
     }
 
@@ -360,8 +430,8 @@ mod tests {
             std::pin::Pin::new(&mut receiver).poll(&mut context),
             std::task::Poll::Ready(53)
         ));
-        assert_eq!(1, probe.drops.load(Ordering::SeqCst));
-        assert!(probe.locks_available.load(Ordering::SeqCst));
+        assert_eq!(1, probe.drops.load_seq_cst());
+        assert!(probe.locks_available.load_seq_cst());
         std::mem::forget(waker);
     }
 
@@ -371,16 +441,21 @@ mod tests {
         let drops = Arc::new(AtomicUsize::new(0));
         let raw = Arc::into_raw(Arc::new(DropCount(Arc::clone(&drops))));
         // SAFETY: the raw waker owns the Arc reference transferred above.
-        let waker = unsafe { Waker::from_raw(std::task::RawWaker::new(raw.cast(), &COUNTED_DROP_VTABLE)) };
+        let waker =
+            unsafe { Waker::from_raw(std::task::RawWaker::new(raw.cast(), &COUNTED_DROP_VTABLE)) };
         let mut context = std::task::Context::from_waker(&waker);
-        assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
+        assert!(
+            std::pin::Pin::new(&mut receiver)
+                .poll(&mut context)
+                .is_pending()
+        );
 
         *receiver.0.value.lock().unwrap() = Some(41);
         assert!(matches!(
             std::pin::Pin::new(&mut receiver).poll(&mut context),
             std::task::Poll::Ready(41)
         ));
-        assert_eq!(1, drops.load(Ordering::SeqCst));
+        assert_eq!(1, drops.load_seq_cst());
     }
 
     #[test]
@@ -399,10 +474,14 @@ mod tests {
             ))
         };
         let mut context = std::task::Context::from_waker(&waker);
-        assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
+        assert!(
+            std::pin::Pin::new(&mut receiver)
+                .poll(&mut context)
+                .is_pending()
+        );
         drop(receiver);
-        assert_eq!(1, drops.load(Ordering::SeqCst));
-        assert!(probe.locks_available.load(Ordering::SeqCst));
+        assert_eq!(1, drops.load_seq_cst());
+        assert!(probe.locks_available.load_seq_cst());
         drop(sender);
         std::mem::forget(waker);
     }
@@ -412,7 +491,11 @@ mod tests {
         let (sender, mut receiver) = async_result::<u8>();
         let hostile = panic_drop_waker();
         let mut context = std::task::Context::from_waker(&hostile);
-        assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
+        assert!(
+            std::pin::Pin::new(&mut receiver)
+                .poll(&mut context)
+                .is_pending()
+        );
         std::mem::forget(hostile);
         drop(receiver);
         drop(sender);
@@ -438,11 +521,15 @@ mod tests {
                 .poll(&mut previous_context)
                 .is_pending()
         );
-        assert!(std::pin::Pin::new(&mut receiver).poll(&mut latest_context).is_pending());
+        assert!(
+            std::pin::Pin::new(&mut receiver)
+                .poll(&mut latest_context)
+                .is_pending()
+        );
         assert!(sender.send(42).is_ok());
 
-        assert_eq!(previous_wakes.load(Ordering::SeqCst), 0);
-        assert_eq!(latest_wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(previous_wakes.load_seq_cst(), 0);
+        assert_eq!(latest_wakes.load_seq_cst(), 1);
         assert!(matches!(
             std::pin::Pin::new(&mut receiver).poll(&mut latest_context),
             std::task::Poll::Ready(42)
@@ -459,7 +546,11 @@ mod tests {
             std::pin::Pin::new(&mut receiver).poll(&mut context),
             std::task::Poll::Ready(7)
         ));
-        assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
+        assert!(
+            std::pin::Pin::new(&mut receiver)
+                .poll(&mut context)
+                .is_pending()
+        );
     }
 
     #[test]
@@ -490,7 +581,11 @@ mod tests {
         let old_waker = panic_drop_waker();
         let mut old_context = std::task::Context::from_waker(&old_waker);
 
-        assert!(std::pin::Pin::new(&mut receiver).poll(&mut old_context).is_pending());
+        assert!(
+            std::pin::Pin::new(&mut receiver)
+                .poll(&mut old_context)
+                .is_pending()
+        );
         // Its retained clone will be safely dropped by the next poll. Avoid
         // invoking the intentionally panicking callback for the original.
         std::mem::forget(old_waker);
@@ -505,7 +600,7 @@ mod tests {
         );
 
         assert!(sender.send(23).is_ok());
-        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(wakes.load_seq_cst(), 1);
         assert!(matches!(
             std::pin::Pin::new(&mut receiver).poll(&mut replacement_context),
             std::task::Poll::Ready(23)
@@ -530,9 +625,13 @@ mod tests {
         let wakes = Arc::new(AtomicUsize::new(0));
         let waker = Waker::from(Arc::new(CountWake(Arc::clone(&wakes))));
         let mut context = std::task::Context::from_waker(&waker);
-        assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
+        assert!(
+            std::pin::Pin::new(&mut receiver)
+                .poll(&mut context)
+                .is_pending()
+        );
         assert!(sender.send(17).is_ok());
-        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(wakes.load_seq_cst(), 1);
         assert!(matches!(
             std::pin::Pin::new(&mut receiver).poll(&mut context),
             std::task::Poll::Ready(17)
@@ -543,7 +642,11 @@ mod tests {
     fn test_sender_transfers_an_owned_string_through_the_waiting_receiver() {
         let (sender, mut receiver) = async_result::<String>();
         let mut context = std::task::Context::from_waker(Waker::noop());
-        assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
+        assert!(
+            std::pin::Pin::new(&mut receiver)
+                .poll(&mut context)
+                .is_pending()
+        );
         assert!(sender.send("completed worker result".to_owned()).is_ok());
         assert!(matches!(
             std::pin::Pin::new(&mut receiver).poll(&mut context),

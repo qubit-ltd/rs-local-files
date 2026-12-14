@@ -108,8 +108,12 @@ impl DiscardBufferTestGateGuard {
     ) -> Self {
         *DISCARD_BUFFER_TEST_GATE
             .lock()
-            .unwrap_or_else(|error| error.into_inner()) =
-            Some((authority, path.clone(), entered, Arc::new(Mutex::new(release))));
+            .unwrap_or_else(|error| error.into_inner()) = Some((
+            authority,
+            path.clone(),
+            entered,
+            Arc::new(Mutex::new(release)),
+        ));
         Self(authority, path)
     }
 }
@@ -138,7 +142,9 @@ fn pause_discard_buffer_test_gate(authority: usize, path: &Path, stage: DiscardB
         .filter(|(target_authority, target, _, _)| *target_authority == authority && target == path)
         .map(|(_, _, entered, release)| (entered.clone(), Arc::clone(release)));
     if let Some((entered, release)) = gate {
-        entered.send(stage).expect("buffer discard observer remains connected");
+        entered
+            .send(stage)
+            .expect("buffer discard observer remains connected");
         release
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -158,7 +164,9 @@ impl ReadAllTestGateGuard {
         entered: std::sync::mpsc::Sender<()>,
         release: std::sync::mpsc::Receiver<()>,
     ) -> Self {
-        *READ_ALL_TEST_GATE.lock().unwrap_or_else(|error| error.into_inner()) =
+        *READ_ALL_TEST_GATE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) =
             Some((authority, path.clone(), entered, release));
         Self(authority, path)
     }
@@ -167,7 +175,9 @@ impl ReadAllTestGateGuard {
 #[cfg(test)]
 impl Drop for ReadAllTestGateGuard {
     fn drop(&mut self) {
-        let mut gate = READ_ALL_TEST_GATE.lock().unwrap_or_else(|error| error.into_inner());
+        let mut gate = READ_ALL_TEST_GATE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if gate
             .as_ref()
             .is_some_and(|(authority, path, _, _)| *authority == self.0 && path == &self.1)
@@ -198,7 +208,8 @@ mod read_at_success_tests {
         ) -> Self {
             *READ_AT_SUCCESS_TEST_GATE
                 .lock()
-                .unwrap_or_else(|error| error.into_inner()) = Some((authority, path.clone(), entered, release));
+                .unwrap_or_else(|error| error.into_inner()) =
+                Some((authority, path.clone(), entered, release));
             Self(authority, path)
         }
     }
@@ -224,7 +235,9 @@ mod read_at_success_tests {
                 .unwrap_or_else(|error| error.into_inner());
             if registered
                 .as_ref()
-                .is_some_and(|(target_authority, target, _, _)| *target_authority == authority && target == path)
+                .is_some_and(|(target_authority, target, _, _)| {
+                    *target_authority == authority && target == path
+                })
             {
                 registered.take()
             } else {
@@ -273,7 +286,8 @@ impl AsyncLocalFileSystem {
         operation: OperationOptions,
         request: LocalReadRequest,
         limits: LocalOperationOptions,
-    ) -> Result<(LocalOperation<Vec<u8>>, LocalFactObserver), LocalSubmitError<LocalReadRequest>> {
+    ) -> Result<(LocalOperation<Vec<u8>>, LocalFactObserver), LocalSubmitError<LocalReadRequest>>
+    {
         let execution_path = match (&self.host_base, request.path.is_relative()) {
             (Some(base), true) => base.join(&request.path),
             _ => request.path.clone(),
@@ -312,9 +326,13 @@ impl AsyncLocalFileSystem {
                         OperationOutcome::Stopped(stop)
                     }
                     OperationOutcome::Succeeded(read) => OperationOutcome::Succeeded(read.bytes),
-                    OperationOutcome::ChildFailed(summary) => OperationOutcome::ChildFailed(summary),
+                    OperationOutcome::ChildFailed(summary) => {
+                        OperationOutcome::ChildFailed(summary)
+                    }
                     OperationOutcome::Panicked(summary) => OperationOutcome::Panicked(summary),
-                    OperationOutcome::ExecutionFailed(failure) => OperationOutcome::ExecutionFailed(failure),
+                    OperationOutcome::ExecutionFailed(failure) => {
+                        OperationOutcome::ExecutionFailed(failure)
+                    }
                 }
             },
         )
@@ -355,7 +373,8 @@ impl AsyncLocalFileSystem {
         operation: OperationOptions,
         request: LocalReadRequest,
         limits: LocalOperationOptions,
-    ) -> Result<(LocalOperation<String>, LocalFactObserver), LocalSubmitError<LocalReadRequest>> {
+    ) -> Result<(LocalOperation<String>, LocalFactObserver), LocalSubmitError<LocalReadRequest>>
+    {
         let execution_path = match (&self.host_base, request.path.is_relative()) {
             (Some(base), true) => base.join(&request.path),
             _ => request.path.clone(),
@@ -386,7 +405,11 @@ impl AsyncLocalFileSystem {
                     maximum,
                 ) {
                     OperationOutcome::Succeeded(read) => {
-                        match decode_complete_text(read.bytes, &read.path, read.current_directory.as_deref()) {
+                        match decode_complete_text(
+                            read.bytes,
+                            &read.path,
+                            read.current_directory.as_deref(),
+                        ) {
                             Ok(text) => OperationOutcome::Succeeded(text),
                             Err(error) => OperationOutcome::Failed(error),
                         }
@@ -399,9 +422,13 @@ impl AsyncLocalFileSystem {
                         shrink_to_zero(&budget);
                         OperationOutcome::Stopped(stop)
                     }
-                    OperationOutcome::ChildFailed(summary) => OperationOutcome::ChildFailed(summary),
+                    OperationOutcome::ChildFailed(summary) => {
+                        OperationOutcome::ChildFailed(summary)
+                    }
                     OperationOutcome::Panicked(summary) => OperationOutcome::Panicked(summary),
-                    OperationOutcome::ExecutionFailed(failure) => OperationOutcome::ExecutionFailed(failure),
+                    OperationOutcome::ExecutionFailed(failure) => {
+                        OperationOutcome::ExecutionFailed(failure)
+                    }
                 }
             },
         )
@@ -432,7 +459,10 @@ impl AsyncLocalFileSystem {
         operation: OperationOptions,
         request: LocalReadPrefixRequest,
         limits: LocalOperationOptions,
-    ) -> Result<(LocalOperation<LocalReadPrefix>, LocalFactObserver), LocalSubmitError<LocalReadPrefixRequest>> {
+    ) -> Result<
+        (LocalOperation<LocalReadPrefix>, LocalFactObserver),
+        LocalSubmitError<LocalReadPrefixRequest>,
+    > {
         let execution_path = match (&self.host_base, request.path.is_relative()) {
             (Some(base), true) => base.join(&request.path),
             _ => request.path.clone(),
@@ -454,9 +484,13 @@ impl AsyncLocalFileSystem {
             },
             move |request, _scope, _observer, budget, maximum| {
                 let reader_result = match before_native_call(_scope, || {
-                    filesystem.open_reader_with_context(&execution_path, &request.read, |reader, path, pwd| {
-                        (reader, path.to_path_buf(), pwd.map(Path::to_path_buf))
-                    })
+                    filesystem.open_reader_with_context(
+                        &execution_path,
+                        &request.read,
+                        |reader, path, pwd| {
+                            (reader, path.to_path_buf(), pwd.map(Path::to_path_buf))
+                        },
+                    )
                 }) {
                     Ok(result) => result,
                     Err(stop) => return OperationOutcome::Stopped(stop),
@@ -473,7 +507,12 @@ impl AsyncLocalFileSystem {
                 let mut complete = true;
                 loop {
                     if let Some(stopped) = stop_outcome(_scope) {
-                        discard_buffer_and_refund(bytes, &budget, &diagnostic_path, authority_identity);
+                        discard_buffer_and_refund(
+                            bytes,
+                            &budget,
+                            &diagnostic_path,
+                            authority_identity,
+                        );
                         return stopped;
                     }
                     if bytes.len() == request.max_bytes {
@@ -488,7 +527,12 @@ impl AsyncLocalFileSystem {
                                 continue;
                             }
                             Err(error) => {
-                                discard_buffer_and_refund(bytes, &budget, &diagnostic_path, authority_identity);
+                                discard_buffer_and_refund(
+                                    bytes,
+                                    &budget,
+                                    &diagnostic_path,
+                                    authority_identity,
+                                );
                                 return OperationOutcome::Failed(LocalFileError::from_io(
                                     LocalFileOperation::Read,
                                     Some(diagnostic_path.clone()),
@@ -502,8 +546,19 @@ impl AsyncLocalFileSystem {
                     match reader.read(&mut buffer[..count]) {
                         Ok(0) => break,
                         Ok(read) => {
-                            if let Err(error) = reserve_capacity(&mut bytes, read, &budget, maximum, &diagnostic_path) {
-                                discard_buffer_and_refund(bytes, &budget, &diagnostic_path, authority_identity);
+                            if let Err(error) = reserve_capacity(
+                                &mut bytes,
+                                read,
+                                &budget,
+                                maximum,
+                                &diagnostic_path,
+                            ) {
+                                discard_buffer_and_refund(
+                                    bytes,
+                                    &budget,
+                                    &diagnostic_path,
+                                    authority_identity,
+                                );
                                 return OperationOutcome::Failed(attach_current_directory(
                                     error,
                                     current_directory.as_deref(),
@@ -513,7 +568,12 @@ impl AsyncLocalFileSystem {
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(error) => {
-                            discard_buffer_and_refund(bytes, &budget, &diagnostic_path, authority_identity);
+                            discard_buffer_and_refund(
+                                bytes,
+                                &budget,
+                                &diagnostic_path,
+                                authority_identity,
+                            );
                             return OperationOutcome::Failed(LocalFileError::from_io(
                                 LocalFileOperation::Read,
                                 Some(diagnostic_path.clone()),
@@ -523,7 +583,14 @@ impl AsyncLocalFileSystem {
                         }
                     }
                 }
-                finish_prefix_read(_scope, bytes, complete, &budget, &diagnostic_path, authority_identity)
+                finish_prefix_read(
+                    _scope,
+                    bytes,
+                    complete,
+                    &budget,
+                    &diagnostic_path,
+                    authority_identity,
+                )
             },
         )
     }
@@ -552,7 +619,8 @@ impl AsyncLocalFileSystem {
         operation: OperationOptions,
         request: LocalReadAtRequest,
         limits: LocalOperationOptions,
-    ) -> Result<(LocalOperation<Vec<u8>>, LocalFactObserver), LocalSubmitError<LocalReadAtRequest>> {
+    ) -> Result<(LocalOperation<Vec<u8>>, LocalFactObserver), LocalSubmitError<LocalReadAtRequest>>
+    {
         let execution_path = match (&self.host_base, request.path.is_relative()) {
             (Some(base), true) => base.join(&request.path),
             _ => request.path.clone(),
@@ -574,9 +642,13 @@ impl AsyncLocalFileSystem {
             },
             move |request, _scope, _observer, budget, maximum| {
                 let reader_result = match before_native_call(_scope, || {
-                    filesystem.open_reader_with_context(&execution_path, &request.read, |reader, path, pwd| {
-                        (reader, path.to_path_buf(), pwd.map(Path::to_path_buf))
-                    })
+                    filesystem.open_reader_with_context(
+                        &execution_path,
+                        &request.read,
+                        |reader, path, pwd| {
+                            (reader, path.to_path_buf(), pwd.map(Path::to_path_buf))
+                        },
+                    )
                 }) {
                     Ok(result) => result,
                     Err(stop) => return OperationOutcome::Stopped(stop),
@@ -601,15 +673,31 @@ impl AsyncLocalFileSystem {
                 let mut buffer = [0_u8; 8192];
                 while bytes.len() < target {
                     if let Some(stopped) = stop_outcome(_scope) {
-                        discard_buffer_and_refund(bytes, &budget, &diagnostic_path, authority_identity);
+                        discard_buffer_and_refund(
+                            bytes,
+                            &budget,
+                            &diagnostic_path,
+                            authority_identity,
+                        );
                         return stopped;
                     }
                     let count = (target - bytes.len()).min(buffer.len());
                     match reader.read(&mut buffer[..count]) {
                         Ok(0) => break,
                         Ok(read) => {
-                            if let Err(error) = reserve_capacity(&mut bytes, read, &budget, maximum, &diagnostic_path) {
-                                discard_buffer_and_refund(bytes, &budget, &diagnostic_path, authority_identity);
+                            if let Err(error) = reserve_capacity(
+                                &mut bytes,
+                                read,
+                                &budget,
+                                maximum,
+                                &diagnostic_path,
+                            ) {
+                                discard_buffer_and_refund(
+                                    bytes,
+                                    &budget,
+                                    &diagnostic_path,
+                                    authority_identity,
+                                );
                                 return OperationOutcome::Failed(attach_current_directory(
                                     error,
                                     current_directory.as_deref(),
@@ -617,13 +705,23 @@ impl AsyncLocalFileSystem {
                             }
                             bytes.extend_from_slice(&buffer[..read]);
                             if let Some(stopped) = stop_outcome(_scope) {
-                                discard_buffer_and_refund(bytes, &budget, &diagnostic_path, authority_identity);
+                                discard_buffer_and_refund(
+                                    bytes,
+                                    &budget,
+                                    &diagnostic_path,
+                                    authority_identity,
+                                );
                                 return stopped;
                             }
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                         Err(error) => {
-                            discard_buffer_and_refund(bytes, &budget, &diagnostic_path, authority_identity);
+                            discard_buffer_and_refund(
+                                bytes,
+                                &budget,
+                                &diagnostic_path,
+                                authority_identity,
+                            );
                             return OperationOutcome::Failed(LocalFileError::from_io(
                                 LocalFileOperation::Read,
                                 Some(diagnostic_path.clone()),
@@ -663,7 +761,8 @@ impl AsyncLocalFileSystem {
         operation: OperationOptions,
         path: PathBuf,
         limits: LocalOperationOptions,
-    ) -> Result<(LocalOperation<LocalFileMetadata>, LocalFactObserver), LocalSubmitError<PathBuf>> {
+    ) -> Result<(LocalOperation<LocalFileMetadata>, LocalFactObserver), LocalSubmitError<PathBuf>>
+    {
         let execution_path = match (&self.host_base, path.is_relative()) {
             (Some(base), true) => base.join(&path),
             _ => path.clone(),
@@ -679,9 +778,10 @@ impl AsyncLocalFileSystem {
                 limits,
                 initial_owned_bytes: 0,
             },
-            move |_request, _scope, _observer, _budget, _maximum| match before_native_call(_scope, || {
-                filesystem.metadata(&execution_path)
-            }) {
+            move |_request, _scope, _observer, _budget, _maximum| match before_native_call(
+                _scope,
+                || filesystem.metadata(&execution_path),
+            ) {
                 Ok(Ok(metadata)) => OperationOutcome::Succeeded(metadata),
                 Ok(Err(error)) => OperationOutcome::Failed(error),
                 Err(stop) => OperationOutcome::Stopped(stop),
@@ -752,11 +852,14 @@ impl AsyncLocalFileSystem {
                 if let Some(stopped) = stop_outcome(scope) {
                     return stopped;
                 }
-                let options = request.options.with_max_open_directories(effective_directory_readers);
+                let options = request
+                    .options
+                    .with_max_open_directories(effective_directory_readers);
                 match filesystem.copy_with_options(&source, &destination, &options) {
                     Ok(outcome) => {
                         let stats = outcome.stats();
-                        let published = stats.files() > 0 || stats.directories() > 0 || stats.bytes() > 0;
+                        let published =
+                            stats.files() > 0 || stats.directories() > 0 || stats.bytes() > 0;
                         let metadata_only = !published && stats.directory_permissions_applied() > 0;
                         record_local_effect(
                             scope,
@@ -797,7 +900,9 @@ impl AsyncLocalFileSystem {
                             LocalCopyFailureState::PartiallyPublished => {
                                 (LocalPublicationState::Unknown, EffectFact::Known)
                             }
-                            LocalCopyFailureState::Published => (LocalPublicationState::Published, EffectFact::Known),
+                            LocalCopyFailureState::Published => {
+                                (LocalPublicationState::Published, EffectFact::Known)
+                            }
                             LocalCopyFailureState::Indeterminate => {
                                 (LocalPublicationState::Unknown, EffectFact::Unknown)
                             }
@@ -805,8 +910,9 @@ impl AsyncLocalFileSystem {
                         record_local_effect(
                             scope,
                             &observer,
-                            copied_modified_count(*stats)
-                                .max(u64::from(failure.state() == LocalCopyFailureState::PartiallyPublished)),
+                            copied_modified_count(*stats).max(u64::from(
+                                failure.state() == LocalCopyFailureState::PartiallyPublished,
+                            )),
                             stats.bytes(),
                             publication,
                             LocalDurabilityState::Unknown,
@@ -886,7 +992,9 @@ impl AsyncLocalFileSystem {
                             LocalRenameFailureState::Unchanged => {
                                 (LocalPublicationState::NotPublished, EffectFact::Known)
                             }
-                            LocalRenameFailureState::Renamed => (LocalPublicationState::Published, EffectFact::Known),
+                            LocalRenameFailureState::Renamed => {
+                                (LocalPublicationState::Published, EffectFact::Known)
+                            }
                             LocalRenameFailureState::Indeterminate => {
                                 (LocalPublicationState::Unknown, EffectFact::Unknown)
                             }
@@ -921,7 +1029,10 @@ impl AsyncLocalFileSystem {
         request: LocalCreateDirectoryRequest,
         limits: LocalOperationOptions,
     ) -> Result<
-        (LocalOperation<LocalCreateDirectoryOperationResult>, LocalFactObserver),
+        (
+            LocalOperation<LocalCreateDirectoryOperationResult>,
+            LocalFactObserver,
+        ),
         LocalSubmitError<LocalCreateDirectoryRequest>,
     > {
         let path = bind_host_path(&self.host_base, &request.path);
@@ -1009,8 +1120,13 @@ impl AsyncLocalFileSystem {
         operation: OperationOptions,
         request: LocalDeleteRequest,
         limits: LocalOperationOptions,
-    ) -> Result<(LocalOperation<LocalDeleteOperationResult>, LocalFactObserver), LocalSubmitError<LocalDeleteRequest>>
-    {
+    ) -> Result<
+        (
+            LocalOperation<LocalDeleteOperationResult>,
+            LocalFactObserver,
+        ),
+        LocalSubmitError<LocalDeleteRequest>,
+    > {
         let path = bind_host_path(&self.host_base, &request.path);
         let filesystem = self.filesystem.clone();
         self.submit_owned(
@@ -1071,7 +1187,8 @@ impl AsyncLocalFileSystem {
                         })
                     }
                     Err(error) => {
-                        let (modified_count, publication, fact, message) = deletion_effect_facts(error.effect_state());
+                        let (modified_count, publication, fact, message) =
+                            deletion_effect_facts(error.effect_state());
                         record_local_effect(
                             scope,
                             &observer,
@@ -1113,7 +1230,13 @@ impl AsyncLocalFileSystem {
         R: Send + 'static,
         T: Send + 'static,
         E: Send + 'static,
-        F: FnOnce(R, &OperationScope, LocalFactObserver, Arc<Mutex<Permit>>, usize) -> OperationOutcome<T, E>
+        F: FnOnce(
+                R,
+                &OperationScope,
+                LocalFactObserver,
+                Arc<Mutex<Permit>>,
+                usize,
+            ) -> OperationOutcome<T, E>
             + Send
             + 'static,
     {
@@ -1156,7 +1279,13 @@ impl AsyncLocalFileSystem {
         R: Send + 'static,
         T: Send + 'static,
         E: Send + 'static,
-        F: FnOnce(R, &OperationScope, LocalFactObserver, Arc<Mutex<Permit>>, usize) -> OperationOutcome<T, E>
+        F: FnOnce(
+                R,
+                &OperationScope,
+                LocalFactObserver,
+                Arc<Mutex<Permit>>,
+                usize,
+            ) -> OperationOutcome<T, E>
             + Send
             + 'static,
     {
@@ -1170,10 +1299,16 @@ impl AsyncLocalFileSystem {
             Ok(scoped) => scoped,
             Err(error) => {
                 let rejection = match error {
-                    qubit_operation::GroupBindingError::WrongManager => LocalSubmitRejection::WrongManager,
-                    qubit_operation::GroupBindingError::ScopeEnded => LocalSubmitRejection::ScopeEnded,
+                    qubit_operation::GroupBindingError::WrongManager => {
+                        LocalSubmitRejection::WrongManager
+                    }
+                    qubit_operation::GroupBindingError::ScopeEnded => {
+                        LocalSubmitRejection::ScopeEnded
+                    }
                     qubit_operation::GroupBindingError::Closed => LocalSubmitRejection::Closed,
-                    qubit_operation::GroupBindingError::CapacityExceeded => LocalSubmitRejection::CapacityExceeded,
+                    qubit_operation::GroupBindingError::CapacityExceeded => {
+                        LocalSubmitRejection::CapacityExceeded
+                    }
                 };
                 return Err(LocalSubmitError::new(request, rejection));
             }
@@ -1181,10 +1316,18 @@ impl AsyncLocalFileSystem {
         let maximum = limits
             .max_owned_bytes
             .unwrap_or(self.executor.inner.config.max_owned_bytes);
-        if maximum == 0 || maximum > self.executor.inner.config.max_owned_bytes || initial_owned_bytes > maximum {
-            return Err(LocalSubmitError::new(request, LocalSubmitRejection::CapacityExceeded));
+        if maximum == 0
+            || maximum > self.executor.inner.config.max_owned_bytes
+            || initial_owned_bytes > maximum
+        {
+            return Err(LocalSubmitError::new(
+                request,
+                LocalSubmitRejection::CapacityExceeded,
+            ));
         }
-        if self.filesystem.scope() == crate::LocalFileSystemScope::Host && self.host_base.is_none() && path_is_relative
+        if self.filesystem.scope() == crate::LocalFileSystemScope::Host
+            && self.host_base.is_none()
+            && path_is_relative
         {
             return Err(LocalSubmitError::new(
                 request,
@@ -1194,21 +1337,43 @@ impl AsyncLocalFileSystem {
         let handle_limit = limits
             .max_open_handles
             .unwrap_or(self.executor.inner.config.max_open_handles);
-        if handle_limit > self.executor.inner.config.max_open_handles || required_handles > handle_limit {
-            return Err(LocalSubmitError::new(request, LocalSubmitRejection::CapacityExceeded));
+        if handle_limit > self.executor.inner.config.max_open_handles
+            || required_handles > handle_limit
+        {
+            return Err(LocalSubmitError::new(
+                request,
+                LocalSubmitRejection::CapacityExceeded,
+            ));
         }
         let Some(slot) = self.executor.reserve_slot() else {
-            return Err(LocalSubmitError::new(request, LocalSubmitRejection::CapacityExceeded));
+            return Err(LocalSubmitError::new(
+                request,
+                LocalSubmitRejection::CapacityExceeded,
+            ));
         };
         let Some(byte_permit) = self.executor.reserve_bytes(initial_owned_bytes) else {
-            return Err(LocalSubmitError::new(request, LocalSubmitRejection::CapacityExceeded));
+            return Err(LocalSubmitError::new(
+                request,
+                LocalSubmitRejection::CapacityExceeded,
+            ));
         };
         let byte_permit = Arc::new(Mutex::new(byte_permit));
-        let Some(handle_permit) = self.executor.inner.handle_slots.try_acquire(required_handles) else {
-            return Err(LocalSubmitError::new(request, LocalSubmitRejection::CapacityExceeded));
+        let Some(handle_permit) = self
+            .executor
+            .inner
+            .handle_slots
+            .try_acquire(required_handles)
+        else {
+            return Err(LocalSubmitError::new(
+                request,
+                LocalSubmitRejection::CapacityExceeded,
+            ));
         };
         let Some(fact_permit) = self.executor.reserve_fact() else {
-            return Err(LocalSubmitError::new(request, LocalSubmitRejection::CapacityExceeded));
+            return Err(LocalSubmitError::new(
+                request,
+                LocalSubmitRejection::CapacityExceeded,
+            ));
         };
         let fact_permit: Arc<dyn Send + Sync> = Arc::new(fact_permit);
         let observer = LocalFactObserver::with_permit(Arc::clone(&fact_permit));
@@ -1222,18 +1387,30 @@ impl AsyncLocalFileSystem {
             Arc::clone(&byte_permit),
             handle_permit,
             observer_for_job,
-            move |request, scope| task(request, scope, observer_for_task, byte_permit_for_job, maximum),
+            move |request, scope| {
+                task(
+                    request,
+                    scope,
+                    observer_for_task,
+                    byte_permit_for_job,
+                    maximum,
+                )
+            },
         );
         match scoped.try_submit_external(operation, Arc::clone(&job)) {
             Ok(handle) => Ok((LocalOperation::new(handle, byte_permit), observer)),
             Err(error) => {
                 let (reason, _prepared) = error.into_parts();
-                let request = job.take_request().expect("rejected job preserves its request");
+                let request = job
+                    .take_request()
+                    .expect("rejected job preserves its request");
                 let rejection = match reason {
-                    qubit_operation::AdmissionError::Closed | qubit_operation::AdmissionError::ExecutorUnavailable => {
+                    qubit_operation::AdmissionError::Closed
+                    | qubit_operation::AdmissionError::ExecutorUnavailable => {
                         LocalSubmitRejection::Closed
                     }
-                    qubit_operation::AdmissionError::CapacityExceeded | qubit_operation::AdmissionError::Busy => {
+                    qubit_operation::AdmissionError::CapacityExceeded
+                    | qubit_operation::AdmissionError::Busy => {
                         LocalSubmitRejection::CapacityExceeded
                     }
                     qubit_operation::AdmissionError::ScopeEnded => LocalSubmitRejection::ScopeEnded,
@@ -1299,9 +1476,17 @@ fn read_complete_cancellable(
     }
     let read_options = effective_read_options(filesystem, options);
     let reader_result = match before_native_call(scope, || {
-        filesystem.open_reader_with_context(path, &read_options, |reader, path, current_directory| {
-            (reader, path.to_path_buf(), current_directory.map(Path::to_path_buf))
-        })
+        filesystem.open_reader_with_context(
+            path,
+            &read_options,
+            |reader, path, current_directory| {
+                (
+                    reader,
+                    path.to_path_buf(),
+                    current_directory.map(Path::to_path_buf),
+                )
+            },
+        )
     }) {
         Ok(result) => result,
         Err(stop) => return OperationOutcome::Stopped(stop),
@@ -1310,15 +1495,16 @@ fn read_complete_cancellable(
         Ok(binding) => binding,
         Err(error) => return OperationOutcome::Failed(error),
     };
-    let mut observed = match LocalObservedReader::from_reader(reader, LocalObservationRequirement::Required) {
-        Ok(reader) => reader.bind_error_context(path.clone(), current_directory.clone()),
-        Err(error) => {
-            return OperationOutcome::Failed(attach_current_directory(
-                error.with_path(path.clone()),
-                current_directory.as_deref(),
-            ));
-        }
-    };
+    let mut observed =
+        match LocalObservedReader::from_reader(reader, LocalObservationRequirement::Required) {
+            Ok(reader) => reader.bind_error_context(path.clone(), current_directory.clone()),
+            Err(error) => {
+                return OperationOutcome::Failed(attach_current_directory(
+                    error.with_path(path.clone()),
+                    current_directory.as_deref(),
+                ));
+            }
+        };
     let before = observed.observation().clone();
     let observed_len = before.metadata().len();
     if observed_len > read_limit {
@@ -1369,8 +1555,13 @@ fn read_complete_cancellable(
         match observed.read(&mut buffer[..remaining]) {
             Ok(0) => break,
             Ok(read) => {
-                if let Err(error) = reserve_capacity(&mut bytes, read, budget, allocation_limit, &path) {
-                    return OperationOutcome::Failed(attach_current_directory(error, current_directory.as_deref()));
+                if let Err(error) =
+                    reserve_capacity(&mut bytes, read, budget, allocation_limit, &path)
+                {
+                    return OperationOutcome::Failed(attach_current_directory(
+                        error,
+                        current_directory.as_deref(),
+                    ));
                 }
                 bytes.extend_from_slice(&buffer[..read]);
                 #[cfg(test)]
@@ -1396,8 +1587,11 @@ fn read_complete_cancellable(
     };
     if !crate::observation::snapshot::observations_match(&before, &after, bytes.len() as u64) {
         return OperationOutcome::Failed(attach_current_directory(
-            LocalFileError::new(LocalFileErrorKind::ChangedDuringRead, LocalFileOperation::Read)
-                .with_path(path.to_path_buf()),
+            LocalFileError::new(
+                LocalFileErrorKind::ChangedDuringRead,
+                LocalFileOperation::Read,
+            )
+            .with_path(path.to_path_buf()),
             current_directory.as_deref(),
         ));
     }
@@ -1471,7 +1665,11 @@ fn read_limit_error(
         resource.with_observed(requested)
     };
     attach_current_directory(
-        LocalFileError::from_resource_limit(LocalFileOperation::Read, Some(path.to_path_buf()), resource),
+        LocalFileError::from_resource_limit(
+            LocalFileOperation::Read,
+            Some(path.to_path_buf()),
+            resource,
+        ),
         current_directory,
     )
 }
@@ -1484,7 +1682,10 @@ fn read_limit_error(
 ///
 /// # Returns
 /// The same error with its current-directory context attached when available.
-fn attach_current_directory(error: LocalFileError, current_directory: Option<&Path>) -> LocalFileError {
+fn attach_current_directory(
+    error: LocalFileError,
+    current_directory: Option<&Path>,
+) -> LocalFileError {
     match current_directory {
         Some(path) => error.with_current_directory(path.to_path_buf()),
         None => error,
@@ -1539,7 +1740,10 @@ fn finish_prefix_read(
 /// # Parameters
 /// - `filesystem` — supplies the instance-level reader defaults.
 /// - `options` — supplies complete-read replacements and outer policy.
-fn effective_read_options(filesystem: &crate::LocalFileSystem, options: &LocalReadAllOptions) -> LocalReadOptions {
+fn effective_read_options(
+    filesystem: &crate::LocalFileSystem,
+    options: &LocalReadAllOptions,
+) -> LocalReadOptions {
     let mut read_options = options
         .read_options()
         .copied()
@@ -1553,10 +1757,14 @@ fn effective_read_options(filesystem: &crate::LocalFileSystem, options: &LocalRe
 #[cfg(test)]
 fn pause_read_all_test_gate(authority: usize, path: &Path) {
     let gate = {
-        let mut registered = READ_ALL_TEST_GATE.lock().unwrap_or_else(|error| error.into_inner());
+        let mut registered = READ_ALL_TEST_GATE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if registered
             .as_ref()
-            .is_some_and(|(target_authority, target, _, _)| *target_authority == authority && target == path)
+            .is_some_and(|(target_authority, target, _, _)| {
+                *target_authority == authority && target == path
+            })
         {
             registered.take()
         } else {
@@ -1593,7 +1801,10 @@ fn stop_outcome<T, E>(scope: &OperationScope) -> Option<OperationOutcome<T, E>> 
 /// # Parameters
 /// - `scope` — operation scope whose stop state is checked.
 /// - `native_call` — native operation invoked only when no stop was requested.
-fn before_native_call<T>(scope: &OperationScope, native_call: impl FnOnce() -> T) -> Result<T, StopReport> {
+fn before_native_call<T>(
+    scope: &OperationScope,
+    native_call: impl FnOnce() -> T,
+) -> Result<T, StopReport> {
     match scope.context().stop_reason() {
         Some(reason) => Err(StopReport {
             reason,
@@ -1681,7 +1892,12 @@ fn shrink_to_zero(permit: &Arc<Mutex<Permit>>) {
 /// # Parameters
 /// - `buffer` — output whose allocation is no longer retained by the operation.
 /// - `permit` — shared byte reservation covering that allocation.
-fn discard_buffer_and_refund<T>(buffer: T, permit: &Arc<Mutex<Permit>>, _path: &Path, authority: usize) {
+fn discard_buffer_and_refund<T>(
+    buffer: T,
+    permit: &Arc<Mutex<Permit>>,
+    _path: &Path,
+    authority: usize,
+) {
     #[cfg(not(test))]
     let _ = authority;
     #[cfg(test)]
@@ -1788,7 +2004,12 @@ fn reserve_capacity(
         return Err(LocalFileError::from_resource_limit(
             LocalFileOperation::Read,
             Some(path.to_path_buf()),
-            LocalResourceLimitError::new(LocalResourceKind::OwnedBytes, limit, remaining, requested),
+            LocalResourceLimitError::new(
+                LocalResourceKind::OwnedBytes,
+                limit,
+                remaining,
+                requested,
+            ),
         ));
     }
     if let Err(error) = output.try_reserve_exact(additional) {
@@ -1820,11 +2041,10 @@ fn reserve_capacity(
 
 #[cfg(test)]
 mod stop_gate_tests {
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use std::path::Path;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
 
     use qubit_operation::EffectFact;
@@ -1880,7 +2100,9 @@ mod stop_gate_tests {
             )
             .unwrap()
             .0;
-        assert!(matches!(probe.wait_outcome().unwrap(), OperationOutcome::Succeeded(bytes) if bytes.len() == BLOCK));
+        assert!(
+            matches!(probe.wait_outcome().unwrap(), OperationOutcome::Succeeded(bytes) if bytes.len() == BLOCK)
+        );
         assert!(matches!(
             failed.try_take_outcome().unwrap(),
             Some(OperationOutcome::Failed(error))
@@ -2000,7 +2222,7 @@ mod stop_gate_tests {
                     super::stop_outcome::<super::LocalCreateDirectoryOperationResult, super::LocalFileError>(&scope)
                         .is_some()
                 );
-                let result = before_native_call(&scope, || native_calls_for_task.fetch_add(1, Ordering::SeqCst));
+                let result = before_native_call(&scope, || native_calls_for_task.seq_cst().fetch_add(1));
                 Ok::<_, ()>(result.map_err(|stop| stop.reason))
             })
             .unwrap();
@@ -2013,7 +2235,7 @@ mod stop_gate_tests {
             operation.wait_outcome().unwrap(),
             OperationOutcome::Stopped(report) if report.reason == StopReason::UserCancelled
         ));
-        assert_eq!(native_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(native_calls.load_seq_cst(), 0);
     }
 
     #[test]
@@ -2038,7 +2260,10 @@ mod stop_gate_tests {
             &filesystem,
             &LocalReadAllOptions::new().with_symlink_policy(LocalSymlinkPolicy::Reject),
         );
-        assert_eq!(inherited.open_retry_timeout(), Some(Duration::from_millis(25)));
+        assert_eq!(
+            inherited.open_retry_timeout(),
+            Some(Duration::from_millis(25))
+        );
         assert_eq!(inherited.symlink_policy(), Some(LocalSymlinkPolicy::Reject));
 
         let replaced = effective_read_options(
@@ -2055,7 +2280,10 @@ mod stop_gate_tests {
     fn test_effective_complete_read_limit_inherits_and_tightens_executor_ceiling() {
         use crate::options::LocalReadAllOptions;
 
-        assert_eq!((8, false), effective_read_limit(&LocalReadAllOptions::new(), 8));
+        assert_eq!(
+            (8, false),
+            effective_read_limit(&LocalReadAllOptions::new(), 8)
+        );
         assert_eq!(
             (4, true),
             effective_read_limit(&LocalReadAllOptions::new().with_max_bytes(4), 8)
@@ -2089,9 +2317,14 @@ mod stop_gate_tests {
         let memory = read_limit_error(false, 4, 5, 4, 4, path, None);
         assert_eq!(LocalFileErrorKind::ResourceLimit, memory.kind());
         assert_eq!(Some(path), memory.path());
-        let facts = memory.resource_limit_error().expect("memory limit must be structured");
+        let facts = memory
+            .resource_limit_error()
+            .expect("memory limit must be structured");
         assert_eq!(LocalResourceKind::OwnedBytes, facts.resource());
-        assert_eq!((4, 0, 1), (facts.limit(), facts.remaining(), facts.requested()));
+        assert_eq!(
+            (4, 0, 1),
+            (facts.limit(), facts.remaining(), facts.requested())
+        );
         assert_eq!(Some(5), facts.observed());
     }
 
@@ -2100,8 +2333,12 @@ mod stop_gate_tests {
         use crate::error::LocalFileErrorKind;
 
         let path = Path::new("invalid-text");
-        assert_eq!("valid", decode_complete_text(b"valid".to_vec(), path, None).unwrap());
-        let error = decode_complete_text(vec![0xff], path, None).expect_err("invalid UTF-8 must retain a typed error");
+        assert_eq!(
+            "valid",
+            decode_complete_text(b"valid".to_vec(), path, None).unwrap()
+        );
+        let error = decode_complete_text(vec![0xff], path, None)
+            .expect_err("invalid UTF-8 must retain a typed error");
         assert_eq!(LocalFileErrorKind::InvalidEncoding, error.kind());
         assert_eq!(Some(path), error.path());
     }
@@ -2118,7 +2355,8 @@ mod stop_gate_tests {
         let path = directory.path().join("bounded-text");
         std::fs::write(&path, b"abc").unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let filesystem = block_on(AsyncLocalFileSystem::host(executor)).unwrap();
 
         let (mut bytes, _) = filesystem
@@ -2132,7 +2370,9 @@ mod stop_gate_tests {
                 Default::default(),
             )
             .unwrap();
-        assert!(matches!(bytes.wait_outcome().unwrap(), OperationOutcome::Succeeded(value) if value == b"abc"));
+        assert!(
+            matches!(bytes.wait_outcome().unwrap(), OperationOutcome::Succeeded(value) if value == b"abc")
+        );
 
         let (mut text, _) = filesystem
             .submit_read_text(
@@ -2145,7 +2385,9 @@ mod stop_gate_tests {
                 Default::default(),
             )
             .unwrap();
-        assert!(matches!(text.wait_outcome().unwrap(), OperationOutcome::Succeeded(value) if value == "abc"));
+        assert!(
+            matches!(text.wait_outcome().unwrap(), OperationOutcome::Succeeded(value) if value == "abc")
+        );
     }
 
     #[test]
@@ -2290,10 +2532,14 @@ mod stop_gate_tests {
                 .expect("prefix read reaches the pre-delivery gate");
             let _ = stopped.request_stop(StopReason::UserCancelled);
             release_tx.send(()).unwrap();
-            let before_drop = stage_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            let before_drop = stage_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
             let reservation_before_drop = executor.reserve_bytes(2).is_none();
             discard_release_tx.send(()).unwrap();
-            let after_drop = stage_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            let after_drop = stage_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
             let reservation_after_drop = executor.reserve_bytes(2).is_none();
             discard_release_tx.send(()).unwrap();
             stopped.wait_settlement().unwrap();
@@ -2303,7 +2549,10 @@ mod stop_gate_tests {
                 "stopped output retains its reservation before destruction"
             );
             assert_eq!(after_drop, DiscardBufferTestStage::AfterDrop);
-            assert!(reservation_after_drop, "stopped output refunds only after destruction");
+            assert!(
+                reservation_after_drop,
+                "stopped output refunds only after destruction"
+            );
             assert!(
                 matches!(stopped.try_take_outcome().unwrap(), Some(OperationOutcome::Stopped(report)) if report.reason == StopReason::UserCancelled)
             );
@@ -2345,7 +2594,9 @@ mod stop_gate_tests {
         let _gate_lock = READ_ALL_TEST_GATE_LOCK
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        for (name, payload, max_bytes) in [("eof", b"ab".as_slice(), 8), ("zero", b"ab".as_slice(), 0)] {
+        for (name, payload, max_bytes) in
+            [("eof", b"ab".as_slice(), 8), ("zero", b"ab".as_slice(), 0)]
+        {
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join(name);
             let probe_path = directory.path().join("probe");
@@ -2404,10 +2655,14 @@ mod stop_gate_tests {
             );
             release_tx.send(()).unwrap();
             if max_bytes > 0 {
-                let before_drop = stage_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                let before_drop = stage_rx
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
                 let reservation_before_drop = executor.reserve_bytes(2).is_none();
                 discard_release_tx.send(()).unwrap();
-                let after_drop = stage_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+                let after_drop = stage_rx
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
                 let reservation_after_drop = executor.reserve_bytes(2).is_none();
                 discard_release_tx.send(()).unwrap();
                 assert_eq!(before_drop, DiscardBufferTestStage::BeforeDrop);
@@ -2416,7 +2671,10 @@ mod stop_gate_tests {
                     "stopped output retains its reservation before destruction"
                 );
                 assert_eq!(after_drop, DiscardBufferTestStage::AfterDrop);
-                assert!(reservation_after_drop, "stopped output refunds only after destruction");
+                assert!(
+                    reservation_after_drop,
+                    "stopped output refunds only after destruction"
+                );
             }
             stopped.wait_settlement().unwrap();
 
@@ -2434,7 +2692,9 @@ mod stop_gate_tests {
                 )
                 .unwrap()
                 .0;
-            assert!(matches!(probe.wait_outcome().unwrap(), OperationOutcome::Succeeded(bytes) if bytes == b"ok"));
+            assert!(
+                matches!(probe.wait_outcome().unwrap(), OperationOutcome::Succeeded(bytes) if bytes == b"ok")
+            );
             assert!(
                 matches!(stopped.try_take_outcome().unwrap(), Some(OperationOutcome::Stopped(report)) if report.reason == StopReason::UserCancelled)
             );
@@ -2517,7 +2777,9 @@ mod stop_gate_tests {
             .0;
 
         assert_eq!(
-            stage_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(),
+            stage_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
             DiscardBufferTestStage::BeforeDrop
         );
         assert!(
@@ -2526,7 +2788,9 @@ mod stop_gate_tests {
         );
         release_tx.send(()).unwrap();
         assert_eq!(
-            stage_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(),
+            stage_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
             DiscardBufferTestStage::AfterDrop
         );
         assert!(
@@ -2614,7 +2878,9 @@ mod stop_gate_tests {
             .0;
 
         assert_eq!(
-            stage_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(),
+            stage_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
             DiscardBufferTestStage::BeforeDrop
         );
         assert!(
@@ -2623,7 +2889,9 @@ mod stop_gate_tests {
         );
         release_tx.send(()).unwrap();
         assert_eq!(
-            stage_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(),
+            stage_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
             DiscardBufferTestStage::AfterDrop
         );
         assert!(
@@ -2799,7 +3067,11 @@ mod stop_gate_tests {
             first_root.path().to_path_buf(),
         ))
         .unwrap();
-        let second = block_on(AsyncLocalFileSystem::rooted(executor, second_root.path().to_path_buf())).unwrap();
+        let second = block_on(AsyncLocalFileSystem::rooted(
+            executor,
+            second_root.path().to_path_buf(),
+        ))
+        .unwrap();
         let path = PathBuf::from("/same");
         let (entered_tx, entered_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
@@ -2860,7 +3132,8 @@ mod stop_gate_tests {
 
         let (entered_tx, _entered_rx) = mpsc::channel();
         let (_release_tx, release_rx) = mpsc::channel();
-        let guard = ReadAllTestGateGuard::install(0, PathBuf::from("registered"), entered_tx, release_rx);
+        let guard =
+            ReadAllTestGateGuard::install(0, PathBuf::from("registered"), entered_tx, release_rx);
         super::pause_read_all_test_gate(0, Path::new("unrelated"));
         drop(guard);
         assert!(
@@ -2927,7 +3200,8 @@ mod stop_gate_tests {
         crate::operation::poison_test_mutex(&permit);
 
         let path = std::path::Path::new("overflow");
-        let error = super::reserve_capacity(&mut bytes, usize::MAX, &permit, 8, path).expect_err("length overflow");
+        let error = super::reserve_capacity(&mut bytes, usize::MAX, &permit, 8, path)
+            .expect_err("length overflow");
         assert!(error.to_string().contains("read capacity overflow"));
         assert_eq!(pool.used(), 1);
         super::reserve_capacity(&mut bytes, 1, &permit, 8, path).expect("grow within byte budget");
@@ -2945,12 +3219,18 @@ mod stop_gate_tests {
 
         impl Drop for DropProbe {
             fn drop(&mut self) {
-                assert_eq!(self.0.used(), 1, "the buffer's permit remains held during drop");
+                assert_eq!(
+                    self.0.used(),
+                    1,
+                    "the buffer's permit remains held during drop"
+                );
             }
         }
 
         let pool = Arc::new(PermitPool::new(1));
-        let permit = Arc::new(std::sync::Mutex::new(pool.try_acquire(1).expect("initial permit")));
+        let permit = Arc::new(std::sync::Mutex::new(
+            pool.try_acquire(1).expect("initial permit"),
+        ));
         super::discard_buffer_and_refund(
             DropProbe(Arc::clone(&pool)),
             &permit,
@@ -2958,7 +3238,11 @@ mod stop_gate_tests {
             0,
         );
 
-        assert_eq!(pool.used(), 0, "the permit is refunded after buffer destruction");
+        assert_eq!(
+            pool.used(),
+            0,
+            "the permit is refunded after buffer destruction"
+        );
         assert!(
             pool.try_acquire(1).is_some(),
             "another operation can reuse the refunded byte"
@@ -2999,8 +3283,10 @@ mod operation_submission_tests {
         std::fs::write(&source, b"coverage payload").unwrap();
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-        let filesystem = AsyncLocalFileSystem::new(LocalFileSystem::host().unwrap(), executor, None);
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem =
+            AsyncLocalFileSystem::new(LocalFileSystem::host().unwrap(), executor, None);
 
         let (mut text, _) = filesystem
             .submit_read_text(
@@ -3041,7 +3327,9 @@ mod operation_submission_tests {
                 LocalOperationOptions::default(),
             )
             .unwrap();
-        assert!(matches!(metadata.wait_outcome().unwrap(), OperationOutcome::Succeeded(value) if value.len() == 16));
+        assert!(
+            matches!(metadata.wait_outcome().unwrap(), OperationOutcome::Succeeded(value) if value.len() == 16)
+        );
 
         let (mut copy, _) = filesystem
             .submit_copy(
@@ -3055,7 +3343,10 @@ mod operation_submission_tests {
                 LocalOperationOptions::default(),
             )
             .unwrap();
-        assert!(matches!(copy.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        assert!(matches!(
+            copy.wait_outcome().unwrap(),
+            OperationOutcome::Succeeded(_)
+        ));
 
         let (mut rename, _) = filesystem
             .submit_rename(
@@ -3069,7 +3360,10 @@ mod operation_submission_tests {
                 LocalOperationOptions::default(),
             )
             .unwrap();
-        assert!(matches!(rename.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        assert!(matches!(
+            rename.wait_outcome().unwrap(),
+            OperationOutcome::Succeeded(_)
+        ));
 
         let (mut create, _) = filesystem
             .submit_create_directory(
@@ -3082,7 +3376,10 @@ mod operation_submission_tests {
                 LocalOperationOptions::default(),
             )
             .unwrap();
-        assert!(matches!(create.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        assert!(matches!(
+            create.wait_outcome().unwrap(),
+            OperationOutcome::Succeeded(_)
+        ));
 
         let (mut delete, _) = filesystem
             .submit_delete(
@@ -3096,7 +3393,10 @@ mod operation_submission_tests {
                 LocalOperationOptions::default(),
             )
             .unwrap();
-        assert!(matches!(delete.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        assert!(matches!(
+            delete.wait_outcome().unwrap(),
+            OperationOutcome::Succeeded(_)
+        ));
         assert!(created.is_dir());
         assert!(!renamed.exists());
     }

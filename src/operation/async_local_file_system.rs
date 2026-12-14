@@ -134,8 +134,13 @@ impl AsyncLocalFileSystem {
         let filesystem = crate::LocalFileSystem::host()?;
         let host_base = run_on_worker(&executor, || {
             std::env::current_dir().map_err(|source| {
-                crate::LocalFileError::from_io(crate::LocalFileOperation::CurrentDirectory, None, None, source)
-                    .with_reason("failed to capture process directory for async local filesystem")
+                crate::LocalFileError::from_io(
+                    crate::LocalFileOperation::CurrentDirectory,
+                    None,
+                    None,
+                    source,
+                )
+                .with_reason("failed to capture process directory for async local filesystem")
             })
         })
         .await?;
@@ -148,7 +153,8 @@ impl AsyncLocalFileSystem {
     /// - `executor` — bounded worker executor used to run blocking work.
     /// - `root` — root directory captured by the filesystem authority.
     pub async fn rooted(executor: LocalIoExecutor, root: PathBuf) -> crate::LocalResult<Self> {
-        let filesystem = run_on_worker(&executor, move || crate::LocalFileSystem::rooted(&root)).await?;
+        let filesystem =
+            run_on_worker(&executor, move || crate::LocalFileSystem::rooted(&root)).await?;
         Ok(Self::new(filesystem, executor, None))
     }
     /// Submits a bounded, worker-backed directory traversal.
@@ -175,7 +181,10 @@ impl AsyncLocalFileSystem {
         operation: qubit_operation::OperationOptions,
         path: PathBuf,
         options: crate::LocalListOptions,
-    ) -> Result<super::LocalOperation<super::stream::AsyncLocalDirectoryWalker>, super::LocalSubmitError<PathBuf>> {
+    ) -> Result<
+        super::LocalOperation<super::stream::AsyncLocalDirectoryWalker>,
+        super::LocalSubmitError<PathBuf>,
+    > {
         use qubit_operation::OperationOutcome;
         let scoped = match manager.with_group(&self.executor.inner.group) {
             Ok(value) => value,
@@ -192,7 +201,10 @@ impl AsyncLocalFileSystem {
                 ));
             }
             Err(qubit_operation::GroupBindingError::Closed) => {
-                return Err(super::LocalSubmitError::new(path, super::LocalSubmitRejection::Closed));
+                return Err(super::LocalSubmitError::new(
+                    path,
+                    super::LocalSubmitRejection::Closed,
+                ));
             }
             Err(qubit_operation::GroupBindingError::CapacityExceeded) => {
                 return Err(super::LocalSubmitError::new(
@@ -218,7 +230,10 @@ impl AsyncLocalFileSystem {
                 super::LocalSubmitRejection::CapacityExceeded,
             ));
         };
-        let Some(budget) = self.executor.reserve_bytes(super::stream::LOCAL_WALK_BATCH_BYTES * 2) else {
+        let Some(budget) = self
+            .executor
+            .reserve_bytes(super::stream::LOCAL_WALK_BATCH_BYTES * 2)
+        else {
             return Err(super::LocalSubmitError::new(
                 path,
                 super::LocalSubmitRejection::CapacityExceeded,
@@ -281,9 +296,14 @@ impl AsyncLocalFileSystem {
                 Err(super::LocalSubmitError::new(
                     request,
                     match reason {
-                        qubit_operation::AdmissionError::ScopeEnded => super::LocalSubmitRejection::ScopeEnded,
-                        qubit_operation::AdmissionError::Stopped => super::LocalSubmitRejection::Stopped,
-                        qubit_operation::AdmissionError::CapacityExceeded | qubit_operation::AdmissionError::Busy => {
+                        qubit_operation::AdmissionError::ScopeEnded => {
+                            super::LocalSubmitRejection::ScopeEnded
+                        }
+                        qubit_operation::AdmissionError::Stopped => {
+                            super::LocalSubmitRejection::Stopped
+                        }
+                        qubit_operation::AdmissionError::CapacityExceeded
+                        | qubit_operation::AdmissionError::Busy => {
                             super::LocalSubmitRejection::CapacityExceeded
                         }
                         _ => super::LocalSubmitRejection::Closed,
@@ -308,7 +328,10 @@ impl AsyncLocalFileSystem {
         operation: qubit_operation::OperationOptions,
         path: PathBuf,
         options: crate::LocalReadOptions,
-    ) -> Result<super::LocalOperation<super::stream::AsyncLocalFileReader>, super::LocalSubmitError<PathBuf>> {
+    ) -> Result<
+        super::LocalOperation<super::stream::AsyncLocalFileReader>,
+        super::LocalSubmitError<PathBuf>,
+    > {
         use qubit_operation::OperationOutcome;
         let scoped = match manager.with_group(&self.executor.inner.group) {
             Ok(value) => value,
@@ -325,7 +348,10 @@ impl AsyncLocalFileSystem {
                 ));
             }
             Err(qubit_operation::GroupBindingError::Closed) => {
-                return Err(super::LocalSubmitError::new(path, super::LocalSubmitRejection::Closed));
+                return Err(super::LocalSubmitError::new(
+                    path,
+                    super::LocalSubmitRejection::Closed,
+                ));
             }
             Err(qubit_operation::GroupBindingError::CapacityExceeded) => {
                 return Err(super::LocalSubmitError::new(
@@ -350,7 +376,10 @@ impl AsyncLocalFileSystem {
                 super::LocalSubmitRejection::CapacityExceeded,
             ));
         };
-        let Some(bytes) = self.executor.reserve_bytes(super::stream::LOCAL_STREAM_BUFFER_SIZE) else {
+        let Some(bytes) = self
+            .executor
+            .reserve_bytes(super::stream::LOCAL_STREAM_BUFFER_SIZE)
+        else {
             return Err(super::LocalSubmitError::new(
                 path,
                 super::LocalSubmitRejection::CapacityExceeded,
@@ -427,9 +456,14 @@ impl AsyncLocalFileSystem {
                 Err(super::LocalSubmitError::new(
                     request,
                     match reason {
-                        qubit_operation::AdmissionError::ScopeEnded => super::LocalSubmitRejection::ScopeEnded,
-                        qubit_operation::AdmissionError::Stopped => super::LocalSubmitRejection::Stopped,
-                        qubit_operation::AdmissionError::CapacityExceeded | qubit_operation::AdmissionError::Busy => {
+                        qubit_operation::AdmissionError::ScopeEnded => {
+                            super::LocalSubmitRejection::ScopeEnded
+                        }
+                        qubit_operation::AdmissionError::Stopped => {
+                            super::LocalSubmitRejection::Stopped
+                        }
+                        qubit_operation::AdmissionError::CapacityExceeded
+                        | qubit_operation::AdmissionError::Busy => {
                             super::LocalSubmitRejection::CapacityExceeded
                         }
                         _ => super::LocalSubmitRejection::Closed,
@@ -484,7 +518,10 @@ impl AsyncLocalFileSystem {
                 ));
             }
             Err(qubit_operation::GroupBindingError::Closed) => {
-                return Err(super::LocalSubmitError::new(path, super::LocalSubmitRejection::Closed));
+                return Err(super::LocalSubmitError::new(
+                    path,
+                    super::LocalSubmitRejection::Closed,
+                ));
             }
             Err(qubit_operation::GroupBindingError::CapacityExceeded) => {
                 return Err(super::LocalSubmitError::new(
@@ -509,7 +546,10 @@ impl AsyncLocalFileSystem {
                 super::LocalSubmitRejection::CapacityExceeded,
             ));
         };
-        let Some(budget) = self.executor.reserve_bytes(super::stream::LOCAL_STREAM_BUFFER_SIZE) else {
+        let Some(budget) = self
+            .executor
+            .reserve_bytes(super::stream::LOCAL_STREAM_BUFFER_SIZE)
+        else {
             return Err(super::LocalSubmitError::new(
                 path,
                 super::LocalSubmitRejection::CapacityExceeded,
@@ -659,9 +699,14 @@ impl AsyncLocalFileSystem {
                 Err(super::LocalSubmitError::new(
                     request,
                     match reason {
-                        qubit_operation::AdmissionError::ScopeEnded => super::LocalSubmitRejection::ScopeEnded,
-                        qubit_operation::AdmissionError::Stopped => super::LocalSubmitRejection::Stopped,
-                        qubit_operation::AdmissionError::CapacityExceeded | qubit_operation::AdmissionError::Busy => {
+                        qubit_operation::AdmissionError::ScopeEnded => {
+                            super::LocalSubmitRejection::ScopeEnded
+                        }
+                        qubit_operation::AdmissionError::Stopped => {
+                            super::LocalSubmitRejection::Stopped
+                        }
+                        qubit_operation::AdmissionError::CapacityExceeded
+                        | qubit_operation::AdmissionError::Busy => {
                             super::LocalSubmitRejection::CapacityExceeded
                         }
                         _ => super::LocalSubmitRejection::Closed,
@@ -758,7 +803,10 @@ impl AsyncLocalFileSystem {
             _ => request.path.clone(),
         };
         let execution_options = request.read.with_max_bytes(read_limit);
-        let memory_limit_dominates = request.read.max_bytes().is_none_or(|limit| limit > byte_limit as u64);
+        let memory_limit_dominates = request
+            .read
+            .max_bytes()
+            .is_none_or(|limit| limit > byte_limit as u64);
         let Some(slot) = self.executor.reserve_slot() else {
             return Err(super::LocalSubmitError::new(
                 request,
@@ -812,7 +860,13 @@ impl AsyncLocalFileSystem {
                     &execution_path,
                     &execution_options,
                     |output, additional| {
-                        reserve_vec_capacity(output, additional, &budget_for_task, byte_limit, &error_for_task)
+                        reserve_vec_capacity(
+                            output,
+                            additional,
+                            &budget_for_task,
+                            byte_limit,
+                            &error_for_task,
+                        )
                     },
                 );
                 match read {
@@ -825,7 +879,8 @@ impl AsyncLocalFileSystem {
                         let retained_capacity = permit.amount();
                         permit.shrink(retained_capacity);
                         let error_path = error.path().map(std::path::Path::to_path_buf);
-                        let error_current_directory = error.current_directory().map(std::path::Path::to_path_buf);
+                        let error_current_directory =
+                            error.current_directory().map(std::path::Path::to_path_buf);
                         let recorded_limit = match capacity_error.lock() {
                             Ok(mut capacity_error) => capacity_error.take(),
                             Err(poisoned) => poisoned.into_inner().take(),
@@ -838,15 +893,19 @@ impl AsyncLocalFileSystem {
                                     limit,
                                 );
                                 match error_current_directory.clone() {
-                                    Some(current_directory) => error.with_current_directory(current_directory),
+                                    Some(current_directory) => {
+                                        error.with_current_directory(current_directory)
+                                    }
                                     None => error,
                                 }
                             }
                             None => match error.read_limit_error() {
                                 Some(read_limit) if memory_limit_dominates => {
                                     let observed = read_limit.observed();
-                                    let observed_capacity = usize::try_from(observed).unwrap_or(usize::MAX);
-                                    let requested = observed_capacity.saturating_sub(retained_capacity);
+                                    let observed_capacity =
+                                        usize::try_from(observed).unwrap_or(usize::MAX);
+                                    let requested =
+                                        observed_capacity.saturating_sub(retained_capacity);
                                     let facts = crate::error::LocalResourceLimitError::new(
                                         crate::error::LocalResourceKind::OwnedBytes,
                                         byte_limit,
@@ -864,7 +923,9 @@ impl AsyncLocalFileSystem {
                                         facts,
                                     );
                                     match error_current_directory.clone() {
-                                        Some(current_directory) => error.with_current_directory(current_directory),
+                                        Some(current_directory) => {
+                                            error.with_current_directory(current_directory)
+                                        }
                                         None => error,
                                     }
                                 }
@@ -880,17 +941,26 @@ impl AsyncLocalFileSystem {
             Ok(handle) => Ok((super::LocalOperation::new(handle, byte_permit), observer)),
             Err(error) => {
                 let (reason, _prepared) = error.into_parts();
-                let request = job.take_request().expect("rejected local job preserves its request");
+                let request = job
+                    .take_request()
+                    .expect("rejected local job preserves its request");
                 Err(super::LocalSubmitError::new(
                     request,
                     match reason {
                         qubit_operation::AdmissionError::Closed
-                        | qubit_operation::AdmissionError::ExecutorUnavailable => super::LocalSubmitRejection::Closed,
-                        qubit_operation::AdmissionError::CapacityExceeded | qubit_operation::AdmissionError::Busy => {
+                        | qubit_operation::AdmissionError::ExecutorUnavailable => {
+                            super::LocalSubmitRejection::Closed
+                        }
+                        qubit_operation::AdmissionError::CapacityExceeded
+                        | qubit_operation::AdmissionError::Busy => {
                             super::LocalSubmitRejection::CapacityExceeded
                         }
-                        qubit_operation::AdmissionError::ScopeEnded => super::LocalSubmitRejection::ScopeEnded,
-                        qubit_operation::AdmissionError::Stopped => super::LocalSubmitRejection::Stopped,
+                        qubit_operation::AdmissionError::ScopeEnded => {
+                            super::LocalSubmitRejection::ScopeEnded
+                        }
+                        qubit_operation::AdmissionError::Stopped => {
+                            super::LocalSubmitRejection::Stopped
+                        }
                         _ => super::LocalSubmitRejection::Closed,
                     },
                 ))
@@ -960,7 +1030,9 @@ fn reserve_vec_capacity(
         Err(poisoned) => poisoned.into_inner(),
     };
     if target_capacity > maximum {
-        *capacity_error.lock().unwrap_or_else(|error| error.into_inner()) =
+        *capacity_error
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) =
             Some(crate::error::LocalResourceLimitError::new(
                 crate::error::LocalResourceKind::OwnedBytes,
                 maximum,
@@ -970,7 +1042,9 @@ fn reserve_vec_capacity(
         return Err(std::io::Error::other("executor owned-byte limit exceeded"));
     }
     if let Err((limit, remaining, requested)) = lease.try_grow(delta) {
-        *capacity_error.lock().unwrap_or_else(|error| error.into_inner()) =
+        *capacity_error
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) =
             Some(crate::error::LocalResourceLimitError::new(
                 crate::error::LocalResourceKind::OwnedBytes,
                 limit,
@@ -1045,12 +1119,15 @@ where
             }
         };
         let waker = {
-            let mut completion = completion_for_worker.lock().unwrap_or_else(|e| e.into_inner());
+            let mut completion = completion_for_worker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             completion.value = Some(value);
             completion.waker.take()
         };
         if let Some(waker) = waker
-            && let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker.wake()))
+            && let Err(payload) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker.wake()))
         {
             super::stream::dispose_panic_payload(payload);
         }
@@ -1063,7 +1140,12 @@ where
         .with_reason("local worker queue is full while constructing async filesystem"));
     }
     poll_fn(|cx| {
-        if let Some(value) = completion.lock().unwrap_or_else(|e| e.into_inner()).value.take() {
+        if let Some(value) = completion
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .value
+            .take()
+        {
             return std::task::Poll::Ready(value);
         }
         let (mut new_waker, mut clone_panic) = match super::stream::clone_poll_waker(cx.waker()) {
@@ -1074,7 +1156,8 @@ where
         if let Some(value) = completion.value.take() {
             drop(completion);
             if let Some(waker) = new_waker.take()
-                && let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker)))
+                && let Err(payload) =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker)))
             {
                 super::stream::dispose_panic_payload(payload);
             }
@@ -1098,12 +1181,14 @@ where
         };
         drop(completion);
         if let Some(waker) = old_waker
-            && let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker)))
+            && let Err(payload) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker)))
         {
             super::stream::dispose_panic_payload(payload);
         }
         if let Some(waker) = new_waker
-            && let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker)))
+            && let Err(payload) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(waker)))
         {
             super::stream::dispose_panic_payload(payload);
         }
@@ -1140,7 +1225,9 @@ mod tests {
         }
     }
 
-    fn filesystem_with_blocked_worker(byte_budget: usize) -> (OperationManager, AsyncLocalFileSystem, WorkerQueueGate) {
+    fn filesystem_with_blocked_worker(
+        byte_budget: usize,
+    ) -> (OperationManager, AsyncLocalFileSystem, WorkerQueueGate) {
         use std::sync::mpsc::sync_channel;
         use std::time::Duration;
 
@@ -1193,14 +1280,26 @@ mod tests {
 
     fn assert_open_budgets_returned(filesystem: &AsyncLocalFileSystem) {
         let inner = &filesystem.executor.inner;
-        assert_eq!(inner.byte_slots.used(), 0, "cancelled open must return byte capacity");
+        assert_eq!(
+            inner.byte_slots.used(),
+            0,
+            "cancelled open must return byte capacity"
+        );
         assert_eq!(
             inner.handle_slots.used(),
             0,
             "cancelled open must return handle capacity"
         );
-        assert_eq!(inner.fact_slots.used(), 0, "cancelled open must return fact capacity");
-        assert_eq!(inner.queue_slots.used(), 0, "cancelled open must return queue capacity");
+        assert_eq!(
+            inner.fact_slots.used(),
+            0,
+            "cancelled open must return fact capacity"
+        );
+        assert_eq!(
+            inner.queue_slots.used(),
+            0,
+            "cancelled open must return queue capacity"
+        );
         assert_eq!(
             inner.waiter_slots.used(),
             0,
@@ -1213,7 +1312,9 @@ mod tests {
         use std::time::Instant;
 
         let deadline = Instant::now() + Duration::from_secs(5);
-        while filesystem.executor.inner.queue.ordinary_len() == 0 || filesystem.executor.inner.queue_slots.used() == 0 {
+        while filesystem.executor.inner.queue.ordinary_len() == 0
+            || filesystem.executor.inner.queue_slots.used() == 0
+        {
             assert!(Instant::now() < deadline, "local worker job was not queued");
             std::thread::yield_now();
         }
@@ -1255,7 +1356,9 @@ mod tests {
                 replacement_path,
                 crate::LocalReadOptions::default(),
             )
-            .expect("the first post-cancellation submission should reuse the byte and handle budgets");
+            .expect(
+                "the first post-cancellation submission should reuse the byte and handle budgets",
+            );
         assert_cancelled_open_outcome(&mut cancelled, StopReason::Timeout);
         let mut reader = match replacement.wait_outcome().unwrap() {
             OperationOutcome::Succeeded(reader) => reader,
@@ -1300,7 +1403,9 @@ mod tests {
                 replacement_path,
                 crate::LocalWriteOptions::default(),
             )
-            .expect("the first post-cancellation submission should reuse the byte and handle budgets");
+            .expect(
+                "the first post-cancellation submission should reuse the byte and handle budgets",
+            );
         assert_cancelled_open_outcome(&mut cancelled, StopReason::Timeout);
         assert!(
             !cancelled_path.exists(),
@@ -1349,7 +1454,9 @@ mod tests {
                 directory.path().join("replacement-walker"),
                 crate::LocalListOptions::default(),
             )
-            .expect("the first post-cancellation submission should reuse the byte and handle budgets");
+            .expect(
+                "the first post-cancellation submission should reuse the byte and handle budgets",
+            );
         assert_cancelled_open_outcome(&mut cancelled, StopReason::Timeout);
         let mut walker = match replacement.wait_outcome().unwrap() {
             OperationOutcome::Succeeded(walker) => walker,
@@ -1463,8 +1570,8 @@ mod tests {
         let pool = crate::operation::internal::permits::PermitPool::new(6);
         let mut permit = pool.try_acquire(4).expect("requested capacity");
 
-        let error =
-            super::reconcile_vec_capacity(&mut permit, 4, 7).expect_err("unaffordable allocator over-allocation");
+        let error = super::reconcile_vec_capacity(&mut permit, 4, 7)
+            .expect_err("unaffordable allocator over-allocation");
         assert_eq!(
             error.to_string(),
             "allocator capacity exceeds executor owned-byte limit"
@@ -1487,8 +1594,13 @@ mod tests {
         let input = directory.path().join("input");
         std::fs::write(&input, b"reader input").unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-        let filesystem = block_on(AsyncLocalFileSystem::rooted(executor, directory.path().to_path_buf())).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem = block_on(AsyncLocalFileSystem::rooted(
+            executor,
+            directory.path().to_path_buf(),
+        ))
+        .unwrap();
 
         let mut reader_open = filesystem
             .submit_open_reader(
@@ -1586,12 +1698,16 @@ mod tests {
         };
         assert_ne!(error.kind(), LocalFileErrorKind::ResourceLimit);
 
-        let value = block_on(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(17))).unwrap();
+        let value = block_on(super::run_on_worker(&executor, || {
+            Ok::<_, crate::LocalFileError>(17)
+        }))
+        .unwrap();
         assert_eq!(value, 17);
 
-        let error = block_on(super::run_on_worker(&executor, || -> crate::LocalResult<()> {
-            panic!("constructor task panic")
-        }))
+        let error = block_on(super::run_on_worker(
+            &executor,
+            || -> crate::LocalResult<()> { panic!("constructor task panic") },
+        ))
         .unwrap_err();
         assert_eq!(error.kind(), LocalFileErrorKind::Io);
         assert_eq!(error.operation(), crate::LocalFileOperation::Configure);
@@ -1601,7 +1717,10 @@ mod tests {
             PathBuf::from("captured/relative")
         );
         assert_eq!(
-            super::bind_host_path(&Some(PathBuf::from("captured")), &PathBuf::from("/absolute")),
+            super::bind_host_path(
+                &Some(PathBuf::from("captured")),
+                &PathBuf::from("/absolute")
+            ),
             PathBuf::from("/absolute")
         );
         assert_eq!(
@@ -1613,9 +1732,8 @@ mod tests {
     #[cfg(panic = "unwind")]
     #[test]
     fn test_constructor_worker_delivers_panicking_payload_error_and_continues() {
+        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::future::Future;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
         use std::task::Context;
         use std::task::Waker;
         use std::time::Duration;
@@ -1623,7 +1741,7 @@ mod tests {
         struct PanicOnDrop(Arc<AtomicUsize>);
         impl Drop for PanicOnDrop {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
                 panic!("async constructor panic payload destructor panicked");
             }
         }
@@ -1654,11 +1772,13 @@ mod tests {
         .expect_err("constructor panic is delivered as an I/O error");
         assert_eq!(crate::LocalFileErrorKind::Io, error.kind());
         assert_eq!(crate::LocalFileOperation::Configure, error.operation());
-        assert_eq!(1, drops.load(Ordering::SeqCst));
+        assert_eq!(1, drops.load_seq_cst());
 
-        let value = bounded_poll(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(29)))
-            .expect("the same executor continues after the panicking task")
-            .unwrap();
+        let value = bounded_poll(super::run_on_worker(&executor, || {
+            Ok::<_, crate::LocalFileError>(29)
+        }))
+        .expect("the same executor continues after the panicking task")
+        .unwrap();
         assert_eq!(29, value);
     }
 
@@ -1690,7 +1810,10 @@ mod tests {
         let queued = executor.reserve_slot().unwrap();
         let waiting = executor.reserve_slot().unwrap();
 
-        let error = block_on(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(()))).unwrap_err();
+        let error = block_on(super::run_on_worker(&executor, || {
+            Ok::<_, crate::LocalFileError>(())
+        }))
+        .unwrap_err();
         assert_eq!(error.kind(), crate::LocalFileErrorKind::ResourceLimit);
         drop((queued, waiting));
         release_tx.send(()).unwrap();
@@ -1707,11 +1830,13 @@ mod tests {
         crate::operation::poison_test_mutex(&permit);
 
         let capacity_error = Arc::new(std::sync::Mutex::new(None));
-        let error = super::reserve_vec_capacity(&mut bytes, usize::MAX, &permit, 8, &capacity_error)
-            .expect_err("length overflow");
+        let error =
+            super::reserve_vec_capacity(&mut bytes, usize::MAX, &permit, 8, &capacity_error)
+                .expect_err("length overflow");
         assert_eq!(error.to_string(), "read capacity overflow");
         assert_eq!(pool.used(), 1);
-        super::reserve_vec_capacity(&mut bytes, 1, &permit, 8, &capacity_error).expect("grow within byte budget");
+        super::reserve_vec_capacity(&mut bytes, 1, &permit, 8, &capacity_error)
+            .expect("grow within byte budget");
         assert_eq!(pool.used(), bytes.capacity());
         assert_eq!(bytes, [1]);
         drop(permit);
@@ -1722,7 +1847,9 @@ mod tests {
     #[test]
     fn test_read_buffer_limit_error_recovers_poisoned_error_slot() {
         let pool = crate::operation::internal::permits::PermitPool::new(8);
-        let permit = Arc::new(Mutex::new(pool.try_acquire(0).expect("empty initial permit")));
+        let permit = Arc::new(Mutex::new(
+            pool.try_acquire(0).expect("empty initial permit"),
+        ));
         let capacity_error = Arc::new(Mutex::new(None));
         crate::operation::poison_test_mutex(&capacity_error);
 
@@ -1744,7 +1871,9 @@ mod tests {
     #[test]
     fn test_read_buffer_pool_limit_error_recovers_poisoned_error_slot() {
         let pool = crate::operation::internal::permits::PermitPool::new(2);
-        let permit = Arc::new(Mutex::new(pool.try_acquire(0).expect("empty initial permit")));
+        let permit = Arc::new(Mutex::new(
+            pool.try_acquire(0).expect("empty initial permit"),
+        ));
         let capacity_error = Arc::new(Mutex::new(None));
         crate::operation::poison_test_mutex(&capacity_error);
 
@@ -1803,11 +1932,22 @@ mod tests {
         let second_waker = Waker::from(Arc::new(ChannelWake(second_wake_tx)));
         let mut first_context = Context::from_waker(&first_waker);
         let mut second_context = Context::from_waker(&second_waker);
-        let mut future = Box::pin(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(23)));
+        let mut future = Box::pin(super::run_on_worker(&executor, || {
+            Ok::<_, crate::LocalFileError>(23)
+        }));
 
-        assert!(matches!(future.as_mut().poll(&mut first_context), Poll::Pending));
-        assert!(matches!(future.as_mut().poll(&mut second_context), Poll::Pending));
-        assert!(matches!(future.as_mut().poll(&mut second_context), Poll::Pending));
+        assert!(matches!(
+            future.as_mut().poll(&mut first_context),
+            Poll::Pending
+        ));
+        assert!(matches!(
+            future.as_mut().poll(&mut second_context),
+            Poll::Pending
+        ));
+        assert!(matches!(
+            future.as_mut().poll(&mut second_context),
+            Poll::Pending
+        ));
         release_tx.send(()).unwrap();
 
         second_wake_rx
@@ -1824,8 +1964,7 @@ mod tests {
 
     #[test]
     fn test_worker_constructor_contains_clone_drop_panic_after_completion_races_poll() {
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
+        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::sync::mpsc;
         use std::task::RawWaker;
         use std::task::RawWakerVTable;
@@ -1841,7 +1980,7 @@ mod tests {
         struct PanicPayload(Arc<AtomicUsize>);
         impl Drop for PanicPayload {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
             }
         }
 
@@ -1885,7 +2024,7 @@ mod tests {
         unsafe fn panic_on_cloned_waker_drop(data: *const ()) {
             // SAFETY: the probe outlives the cloned waker dropped during this poll.
             let probe = unsafe { &*(data.cast::<CloneRaceProbe>()) };
-            probe.panicking_clone_drops.fetch_add(1, Ordering::SeqCst);
+            probe.panicking_clone_drops.seq_cst().fetch_add(1);
             std::panic::panic_any(PanicPayload(Arc::clone(&probe.panic_payload_drops)));
         }
 
@@ -1925,8 +2064,13 @@ mod tests {
         let (worker_wake_tx, worker_wake_rx) = mpsc::channel();
         let first_waker = Waker::from(Arc::new(ChannelWake(worker_wake_tx)));
         let mut first_context = Context::from_waker(&first_waker);
-        let mut future = Box::pin(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(37)));
-        assert!(matches!(future.as_mut().poll(&mut first_context), Poll::Pending));
+        let mut future = Box::pin(super::run_on_worker(&executor, || {
+            Ok::<_, crate::LocalFileError>(37)
+        }));
+        assert!(matches!(
+            future.as_mut().poll(&mut first_context),
+            Poll::Pending
+        ));
 
         let probe = CloneRaceProbe {
             release_worker: Mutex::new(Some(release_tx)),
@@ -1949,12 +2093,12 @@ mod tests {
             Poll::Ready(Ok(37))
         ));
         assert_eq!(
-            probe.panicking_clone_drops.load(Ordering::SeqCst),
+            probe.panicking_clone_drops.load_seq_cst(),
             1,
             "the unused cloned waker is dropped after worker completion races the poll"
         );
         assert_eq!(
-            probe.panic_payload_drops.load(Ordering::SeqCst),
+            probe.panic_payload_drops.load_seq_cst(),
             1,
             "the panic payload from the cloned waker drop is disposed"
         );
@@ -1963,9 +2107,8 @@ mod tests {
     #[cfg(panic = "unwind")]
     #[test]
     fn test_constructor_completion_survives_panicking_waker_payload_destructors() {
+        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::future::Future;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
         use std::sync::mpsc;
         use std::task::RawWaker;
         use std::task::RawWakerVTable;
@@ -1974,13 +2117,13 @@ mod tests {
         struct SecondaryPayload(Arc<AtomicUsize>);
         impl Drop for SecondaryPayload {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
             }
         }
         struct PanicPayload(Arc<AtomicUsize>);
         impl Drop for PanicPayload {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
                 std::panic::panic_any(SecondaryPayload(Arc::clone(&self.0)));
             }
         }
@@ -2021,7 +2164,8 @@ mod tests {
             // SAFETY: drop_waker consumes the Box<RawWake> represented by this RawWaker.
             drop(unsafe { Box::from_raw(data.cast_mut().cast::<RawWake>()) });
         }
-        static RAW_WAKER_VTABLE: RawWakerVTable = RawWakerVTable::new(clone_waker, wake, wake_by_ref, drop_waker);
+        static RAW_WAKER_VTABLE: RawWakerVTable =
+            RawWakerVTable::new(clone_waker, wake, wake_by_ref, drop_waker);
 
         fn make_waker(sender: mpsc::Sender<()>, drops: Arc<AtomicUsize>) -> Waker {
             let state = Box::new(RawWake {
@@ -2030,7 +2174,12 @@ mod tests {
                 panic_on_drop: false,
             });
             // SAFETY: the vtable owns and releases exactly one Box<RawWake> per RawWaker.
-            unsafe { Waker::from_raw(RawWaker::new(Box::into_raw(state).cast(), &RAW_WAKER_VTABLE)) }
+            unsafe {
+                Waker::from_raw(RawWaker::new(
+                    Box::into_raw(state).cast(),
+                    &RAW_WAKER_VTABLE,
+                ))
+            }
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -2059,28 +2208,42 @@ mod tests {
         let second_waker = make_waker(wake_tx, Arc::clone(&drops));
         let mut first_context = Context::from_waker(&first_waker);
         let mut second_context = Context::from_waker(&second_waker);
-        let mut future = Box::pin(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(31)));
+        let mut future = Box::pin(super::run_on_worker(&executor, || {
+            Ok::<_, crate::LocalFileError>(31)
+        }));
 
-        assert!(matches!(future.as_mut().poll(&mut first_context), Poll::Pending));
-        assert!(matches!(future.as_mut().poll(&mut second_context), Poll::Pending));
+        assert!(matches!(
+            future.as_mut().poll(&mut first_context),
+            Poll::Pending
+        ));
+        assert!(matches!(
+            future.as_mut().poll(&mut second_context),
+            Poll::Pending
+        ));
         assert!(
-            drops.load(Ordering::SeqCst) >= 2,
+            drops.load_seq_cst() >= 2,
             "replaced and unused wakers were disposed"
         );
         release_tx.send(()).unwrap();
         wake_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("worker notified the current waiter");
-        assert!(matches!(future.as_mut().poll(&mut second_context), Poll::Ready(Ok(31))));
+        assert!(matches!(
+            future.as_mut().poll(&mut second_context),
+            Poll::Ready(Ok(31))
+        ));
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while drops.load(Ordering::SeqCst) < 3 {
+        while drops.load_seq_cst() < 3 {
             assert!(
                 std::time::Instant::now() < deadline,
                 "worker wake payload was not disposed"
             );
             std::thread::yield_now();
         }
-        assert!(drops.load(Ordering::SeqCst) >= 3, "worker wake payload was disposed");
+        assert!(
+            drops.load_seq_cst() >= 3,
+            "worker wake payload was disposed"
+        );
 
         let (error_started_tx, error_started_rx) = mpsc::channel();
         let (error_release_tx, error_release_rx) = mpsc::channel();
@@ -2090,7 +2253,9 @@ mod tests {
                 error_release_rx.recv().unwrap();
             })
             .unwrap();
-        error_started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        error_started_rx
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
 
         let (error_wake_tx, error_wake_rx) = mpsc::channel();
         let error_waker = make_waker(error_wake_tx, Arc::clone(&drops));
@@ -2101,7 +2266,10 @@ mod tests {
                 crate::LocalFileOperation::Configure,
             ))
         }));
-        assert!(matches!(error_future.as_mut().poll(&mut error_context), Poll::Pending));
+        assert!(matches!(
+            error_future.as_mut().poll(&mut error_context),
+            Poll::Pending
+        ));
         error_release_tx.send(()).unwrap();
         error_wake_rx
             .recv_timeout(Duration::from_secs(5))
@@ -2123,8 +2291,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("input"), b"bounded payload").unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-        let filesystem = block_on(AsyncLocalFileSystem::rooted(executor, directory.path().to_path_buf())).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem = block_on(AsyncLocalFileSystem::rooted(
+            executor,
+            directory.path().to_path_buf(),
+        ))
+        .unwrap();
 
         let (mut operation, observer) = filesystem
             .submit_read_all_with_observer(
@@ -2156,7 +2329,10 @@ mod tests {
             )
             .unwrap()
             .0;
-        assert!(matches!(missing.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
+        assert!(matches!(
+            missing.wait_outcome().unwrap(),
+            OperationOutcome::Failed(_)
+        ));
         missing.wait_settlement().unwrap();
 
         let host_without_capture = AsyncLocalFileSystem::new(
@@ -2177,7 +2353,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("uncaptured relative Host path must be rejected"),
         };
-        assert_eq!(error.rejection(), LocalSubmitRejection::AuthorityNotCaptured);
+        assert_eq!(
+            error.rejection(),
+            LocalSubmitRejection::AuthorityNotCaptured
+        );
         assert_eq!(error.into_request().path, PathBuf::from("relative"));
     }
 
@@ -2193,7 +2372,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let other_manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let filesystem = block_on(AsyncLocalFileSystem::rooted(
             executor.clone(),
             directory.path().to_path_buf(),
@@ -2297,7 +2477,8 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let filesystem = block_on(AsyncLocalFileSystem::rooted(
             executor.clone(),
             directory.path().to_path_buf(),
@@ -2305,7 +2486,9 @@ mod tests {
         .unwrap();
 
         let ended_scope_manager = match manager
-            .run(OperationOptions::default(), |scope| Ok::<_, ()>(scope.manager()))
+            .run(OperationOptions::default(), |scope| {
+                Ok::<_, ()>(scope.manager())
+            })
             .unwrap()
         {
             OperationOutcome::Succeeded(scoped_manager) => scoped_manager,
@@ -2323,7 +2506,8 @@ mod tests {
             }};
         }
         let owned_path = |error: crate::operation::LocalSubmitError<PathBuf>| error.into_request();
-        let read_path = |error: crate::operation::LocalSubmitError<LocalReadRequest>| error.into_request().path;
+        let read_path =
+            |error: crate::operation::LocalSubmitError<LocalReadRequest>| error.into_request().path;
 
         assert_path_rejection!(
             filesystem.submit_open_walker(
@@ -2378,8 +2562,13 @@ mod tests {
             ..Default::default()
         };
         let constrained = OperationManager::new(constrained_manager).unwrap();
-        let executor = LocalIoExecutor::new(constrained.clone(), LocalExecutionConfig::default()).unwrap();
-        let filesystem = block_on(AsyncLocalFileSystem::rooted(executor, directory.path().to_path_buf())).unwrap();
+        let executor =
+            LocalIoExecutor::new(constrained.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem = block_on(AsyncLocalFileSystem::rooted(
+            executor,
+            directory.path().to_path_buf(),
+        ))
+        .unwrap();
         let other_group = constrained.group(GroupOptions { capacity: 1 }).unwrap();
         let manager_at_capacity = constrained.with_group(&other_group).unwrap();
 
@@ -2468,8 +2657,11 @@ mod tests {
         assert_eq!(rejected.rejection(), LocalSubmitRejection::WrongManager);
         assert_eq!(rejected.into_request(), wrong_manager_path);
 
-        let uncaptured_host =
-            AsyncLocalFileSystem::new(crate::LocalFileSystem::host().unwrap(), executor.clone(), None);
+        let uncaptured_host = AsyncLocalFileSystem::new(
+            crate::LocalFileSystem::host().unwrap(),
+            executor.clone(),
+            None,
+        );
         let relative_path = PathBuf::from("relative-input");
         let rejected = match uncaptured_host.submit_open_walker(
             &manager,
@@ -2480,7 +2672,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("uncaptured relative Host path must be rejected"),
         };
-        assert_eq!(rejected.rejection(), LocalSubmitRejection::AuthorityNotCaptured);
+        assert_eq!(
+            rejected.rejection(),
+            LocalSubmitRejection::AuthorityNotCaptured
+        );
         assert_eq!(rejected.into_request(), relative_path);
 
         let held_handle = executor.reserve_handle().unwrap();
@@ -2500,7 +2695,12 @@ mod tests {
 
         let accepted_path = PathBuf::from(".");
         let mut opened = filesystem
-            .submit_open_walker(&manager, Default::default(), accepted_path, LocalListOptions::default())
+            .submit_open_walker(
+                &manager,
+                Default::default(),
+                accepted_path,
+                LocalListOptions::default(),
+            )
             .expect("released handle permit should allow another open");
         match opened.wait_outcome().unwrap() {
             qubit_operation::OperationOutcome::Succeeded(walker) => drop(walker),
@@ -2520,8 +2720,13 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-        let filesystem = block_on(AsyncLocalFileSystem::rooted(executor, directory.path().to_path_buf())).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem = block_on(AsyncLocalFileSystem::rooted(
+            executor,
+            directory.path().to_path_buf(),
+        ))
+        .unwrap();
         let (mut operation, observer) = filesystem
             .submit_open_writer(
                 &manager,
@@ -2560,8 +2765,13 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("input"), b"worker stream").unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-        let filesystem = block_on(AsyncLocalFileSystem::rooted(executor, directory.path().to_path_buf())).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem = block_on(AsyncLocalFileSystem::rooted(
+            executor,
+            directory.path().to_path_buf(),
+        ))
+        .unwrap();
         let mut operation = filesystem
             .submit_open_reader(
                 &manager,
@@ -2578,11 +2788,17 @@ mod tests {
         let mut first = [0; 6];
         assert_eq!(block_on(reader.read_fully_async(&mut first)).unwrap(), 6);
         assert_eq!(&first, b"worker");
-        assert_eq!(block_on(reader.seek(std::io::SeekFrom::Start(7))).unwrap(), 7);
+        assert_eq!(
+            block_on(reader.seek(std::io::SeekFrom::Start(7))).unwrap(),
+            7
+        );
         let mut remainder = [0; 16];
         let count = block_on(reader.read_fully_async(&mut remainder)).unwrap();
         assert_eq!(&remainder[..count], b"stream");
-        assert_eq!(block_on(reader.read_fully_async(&mut remainder)).unwrap(), 0);
+        assert_eq!(
+            block_on(reader.read_fully_async(&mut remainder)).unwrap(),
+            0
+        );
         block_on(reader.close()).unwrap();
         operation.wait_settlement().unwrap();
     }
@@ -2594,8 +2810,13 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
-        let filesystem = block_on(AsyncLocalFileSystem::rooted(executor, directory.path().to_path_buf())).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let filesystem = block_on(AsyncLocalFileSystem::rooted(
+            executor,
+            directory.path().to_path_buf(),
+        ))
+        .unwrap();
         let request = LocalReadRequest {
             path: PathBuf::from("requested-input"),
             read: Default::default(),
@@ -2627,7 +2848,8 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(directory.path().join("input"), b"payload").unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let filesystem = block_on(AsyncLocalFileSystem::rooted(
             executor.clone(),
             directory.path().to_path_buf(),
@@ -2665,7 +2887,10 @@ mod tests {
                 Default::default(),
             )
             .unwrap();
-        assert!(matches!(operation.wait_outcome().unwrap(), OperationOutcome::Failed(_)));
+        assert!(matches!(
+            operation.wait_outcome().unwrap(),
+            OperationOutcome::Failed(_)
+        ));
         operation.wait_settlement().unwrap();
         assert_eq!(executor.inner.handle_slots.used(), 0);
     }
@@ -2688,7 +2913,11 @@ mod tests {
             },
         )
         .unwrap();
-        let filesystem = block_on(AsyncLocalFileSystem::rooted(executor, directory.path().to_path_buf())).unwrap();
+        let filesystem = block_on(AsyncLocalFileSystem::rooted(
+            executor,
+            directory.path().to_path_buf(),
+        ))
+        .unwrap();
 
         let reader_path = PathBuf::from("reader-request");
         let reader_error = match filesystem.submit_open_reader(
@@ -2700,7 +2929,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("reader must reject when its worker buffer exceeds the byte budget"),
         };
-        assert_eq!(reader_error.rejection(), LocalSubmitRejection::CapacityExceeded);
+        assert_eq!(
+            reader_error.rejection(),
+            LocalSubmitRejection::CapacityExceeded
+        );
         assert_eq!(reader_error.into_request(), reader_path);
 
         let writer_path = PathBuf::from("writer-request");
@@ -2713,7 +2945,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("writer must reject when its worker buffer exceeds the byte budget"),
         };
-        assert_eq!(writer_error.rejection(), LocalSubmitRejection::CapacityExceeded);
+        assert_eq!(
+            writer_error.rejection(),
+            LocalSubmitRejection::CapacityExceeded
+        );
         assert_eq!(writer_error.into_request(), writer_path);
 
         let walker_path = PathBuf::from("walker-request");
@@ -2726,7 +2961,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("walker must reject when its worker buffer exceeds the byte budget"),
         };
-        assert_eq!(walker_error.rejection(), LocalSubmitRejection::CapacityExceeded);
+        assert_eq!(
+            walker_error.rejection(),
+            LocalSubmitRejection::CapacityExceeded
+        );
         assert_eq!(walker_error.into_request(), walker_path);
     }
 
@@ -2765,7 +3003,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("reader must reject when no fact record is available"),
         };
-        assert_eq!(reader_error.rejection(), LocalSubmitRejection::CapacityExceeded);
+        assert_eq!(
+            reader_error.rejection(),
+            LocalSubmitRejection::CapacityExceeded
+        );
         assert_eq!(reader_error.into_request(), reader_path);
 
         let writer_path = PathBuf::from("writer-request");
@@ -2778,7 +3019,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("writer must reject when no fact record is available"),
         };
-        assert_eq!(writer_error.rejection(), LocalSubmitRejection::CapacityExceeded);
+        assert_eq!(
+            writer_error.rejection(),
+            LocalSubmitRejection::CapacityExceeded
+        );
         assert_eq!(writer_error.into_request(), writer_path);
 
         let walker_path = PathBuf::from("walker-request");
@@ -2791,7 +3035,10 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("walker must reject when no fact record is available"),
         };
-        assert_eq!(walker_error.rejection(), LocalSubmitRejection::CapacityExceeded);
+        assert_eq!(
+            walker_error.rejection(),
+            LocalSubmitRejection::CapacityExceeded
+        );
         assert_eq!(walker_error.into_request(), walker_path);
 
         drop(held_fact);

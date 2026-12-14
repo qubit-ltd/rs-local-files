@@ -77,7 +77,13 @@ mod tests {
         std::fs::create_dir(&sandbox).unwrap();
         let path = sandbox.join("retained.tmp");
         let file = File::create(&path).unwrap();
-        let live = LocalTempFile::host(PathBuf::from(&path), sandbox, file, LocalSymlinkPolicy::Reject).unwrap();
+        let live = LocalTempFile::host(
+            PathBuf::from(&path),
+            sandbox,
+            file,
+            LocalSymlinkPolicy::Reject,
+        )
+        .unwrap();
         let mut recovery = LocalTempRecovery::from_file(live);
         let permit = executor.reserve_handles(2).expect("reserve both handles");
         let quota: Arc<dyn Send + Sync> = Arc::new(RetainedHandlePermit {
@@ -160,7 +166,10 @@ mod tests {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(manager, LocalExecutionConfig::default()).unwrap();
         assert_eq!(executor.config(), &LocalExecutionConfig::default());
-        let report = executor.request_shutdown(ShutdownMode::Drain).wait().unwrap();
+        let report = executor
+            .request_shutdown(ShutdownMode::Drain)
+            .wait()
+            .unwrap();
         assert_eq!(report.snapshot.active_operations, 0);
         assert_eq!(report.snapshot.queued_operations, 0);
         assert_eq!(report.snapshot.cleaning_resources, 0);
@@ -169,21 +178,29 @@ mod tests {
     #[test]
     fn test_cancel_shutdown_closes_executor_group_without_stopping_manager_or_workers() {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
 
-        let report = executor.request_shutdown(ShutdownMode::Cancel).wait().unwrap();
+        let report = executor
+            .request_shutdown(ShutdownMode::Cancel)
+            .wait()
+            .unwrap();
         assert_eq!(report.snapshot.active_operations, 0);
         assert_eq!(report.snapshot.queued_operations, 0);
         assert_eq!(report.snapshot.cleaning_resources, 0);
 
-        let mut manager_operation = manager.try_submit(Default::default(), |_| Ok::<_, ()>(())).unwrap();
+        let mut manager_operation = manager
+            .try_submit(Default::default(), |_| Ok::<_, ()>(()))
+            .unwrap();
         assert!(matches!(
             manager_operation.wait_outcome().unwrap(),
             OperationOutcome::Succeeded(())
         ));
 
         let (done_tx, done_rx) = mpsc::channel();
-        executor.enqueue_task(move || done_tx.send(()).unwrap()).unwrap();
+        executor
+            .enqueue_task(move || done_tx.send(()).unwrap())
+            .unwrap();
         done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 
@@ -235,7 +252,8 @@ mod tests {
     #[test]
     fn test_prepared_jobs_preserve_typed_request_result_and_error() {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
 
         let make_typed_job = |request: String, fail: bool| {
             PreparedLocalJob::new(
@@ -312,7 +330,12 @@ mod tests {
             b"file contents".to_vec()
         );
         assert_typed_success!(Vec<u8>, usize, b"append payload".to_vec(), 14);
-        assert_typed_success!(String, String, "temporary resource".to_owned(), "committed".to_owned());
+        assert_typed_success!(
+            String,
+            String,
+            "temporary resource".to_owned(),
+            "committed".to_owned()
+        );
     }
 
     #[test]
@@ -320,7 +343,8 @@ mod tests {
         use qubit_operation::PreparedExternalOperation;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let unrelated_id = manager
             .try_submit(Default::default(), |_| Ok::<_, ()>(()))
             .unwrap()
@@ -331,8 +355,13 @@ mod tests {
             .try_submit(Default::default(), move |scope| {
                 let job = make_job(&identity_executor, |_| OperationOutcome::Succeeded(()));
                 PreparedExternalOperation::bind(&*job, unrelated_id).unwrap();
-                let failure = PreparedExternalOperation::activate(std::sync::Arc::clone(&job), scope)
-                    .expect_err("a job cannot activate under an identity other than the one it was bound to");
+                let failure = PreparedExternalOperation::activate(
+                    std::sync::Arc::clone(&job),
+                    scope,
+                )
+                .expect_err(
+                    "a job cannot activate under an identity other than the one it was bound to",
+                );
                 assert_eq!("local job identity mismatch", failure.summary.as_str());
                 assert!(qubit_operation::OperationControl::snapshot(&*job).input_released);
                 Ok::<_, ()>(())
@@ -365,7 +394,8 @@ mod tests {
         use qubit_operation::PreparedExternalOperation;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let (retained_sender, retained_receiver) = std::sync::mpsc::channel();
 
         let mut first = manager
@@ -381,17 +411,25 @@ mod tests {
             })
             .unwrap();
 
-        let retained = retained_receiver.recv().expect("first scope published the job");
+        let retained = retained_receiver
+            .recv()
+            .expect("first scope published the job");
         let mut second = manager
             .try_submit(Default::default(), move |scope| {
                 let failure = PreparedExternalOperation::activate(retained, scope)
                     .expect_err("activation cannot be retried under a second operation scope");
-                assert_eq!("local job activation was already attempted", failure.summary.as_str());
+                assert_eq!(
+                    "local job activation was already attempted",
+                    failure.summary.as_str()
+                );
                 Ok::<_, ()>(())
             })
             .unwrap();
 
-        assert!(matches!(first.wait_outcome().unwrap(), OperationOutcome::Succeeded(())));
+        assert!(matches!(
+            first.wait_outcome().unwrap(),
+            OperationOutcome::Succeeded(())
+        ));
         assert!(matches!(
             second.wait_outcome().unwrap(),
             OperationOutcome::Succeeded(())
@@ -404,7 +442,10 @@ mod tests {
     /// # Parameters
     /// - `executor` — executor that owns the reserved slot.
     /// - `task` — closure used to build the prepared job.
-    fn make_job<F>(executor: &LocalIoExecutor, task: F) -> std::sync::Arc<PreparedLocalJob<(), (), ()>>
+    fn make_job<F>(
+        executor: &LocalIoExecutor,
+        task: F,
+    ) -> std::sync::Arc<PreparedLocalJob<(), (), ()>>
     where
         F: FnOnce(()) -> OperationOutcome<(), ()> + Send + 'static,
     {
@@ -485,7 +526,8 @@ mod tests {
         use std::task::Waker;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let owned = std::sync::Arc::new(std::sync::Mutex::new(executor.reserve_bytes(7).unwrap()));
         let owned_for_task = std::sync::Arc::clone(&owned);
         let fact = std::sync::Arc::new(executor.reserve_fact().unwrap());
@@ -513,13 +555,20 @@ mod tests {
         let mut context = Context::from_waker(Waker::noop());
         assert!(
             matches!(
-                qubit_operation::PreparedExternalOperation::poll_take_outcome(&*prepared, &mut context,),
+                qubit_operation::PreparedExternalOperation::poll_take_outcome(
+                    &*prepared,
+                    &mut context,
+                ),
                 std::task::Poll::Pending
             ),
             "manager owns the sole typed ExecutionFailed outcome"
         );
-        assert!(qubit_operation::OperationControl::poll_release(&*prepared, &mut context).is_ready());
-        assert!(qubit_operation::OperationControl::poll_settlement(&*prepared, &mut context).is_ready());
+        assert!(
+            qubit_operation::OperationControl::poll_release(&*prepared, &mut context).is_ready()
+        );
+        assert!(
+            qubit_operation::OperationControl::poll_settlement(&*prepared, &mut context).is_ready()
+        );
         assert_eq!(executor.inner.queue_slots.used(), 0);
         assert_eq!(executor.inner.byte_slots.used(), 0);
         assert_eq!(executor.inner.handle_slots.used(), 0);
@@ -555,7 +604,8 @@ mod tests {
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let prepared = make_job(&executor, |_| OperationOutcome::Succeeded(()));
         let prepared_for_parent = std::sync::Arc::clone(&prepared);
         let manager_for_thread = manager.clone();
@@ -563,7 +613,11 @@ mod tests {
         let thread = std::thread::spawn(move || {
             let mut parent = manager_for_thread
                 .try_submit(Default::default(), move |scope| {
-                    qubit_operation::PreparedExternalOperation::bind(&*prepared_for_parent, scope.id()).unwrap();
+                    qubit_operation::PreparedExternalOperation::bind(
+                        &*prepared_for_parent,
+                        scope.id(),
+                    )
+                    .unwrap();
                     let (wake_tx, wake_rx) = mpsc::channel();
                     let waker = Waker::from(std::sync::Arc::new(Reentrant {
                         prepared: std::sync::Arc::clone(&prepared_for_parent),
@@ -571,8 +625,11 @@ mod tests {
                     }));
                     let mut context = Context::from_waker(&waker);
                     assert!(
-                        qubit_operation::OperationControl::poll_outcome(&*prepared_for_parent, &mut context,)
-                            .is_pending()
+                        qubit_operation::OperationControl::poll_outcome(
+                            &*prepared_for_parent,
+                            &mut context,
+                        )
+                        .is_pending()
                     );
                     qubit_operation::OperationControl::request_stop(
                         &*prepared_for_parent,
@@ -595,9 +652,8 @@ mod tests {
     }
     #[test]
     fn test_replacing_a_control_waker_wakes_only_the_latest_waiter() {
+        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::sync::Arc;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
         use std::task::Context;
         use std::task::Wake;
         use std::task::Waker;
@@ -609,12 +665,13 @@ mod tests {
             }
 
             fn wake_by_ref(self: &Arc<Self>) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
             }
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let prepared = make_job(&executor, |_| OperationOutcome::Succeeded(()));
         let old_wakes = Arc::new(AtomicUsize::new(0));
         let latest_wakes = Arc::new(AtomicUsize::new(0));
@@ -623,24 +680,34 @@ mod tests {
         let latest_wakes_for_parent = Arc::clone(&latest_wakes);
         let mut parent = manager
             .try_submit(Default::default(), move |scope| {
-                qubit_operation::PreparedExternalOperation::bind(&*prepared_for_parent, scope.id()).unwrap();
+                qubit_operation::PreparedExternalOperation::bind(&*prepared_for_parent, scope.id())
+                    .unwrap();
 
                 let old_waker = Waker::from(Arc::new(CountWake(old_wakes_for_parent)));
                 let mut old_context = Context::from_waker(&old_waker);
                 assert!(
-                    qubit_operation::OperationControl::poll_outcome(&*prepared_for_parent, &mut old_context,)
-                        .is_pending()
+                    qubit_operation::OperationControl::poll_outcome(
+                        &*prepared_for_parent,
+                        &mut old_context,
+                    )
+                    .is_pending()
                 );
                 assert!(
-                    qubit_operation::OperationControl::poll_outcome(&*prepared_for_parent, &mut old_context,)
-                        .is_pending()
+                    qubit_operation::OperationControl::poll_outcome(
+                        &*prepared_for_parent,
+                        &mut old_context,
+                    )
+                    .is_pending()
                 );
 
                 let latest_waker = Waker::from(Arc::new(CountWake(latest_wakes_for_parent)));
                 let mut latest_context = Context::from_waker(&latest_waker);
                 assert!(
-                    qubit_operation::OperationControl::poll_outcome(&*prepared_for_parent, &mut latest_context,)
-                        .is_pending()
+                    qubit_operation::OperationControl::poll_outcome(
+                        &*prepared_for_parent,
+                        &mut latest_context,
+                    )
+                    .is_pending()
                 );
                 qubit_operation::OperationControl::request_stop(
                     &*prepared_for_parent,
@@ -654,8 +721,8 @@ mod tests {
             parent.wait_outcome().unwrap(),
             OperationOutcome::Succeeded(())
         ));
-        assert_eq!(old_wakes.load(Ordering::SeqCst), 0);
-        assert_eq!(latest_wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(old_wakes.load_seq_cst(), 0);
+        assert_eq!(latest_wakes.load_seq_cst(), 1);
     }
     /// Runs the test panicking waker does not unwind or corrupt control state
     /// behavior while preserving the operation lifecycle invariants.
@@ -680,16 +747,22 @@ mod tests {
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let prepared = make_job(&executor, |_| OperationOutcome::Succeeded(()));
         let prepared_for_parent = std::sync::Arc::clone(&prepared);
         let mut parent = manager
             .try_submit(Default::default(), move |scope| {
-                qubit_operation::PreparedExternalOperation::bind(&*prepared_for_parent, scope.id()).unwrap();
+                qubit_operation::PreparedExternalOperation::bind(&*prepared_for_parent, scope.id())
+                    .unwrap();
                 let waker = Waker::from(std::sync::Arc::new(Panics));
                 let mut context = Context::from_waker(&waker);
                 assert!(
-                    qubit_operation::OperationControl::poll_outcome(&*prepared_for_parent, &mut context,).is_pending()
+                    qubit_operation::OperationControl::poll_outcome(
+                        &*prepared_for_parent,
+                        &mut context,
+                    )
+                    .is_pending()
                 );
                 qubit_operation::OperationControl::request_stop(
                     &*prepared_for_parent,
@@ -714,7 +787,8 @@ mod tests {
     #[test]
     fn test_abandon_releases_all_unstarted_permits_even_with_retained_arc() {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let owned = std::sync::Arc::new(std::sync::Mutex::new(executor.reserve_bytes(9).unwrap()));
         let owned_for_task = std::sync::Arc::clone(&owned);
         let observer_permit = std::sync::Arc::new(executor.reserve_fact().unwrap());
@@ -734,8 +808,11 @@ mod tests {
         let executor_for_parent = executor.clone();
         let mut parent = manager
             .try_submit(Default::default(), move |scope| {
-                qubit_operation::PreparedExternalOperation::bind(&*prepared_for_parent, scope.id()).unwrap();
-                qubit_operation::PreparedExternalOperation::abandon(std::sync::Arc::clone(&prepared_for_parent));
+                qubit_operation::PreparedExternalOperation::bind(&*prepared_for_parent, scope.id())
+                    .unwrap();
+                qubit_operation::PreparedExternalOperation::abandon(std::sync::Arc::clone(
+                    &prepared_for_parent,
+                ));
                 assert_eq!(executor_for_parent.inner.queue_slots.used(), 0);
                 assert_eq!(executor_for_parent.inner.byte_slots.used(), 0);
                 assert_eq!(executor_for_parent.inner.handle_slots.used(), 0);
@@ -754,7 +831,8 @@ mod tests {
     #[test]
     fn test_local_operation_keeps_result_budget_until_user_takes_outcome() {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let permit = std::sync::Arc::new(std::sync::Mutex::new(executor.reserve_bytes(8).unwrap()));
         let handle = manager
             .try_submit(Default::default(), |_| Ok::<_, ()>(vec![1_u8; 4]))
@@ -877,7 +955,9 @@ mod tests {
         drop(host);
 
         let (complete_tx, complete_rx) = mpsc::channel();
-        executor.enqueue_task(move || complete_tx.send(()).unwrap()).unwrap();
+        executor
+            .enqueue_task(move || complete_tx.send(()).unwrap())
+            .unwrap();
         release_tx.send(()).unwrap();
         complete_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     }
@@ -907,17 +987,31 @@ mod tests {
         let cleanup_order = order_tx.clone();
         assert!(
             queue
-                .push(Box::new(move || cleanup_order.send("cleanup").unwrap()), true, 4,)
+                .push(
+                    Box::new(move || cleanup_order.send("cleanup").unwrap()),
+                    true,
+                    4,
+                )
                 .is_ok()
         );
         assert!(
             queue
-                .push(Box::new(move || order_tx.send("ordinary").unwrap()), false, 4,)
+                .push(
+                    Box::new(move || order_tx.send("ordinary").unwrap()),
+                    false,
+                    4,
+                )
                 .is_ok()
         );
         release_tx.send(()).unwrap();
-        assert_eq!(order_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "ordinary");
-        assert_eq!(order_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "cleanup");
+        assert_eq!(
+            order_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "ordinary"
+        );
+        assert_eq!(
+            order_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            "cleanup"
+        );
         queue.stop();
         worker.join().unwrap();
     }
@@ -951,15 +1045,23 @@ mod tests {
         let queued_slot = executor
             .reserve_slot()
             .expect("queue capacity available while first job runs");
-        let waiter_slot = executor.reserve_slot().expect("bounded waiter capacity is available");
+        let waiter_slot = executor
+            .reserve_slot()
+            .expect("bounded waiter capacity is available");
         assert!(
             executor.reserve_slot().is_none(),
             "all queue and waiter reservations are held"
         );
-        let queued = make_job_with_slot(&executor, queued_slot, |_| OperationOutcome::Succeeded(()));
-        let waiting = make_job_with_slot(&executor, waiter_slot, |_| OperationOutcome::Succeeded(()));
-        let mut queued_handle = manager.try_submit_external(Default::default(), queued).unwrap();
-        let mut waiting_handle = manager.try_submit_external(Default::default(), waiting).unwrap();
+        let queued =
+            make_job_with_slot(&executor, queued_slot, |_| OperationOutcome::Succeeded(()));
+        let waiting =
+            make_job_with_slot(&executor, waiter_slot, |_| OperationOutcome::Succeeded(()));
+        let mut queued_handle = manager
+            .try_submit_external(Default::default(), queued)
+            .unwrap();
+        let mut waiting_handle = manager
+            .try_submit_external(Default::default(), waiting)
+            .unwrap();
 
         release_tx.send(()).unwrap();
         assert!(matches!(
@@ -998,12 +1100,19 @@ mod tests {
         let waiter_slot = executor
             .reserve_slot()
             .expect("waiter slot is used after the queue is full");
-        assert!(executor.reserve_slot().is_none(), "both bounded pools are full");
+        assert!(
+            executor.reserve_slot().is_none(),
+            "both bounded pools are full"
+        );
 
         drop(queue_slot);
         drop(waiter_slot);
-        let reused_queue_slot = executor.reserve_slot().expect("released queue capacity is reusable");
-        let reused_waiter_slot = executor.reserve_slot().expect("released waiter capacity is reusable");
+        let reused_queue_slot = executor
+            .reserve_slot()
+            .expect("released queue capacity is reusable");
+        let reused_waiter_slot = executor
+            .reserve_slot()
+            .expect("released waiter capacity is reusable");
         assert!(executor.reserve_slot().is_none());
         drop(reused_queue_slot);
         drop(reused_waiter_slot);
@@ -1011,8 +1120,7 @@ mod tests {
 
     #[test]
     fn test_queued_stop_skips_worker_and_worker_panic_becomes_execution_failure() {
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(
@@ -1040,11 +1148,13 @@ mod tests {
         let executions = std::sync::Arc::new(AtomicUsize::new(0));
         let executions_for_job = std::sync::Arc::clone(&executions);
         let queued = make_job(&executor, move |_| {
-            executions_for_job.fetch_add(1, Ordering::SeqCst);
+            executions_for_job.seq_cst().fetch_add(1);
             OperationOutcome::Succeeded(())
         });
         let queued_for_control = std::sync::Arc::clone(&queued);
-        let mut queued_handle = manager.try_submit_external(Default::default(), queued).unwrap();
+        let mut queued_handle = manager
+            .try_submit_external(Default::default(), queued)
+            .unwrap();
         qubit_operation::OperationControl::request_stop(
             &*queued_for_control,
             qubit_operation::StopReason::UserCancelled,
@@ -1059,12 +1169,14 @@ mod tests {
             queued_handle.wait_outcome().unwrap(),
             OperationOutcome::Stopped(_)
         ));
-        assert_eq!(executions.load(Ordering::SeqCst), 0);
+        assert_eq!(executions.load_seq_cst(), 0);
 
         let panicking = make_job(&executor, |_| -> OperationOutcome<(), ()> {
             panic!("injected worker task panic")
         });
-        let mut panic_handle = manager.try_submit_external(Default::default(), panicking).unwrap();
+        let mut panic_handle = manager
+            .try_submit_external(Default::default(), panicking)
+            .unwrap();
         assert!(matches!(
             panic_handle.wait_outcome().unwrap(),
             OperationOutcome::ExecutionFailed(_)
@@ -1075,8 +1187,7 @@ mod tests {
     /// behavior while preserving the operation lifecycle invariants.
     #[test]
     fn test_stop_after_bind_before_activate_prevents_task_from_running() {
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
+        use qubit_atomic::atomic::primitive::AtomicUsize;
         use std::task::Context;
         use std::task::Wake;
         use std::task::Waker;
@@ -1096,40 +1207,53 @@ mod tests {
         }
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let executions = std::sync::Arc::new(AtomicUsize::new(0));
         let executions_for_parent = std::sync::Arc::clone(&executions);
         let mut parent = manager
             .try_submit(Default::default(), move |scope| {
                 let count = std::sync::Arc::clone(&executions_for_parent);
                 let prepared = make_job(&executor, move |_| {
-                    count.fetch_add(1, Ordering::SeqCst);
+                    count.seq_cst().fetch_add(1);
                     OperationOutcome::Succeeded(())
                 });
                 let id = scope.id();
                 qubit_operation::PreparedExternalOperation::bind(&*prepared, id).unwrap();
-                qubit_operation::OperationControl::request_stop(&*prepared, qubit_operation::StopReason::UserCancelled);
-                qubit_operation::PreparedExternalOperation::activate(std::sync::Arc::clone(&prepared), scope).unwrap();
+                qubit_operation::OperationControl::request_stop(
+                    &*prepared,
+                    qubit_operation::StopReason::UserCancelled,
+                );
+                qubit_operation::PreparedExternalOperation::activate(
+                    std::sync::Arc::clone(&prepared),
+                    scope,
+                )
+                .unwrap();
 
                 let (wake_tx, wake_rx) = std::sync::mpsc::channel();
                 let waker = Waker::from(std::sync::Arc::new(Notify(wake_tx)));
                 let mut context = Context::from_waker(&waker);
                 loop {
-                    match qubit_operation::PreparedExternalOperation::poll_take_outcome(&*prepared, &mut context) {
+                    match qubit_operation::PreparedExternalOperation::poll_take_outcome(
+                        &*prepared,
+                        &mut context,
+                    ) {
                         std::task::Poll::Ready(qubit_operation::OperationOutcome::Stopped(_)) => {
                             break;
                         }
                         std::task::Poll::Ready(_) => {
                             panic!("stopped prepared task produced a non-stopped outcome")
                         }
-                        std::task::Poll::Pending => wake_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+                        std::task::Poll::Pending => {
+                            wake_rx.recv_timeout(Duration::from_secs(5)).unwrap()
+                        }
                     }
                 }
                 Ok::<_, ()>(())
             })
             .unwrap();
         let _ = parent.wait_outcome().unwrap();
-        assert_eq!(executions.load(Ordering::SeqCst), 0);
+        assert_eq!(executions.load_seq_cst(), 0);
     }
     /// Runs the test disk permits are finite and return when released behavior
     /// while preserving the operation lifecycle invariants.
@@ -1153,8 +1277,7 @@ mod tests {
     /// permit behavior while preserving the operation lifecycle invariants.
     #[test]
     fn test_cleanup_permit_quota_and_rejected_enqueue_preserve_job_and_permit() {
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(
@@ -1173,14 +1296,14 @@ mod tests {
         let calls_for_job = std::sync::Arc::clone(&calls);
         let result = executor.enqueue_cleanup(
             Box::new(move || {
-                calls_for_job.fetch_add(1, Ordering::SeqCst);
+                calls_for_job.seq_cst().fetch_add(1);
             }),
             permit,
         );
         let (job, permit) = result.expect_err("stopped queue must reject cleanup");
         assert_eq!(executor.inner.cleanup_slots.used(), 1);
         job();
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1);
         drop(permit);
         assert_eq!(executor.inner.cleanup_slots.used(), 0);
     }
@@ -1216,8 +1339,7 @@ mod tests {
     /// permit or execute after the worker queue has stopped.
     #[test]
     fn test_enqueue_task_rejection_returns_admission_capacity() {
-        use std::sync::atomic::AtomicBool;
-        use std::sync::atomic::Ordering;
+        use qubit_atomic::atomic::primitive::AtomicBool;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(manager, LocalExecutionConfig::default()).unwrap();
@@ -1227,11 +1349,11 @@ mod tests {
         let executed_by_task = std::sync::Arc::clone(&executed);
         assert!(
             executor
-                .enqueue_task(move || executed_by_task.store(true, Ordering::SeqCst))
+                .enqueue_task(move || executed_by_task.store_seq_cst(true))
                 .is_err()
         );
         assert_eq!(executor.inner.queue_slots.used(), 0);
-        assert!(!executed.load(Ordering::SeqCst));
+        assert!(!executed.load_seq_cst());
         assert!(executor.reserve_slot().is_some());
     }
     /// Runs the test dropping executor drains queued work and stops queue
@@ -1402,7 +1524,9 @@ mod tests {
         let clone = executor.clone();
         drop(executor);
         let (done_tx, done_rx) = mpsc::channel();
-        clone.enqueue_task(move || done_tx.send(()).unwrap()).unwrap();
+        clone
+            .enqueue_task(move || done_tx.send(()).unwrap())
+            .unwrap();
         done_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("remaining executor clone must keep its worker alive");
@@ -1415,7 +1539,8 @@ mod tests {
     #[test]
     fn test_duplicate_arc_submission_is_rejected_without_abandoning_claimed_job() {
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
-        let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
+        let executor =
+            LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let (started_tx, started_rx) = mpsc::channel();
         let (release_tx, release_rx) = mpsc::channel();
         let prepared = make_job(&executor, move |_| {
@@ -1427,12 +1552,16 @@ mod tests {
             .try_submit_external(Default::default(), std::sync::Arc::clone(&prepared))
             .unwrap();
         started_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let rejected = manager.try_submit_external(Default::default(), std::sync::Arc::clone(&prepared));
+        let rejected =
+            manager.try_submit_external(Default::default(), std::sync::Arc::clone(&prepared));
         let error = match rejected {
             Ok(_) => panic!("duplicate prepared Arc was accepted"),
             Err(error) => error,
         };
-        assert_eq!(error.reason(), qubit_operation::AdmissionError::AlreadyBound);
+        assert_eq!(
+            error.reason(),
+            qubit_operation::AdmissionError::AlreadyBound
+        );
         release_tx.send(()).unwrap();
         assert!(matches!(
             accepted.wait_outcome().unwrap(),

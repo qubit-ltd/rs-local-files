@@ -105,7 +105,10 @@ impl<T: Send + 'static, E: Send + 'static> LocalOperation<T, E> {
     /// - `inner` — underlying operation handle.
     /// - `budget` — byte reservation retained for the operation's owned data.
     #[cfg(feature = "async")]
-    pub(crate) fn new(inner: qubit_operation::OperationHandle<T, E>, budget: Arc<dyn Send + Sync>) -> Self {
+    pub(crate) fn new(
+        inner: qubit_operation::OperationHandle<T, E>,
+        budget: Arc<dyn Send + Sync>,
+    ) -> Self {
         Self {
             inner: Some(inner),
             budget: Some(budget),
@@ -122,7 +125,10 @@ impl<T: Send + 'static, E: Send + 'static> LocalOperation<T, E> {
     ///
     /// # Parameters
     /// - `reason` — reason to attach to the stop request.
-    pub fn request_stop(&self, reason: qubit_operation::StopReason) -> qubit_operation::StopRequestStatus {
+    pub fn request_stop(
+        &self,
+        reason: qubit_operation::StopReason,
+    ) -> qubit_operation::StopRequestStatus {
         self.inner().request_stop(reason)
     }
     /// Returns a point-in-time snapshot of the operation's state.
@@ -137,7 +143,9 @@ impl<T: Send + 'static, E: Send + 'static> LocalOperation<T, E> {
     /// [`OutcomeError`](qubit_operation::OutcomeError) means the outcome
     /// could not be taken; it is not an operation failure delivered by `T`
     /// or `E`.
-    pub fn wait_outcome(&mut self) -> Result<qubit_operation::OperationOutcome<T, E>, qubit_operation::OutcomeError> {
+    pub fn wait_outcome(
+        &mut self,
+    ) -> Result<qubit_operation::OperationOutcome<T, E>, qubit_operation::OutcomeError> {
         let result = self.inner_mut().wait_outcome();
         if result.is_ok() {
             self.budget.take();
@@ -152,7 +160,8 @@ impl<T: Send + 'static, E: Send + 'static> LocalOperation<T, E> {
     /// failure to take the result slot, not the operation's `E` value.
     pub fn try_take_outcome(
         &mut self,
-    ) -> Result<Option<qubit_operation::OperationOutcome<T, E>>, qubit_operation::OutcomeError> {
+    ) -> Result<Option<qubit_operation::OperationOutcome<T, E>>, qubit_operation::OutcomeError>
+    {
         let result = self.inner_mut().try_take_outcome();
         if matches!(result, Ok(Some(_))) {
             self.budget.take();
@@ -166,7 +175,9 @@ impl<T: Send + 'static, E: Send + 'static> LocalOperation<T, E> {
     /// in it remain the caller's responsibility. An
     /// [`ObservationError`](qubit_operation::ObservationError) indicates that
     /// settlement could not be observed.
-    pub fn wait_settlement(&self) -> Result<Arc<qubit_operation::SettlementReport>, qubit_operation::ObservationError> {
+    pub fn wait_settlement(
+        &self,
+    ) -> Result<Arc<qubit_operation::SettlementReport>, qubit_operation::ObservationError> {
         self.inner().wait_settlement()
     }
     /// Waits up to `timeout` for operation execution and cleanup to settle.
@@ -187,7 +198,11 @@ impl<T: Send + 'static, E: Send + 'static> LocalOperation<T, E> {
     /// The result slot and this handle's budget reference are released. The
     /// observer can inspect state and settlement but cannot take the outcome.
     pub fn into_observer(mut self) -> qubit_operation::OperationObserver {
-        let observer = self.inner.take().expect("local handle is present").into_observer();
+        let observer = self
+            .inner
+            .take()
+            .expect("local handle is present")
+            .into_observer();
         self.budget.take();
         observer
     }
@@ -197,7 +212,11 @@ impl<T: Send + 'static, E: Send + 'static> LocalOperation<T, E> {
     /// [`AsyncLocalOperation`].
     #[cfg(feature = "async")]
     pub fn into_async(mut self) -> AsyncLocalOperation<T, E> {
-        let inner = self.inner.take().expect("local handle is present").into_async();
+        let inner = self
+            .inner
+            .take()
+            .expect("local handle is present")
+            .into_async();
         AsyncLocalOperation {
             inner: Some(inner),
             budget: self.budget.take(),
@@ -226,11 +245,10 @@ impl<T: Send + 'static, E: Send + 'static> Drop for LocalOperation<T, E> {
 
 #[cfg(test)]
 mod tests {
+    use qubit_atomic::atomic::primitive::AtomicBool;
     #[cfg(feature = "async")]
     use std::future::Future;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     #[cfg(feature = "async")]
     use std::task::Wake;
     #[cfg(feature = "async")]
@@ -248,7 +266,7 @@ mod tests {
 
     impl Drop for DropFlag {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.store_seq_cst(true);
         }
     }
 
@@ -281,7 +299,9 @@ mod tests {
 
     fn group() -> qubit_operation::OperationGroup {
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
-        manager.group(GroupOptions { capacity: 4 }).expect("operation group")
+        manager
+            .group(GroupOptions { capacity: 4 })
+            .expect("operation group")
     }
 
     fn budget(flag: &Arc<AtomicBool>) -> Arc<dyn Send + Sync> {
@@ -308,8 +328,11 @@ mod tests {
             match operation.try_take_outcome().unwrap() {
                 Some(outcome) => break outcome,
                 None => {
-                    assert!(!released.load(Ordering::SeqCst));
-                    assert!(std::time::Instant::now() < deadline, "operation did not finish");
+                    assert!(!released.load_seq_cst());
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "operation did not finish"
+                    );
                     std::thread::yield_now();
                 }
             }
@@ -318,15 +341,19 @@ mod tests {
             outcome,
             OperationOutcome::Succeeded(37) | OperationOutcome::Stopped(_)
         ));
-        assert!(released.load(Ordering::SeqCst));
-        let initial_settlement = operation.wait_settlement_for(std::time::Duration::ZERO).unwrap();
+        assert!(released.load_seq_cst());
+        let initial_settlement = operation
+            .wait_settlement_for(std::time::Duration::ZERO)
+            .unwrap();
         assert!(matches!(
             initial_settlement,
             qubit_operation::SettlementWait::Ready(_) | qubit_operation::SettlementWait::Pending(_)
         ));
         assert_eq!(operation.wait_settlement().unwrap().operation_id, id);
         assert!(matches!(
-            operation.wait_settlement_for(std::time::Duration::ZERO).unwrap(),
+            operation
+                .wait_settlement_for(std::time::Duration::ZERO)
+                .unwrap(),
             qubit_operation::SettlementWait::Ready(_)
         ));
     }
@@ -350,7 +377,7 @@ mod tests {
             block_on(asynchronous.wait_outcome()).unwrap(),
             OperationOutcome::Succeeded(41)
         ));
-        assert!(released.load(Ordering::SeqCst));
+        assert!(released.load_seq_cst());
         assert_eq!(block_on(asynchronous.wait_settlement()).operation_id, id);
 
         let inner = group
