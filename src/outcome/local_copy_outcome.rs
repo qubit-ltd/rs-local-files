@@ -53,6 +53,8 @@ pub struct LocalCopyOutcome {
     atomic: bool,
     /// Whether required durability synchronization completed.
     durable: bool,
+    /// Whether the destination namespace changed during the copy request.
+    destination_changed: bool,
     /// Metadata preservation applied to copied regular files and directories.
     /// Symbolic-link creation does not count as permission preservation, and
     /// skipped entries are not covered by this policy.
@@ -87,8 +89,19 @@ impl LocalCopyOutcome {
             method,
             atomic,
             durable,
+            destination_changed: stats.files() > 0 || stats.directories() > 0 || stats.symlinks() > 0 || stats.overwritten() > 0,
             metadata_preservation,
         }
+    }
+
+    /// Marks a destination side effect that is not represented by a copied
+    /// source entry, such as creating parent directories before a skipped
+    /// publication.
+    #[must_use]
+    #[inline]
+    pub const fn with_destination_changed(mut self) -> Self {
+        self.destination_changed = true;
+        self
     }
 
     /// Returns aggregate copy statistics.
@@ -117,6 +130,13 @@ impl LocalCopyOutcome {
     #[inline]
     pub const fn durable(&self) -> bool {
         self.durable
+    }
+
+    /// Reports whether the copy request changed the destination namespace.
+    #[must_use]
+    #[inline]
+    pub const fn destination_changed(&self) -> bool {
+        self.destination_changed
     }
 
     /// Returns metadata preservation applied to copied regular files and

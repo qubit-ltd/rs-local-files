@@ -402,13 +402,18 @@ impl HostLocalFileSystem {
             ));
         }
         if stats.was_fully_skipped() {
-            return Ok(LocalCopyOutcome::new(
+            let outcome = LocalCopyOutcome::new(
                 LocalCopyStats::from_internal(stats),
                 LocalCopyMethod::StagedFile,
                 false,
                 false,
                 crate::LocalMetadataPreservePolicy::None,
-            ));
+            );
+            return Ok(if parent_dirs_to_sync.is_empty() {
+                outcome
+            } else {
+                outcome.with_destination_changed()
+            });
         }
         let parent_durable = published_durability(
             options.durability(),
