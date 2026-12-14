@@ -11,11 +11,10 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicU64;
 
 const MAX_ROOT_ATTEMPTS: u64 = 16;
-static NEXT_ROOT_ID: AtomicU64 = AtomicU64::new(0);
+static NEXT_ROOT_ID: AtomicU64 = AtomicU64::const_new(0);
 
 /// A uniquely created scratch directory removed on scope exit.
 pub(crate) struct FuzzRoot {
@@ -28,7 +27,7 @@ impl FuzzRoot {
     /// Returns `None` after a bounded sequence of collisions or ambient I/O
     /// failures so that environmental setup does not become a fuzz finding.
     pub(crate) fn create(label: &str) -> Option<Self> {
-        let first_id = NEXT_ROOT_ID.fetch_add(MAX_ROOT_ATTEMPTS, Ordering::Relaxed);
+        let first_id = NEXT_ROOT_ID.relaxed().fetch_add(MAX_ROOT_ATTEMPTS);
         for offset in 0..MAX_ROOT_ATTEMPTS {
             let path = std::env::temp_dir().join(format!(
                 "qubit-local-files-{label}-{}-{}",

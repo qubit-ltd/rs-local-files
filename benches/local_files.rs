@@ -23,15 +23,14 @@ use std::io::SeekFrom;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
 use criterion::Criterion;
 use criterion::criterion_group;
 use criterion::criterion_main;
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_io::Output;
 use qubit_local_files::LocalFileReader;
 use qubit_local_files::LocalFileSystem;
@@ -69,14 +68,14 @@ use tempfile::tempdir;
 
 struct SamplingAllocator;
 
-static SAMPLE_ALLOCATIONS: AtomicBool = AtomicBool::new(false);
-static SAMPLED_ALLOCATION_COUNT: AtomicUsize = AtomicUsize::new(0);
+static SAMPLE_ALLOCATIONS: AtomicBool = AtomicBool::const_new(false);
+static SAMPLED_ALLOCATION_COUNT: AtomicUsize = AtomicUsize::const_new(0);
 
 unsafe impl GlobalAlloc for SamplingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let pointer = unsafe { System.alloc(layout) };
-        if !pointer.is_null() && SAMPLE_ALLOCATIONS.load(Ordering::Relaxed) {
-            SAMPLED_ALLOCATION_COUNT.fetch_add(1, Ordering::Relaxed);
+        if !pointer.is_null() && SAMPLE_ALLOCATIONS.load_relaxed() {
+            SAMPLED_ALLOCATION_COUNT.relaxed().fetch_add(1);
         }
         pointer
     }
@@ -87,8 +86,8 @@ unsafe impl GlobalAlloc for SamplingAllocator {
 
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         let new_pointer = unsafe { System.realloc(pointer, layout, new_size) };
-        if !new_pointer.is_null() && SAMPLE_ALLOCATIONS.load(Ordering::Relaxed) {
-            SAMPLED_ALLOCATION_COUNT.fetch_add(1, Ordering::Relaxed);
+        if !new_pointer.is_null() && SAMPLE_ALLOCATIONS.load_relaxed() {
+            SAMPLED_ALLOCATION_COUNT.relaxed().fetch_add(1);
         }
         new_pointer
     }
@@ -203,19 +202,19 @@ fn vectored_read_once(
 }
 
 fn sampled_allocations(call: impl FnOnce()) -> usize {
-    SAMPLED_ALLOCATION_COUNT.store(0, Ordering::Relaxed);
-    SAMPLE_ALLOCATIONS.store(true, Ordering::SeqCst);
+    SAMPLED_ALLOCATION_COUNT.store_relaxed(0);
+    SAMPLE_ALLOCATIONS.store_seq_cst(true);
     call();
-    SAMPLE_ALLOCATIONS.store(false, Ordering::SeqCst);
-    SAMPLED_ALLOCATION_COUNT.load(Ordering::Relaxed)
+    SAMPLE_ALLOCATIONS.store_seq_cst(false);
+    SAMPLED_ALLOCATION_COUNT.load_relaxed()
 }
 
 fn sampled_call<R>(call: impl FnOnce() -> R) -> (usize, R) {
-    SAMPLED_ALLOCATION_COUNT.store(0, Ordering::Relaxed);
-    SAMPLE_ALLOCATIONS.store(true, Ordering::SeqCst);
+    SAMPLED_ALLOCATION_COUNT.store_relaxed(0);
+    SAMPLE_ALLOCATIONS.store_seq_cst(true);
     let result = call();
-    SAMPLE_ALLOCATIONS.store(false, Ordering::SeqCst);
-    (SAMPLED_ALLOCATION_COUNT.load(Ordering::Relaxed), result)
+    SAMPLE_ALLOCATIONS.store_seq_cst(false);
+    (SAMPLED_ALLOCATION_COUNT.load_relaxed(), result)
 }
 
 fn sample_temp_file_vectored_allocations() {
