@@ -89,7 +89,7 @@ if [ "$RUNNER_OS" = Linux ]; then
     echo 'conditional model suite did not execute at least one test' >&2
     exit 1
   fi
-  rustup toolchain install nightly-2026-06-05 --profile minimal
+  rustup toolchain install nightly-2026-12-12 --profile minimal
   if ! cargo fuzz --version 2>/dev/null | grep -Fxq 'cargo-fuzz 0.13.2'; then
     cargo install cargo-fuzz --version 0.13.2 --locked --force
   fi
@@ -145,7 +145,7 @@ PYCODE
     new_artifacts="$RUNNER_TEMP/fuzz-$target-new.txt"
     mkdir -p "$fuzz_artifacts"
     snapshot_fuzz_artifacts "$fuzz_artifacts" "$before_artifacts"
-    if cargo +nightly-2026-06-05 fuzz run "$target" --features conditional -- -max_total_time=10 -max_len=4096 2>&1 | tee "$fuzz_log"; then
+    if cargo +nightly-2026-12-12 fuzz run "$target" --features conditional -- -max_total_time=10 -max_len=4096 2>&1 | tee "$fuzz_log"; then
       fuzz_status=0
     else
       fuzz_status=$?
@@ -165,7 +165,7 @@ PYCODE
       if [ -s "$new_artifacts" ]; then
         while IFS= read -r -d '' artifact; do
           echo "failure input: $artifact" >&2
-          printf 'replay: cargo +nightly-2026-06-05 fuzz run %q %q --features conditional\n' "$target" "$artifact" >&2
+          printf 'replay: cargo +nightly-2026-12-12 fuzz run %q %q --features conditional\n' "$target" "$artifact" >&2
           echo 'input bytes (hex):' >&2
           od -An -v -tx1 "$artifact" >&2
         done < "$new_artifacts"
