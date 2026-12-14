@@ -132,6 +132,19 @@ pub(super) fn copy_symlink(
             ));
         }
     };
+    let replaced_existing = action == CopyDestinationAction::Replace;
+    match action {
+        CopyDestinationAction::Skip => {
+            statistics.skipped =
+                checked_add(statistics.skipped, 1, source, destination, statistics)?;
+            return Ok(statistics);
+        }
+        CopyDestinationAction::Replace => {}
+        CopyDestinationAction::Create => {}
+        CopyDestinationAction::Merge => {
+            unreachable!("a symbolic link destination cannot require merge")
+        }
+    }
     if options.source_mode() != crate::LocalCopySourceMode::Tree
         && options.preserves_permissions()
         && crate::local::copy_metadata_guarantee_unavailable(
@@ -150,18 +163,6 @@ pub(super) fn copy_symlink(
             ),
         )
         .with_local_kind(crate::LocalFileErrorKind::RequirementNotMet));
-    }
-    let replaced_existing = action == CopyDestinationAction::Replace;
-    match action {
-        CopyDestinationAction::Skip => {
-            statistics.skipped = checked_add(statistics.skipped, 1, source, destination, statistics)?;
-            return Ok(statistics);
-        }
-        CopyDestinationAction::Replace => {}
-        CopyDestinationAction::Create => {}
-        CopyDestinationAction::Merge => {
-            unreachable!("a symbolic link destination cannot require merge")
-        }
     }
     let link_target = match root.read_link(source) {
         Ok(target) => target,
@@ -256,6 +257,101 @@ pub(super) fn copy_symlink(
     statistics.non_atomic_publication = true;
     statistics.files_durable = false;
     Ok(statistics)
+}
+
+#[cfg(all(test, unix))]
+mod rooted_copy_contract_tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    use tempfile::tempdir;
+
+    use super::CopyBudget;
+    use super::Options;
+    use super::Path;
+    use super::Root;
+    use super::Statistics;
+    use super::copy_symlink;
+    use crate::LocalCopyConflictPolicy;
+    use crate::LocalCopySourceMode;
+    use crate::LocalFileErrorKind;
+    use crate::local::LocalCopyDirOptions;
+
+    fn entry_options(conflict: LocalCopyConflictPolicy) -> Options {
+        LocalCopyDirOptions::new()
+            .with_conflict(conflict)
+            .preserve_permissions()
+            .with_source_mode(LocalCopySourceMode::Entry)
+    }
+
+    #[test]
+    fn test_skip_existing_target_does_not_require_link_permissions() {
+        let directory = tempdir().expect("temporary directory should be created");
+        symlink("retained-target", directory.path().join("source-link"))
+            .expect("source symbolic link should be created");
+        fs::write(directory.path().join("target"), b"keep existing target")
+            .expect("existing destination should be created");
+        let root = Root::open(directory.path()).expect("root authority should open");
+        let source = Path::new("source-link").expect("source path should be valid");
+        let destination = Path::new("target").expect("destination path should be valid");
+        let options = entry_options(LocalCopyConflictPolicy::Skip);
+        let mut budget = CopyBudget::new(options);
+
+        let statistics = copy_symlink(
+            &root,
+            &source,
+            &destination,
+            &options,
+            Statistics::default(),
+            &mut budget,
+        )
+        .expect("confirmed Skip should not require publishing link permissions");
+
+        assert_eq!(1, statistics.skipped);
+        assert_eq!(0, statistics.files);
+        assert_eq!(0, statistics.symlinks);
+        assert_eq!(0, statistics.overwritten);
+        assert_eq!(
+            b"keep existing target",
+            fs::read(directory.path().join("target"))
+                .expect("existing destination should remain")
+                .as_slice()
+        );
+    }
+
+    #[test]
+    fn test_link_permission_requirement_rejects_before_parent_creation() {
+        let directory = tempdir().expect("temporary directory should be created");
+        symlink("retained-target", directory.path().join("source-link"))
+            .expect("source symbolic link should be created");
+        let parent = directory.path().join("missing-parent");
+        let root = Root::open(directory.path()).expect("root authority should open");
+        let source = Path::new("source-link").expect("source path should be valid");
+        let destination =
+            Path::new("missing-parent/target").expect("destination path should be valid");
+        let options = entry_options(LocalCopyConflictPolicy::Fail);
+        let mut budget = CopyBudget::new(options);
+
+        let error = copy_symlink(
+            &root,
+            &source,
+            &destination,
+            &options,
+            Statistics::default(),
+            &mut budget,
+        )
+        .expect_err("actual symbolic-link publication requires unavailable permissions");
+
+        assert_eq!(
+            Some(LocalFileErrorKind::RequirementNotMet),
+            error.local_kind()
+        );
+        assert!(!parent.exists(), "destination parent should remain absent");
+        assert!(
+            !parent.join("target").exists(),
+            "destination should remain absent"
+        );
+    }
 }
 
 /// Maps native publication facts plus prior destination removal into the
