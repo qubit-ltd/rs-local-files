@@ -319,7 +319,7 @@ fn test_pending_commit_blocks_new_writes_and_preserves_result() {
         poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b"first")).unwrap(),
         5
     );
-    poll_worker(|cx| Box::pin(writer.settle()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.settle()).poll(cx)).unwrap();
 
     worker.hold_next();
     let mut commit = Box::pin(writer.commit());
@@ -338,7 +338,7 @@ fn test_pending_commit_blocks_new_writes_and_preserves_result() {
     );
 
     worker.release();
-    let first = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let first = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert_eq!(worker.commit_calls(), 1);
     assert!(first.to_string().contains("unexpected commit completion"));
 }
@@ -353,7 +353,7 @@ fn test_append_commit_reports_publication_after_later_write_failure() {
         11
     );
 
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(!error.retryable());
     assert_eq!(
         error.commit_error().state(),
@@ -428,13 +428,13 @@ fn test_native_append_commit_preserves_bytes_after_later_write_failure() {
         poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b" plus")).unwrap(),
         5
     );
-    poll_worker(|cx| Box::pin(writer.settle()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.settle()).poll(cx)).unwrap();
     let fault = install_test_fault_shared("local-writer-write-failed").unwrap();
     assert_eq!(
         poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b" rejected")).unwrap(),
         9
     );
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     drop(fault);
 
     assert_eq!(error.commit_error().state(), LocalWriteFailureState::Published);
@@ -457,7 +457,7 @@ fn test_unconfirmed_write_drain_uses_worker_publication_facts() {
     );
     worker.unconfirmed_next();
 
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(!error.retryable());
     assert_eq!(
         error.commit_error().state(),
@@ -517,7 +517,7 @@ fn test_staged_commit_reports_unpublished_failure_and_can_retry() {
     );
 
     let fault = install_test_fault_shared("writer-staged-file-sync").unwrap();
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(error.retryable());
     assert_eq!(
         error.commit_error().state(),
@@ -526,7 +526,7 @@ fn test_staged_commit_reports_unpublished_failure_and_can_retry() {
     assert!(!target.exists());
     drop(fault);
 
-    let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
+    let outcome = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap();
     assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     drop(writer);
     opening.wait_settlement().unwrap();
@@ -594,14 +594,14 @@ fn test_closed_writer_retains_commit_error_without_retry_permission() {
     poll_worker(|cx| close.as_mut().poll(cx)).unwrap();
     drop(close);
 
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(!error.retryable(), "{error:?}, {}", error.commit_error());
     assert_eq!(
         error.commit_error().state(),
         qubit_local_files::outcome::LocalWriteFailureState::NotPublished
     );
     assert!(error.commit_error().to_string().contains("SyncTemporaryFile"));
-    let terminal = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let terminal = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(!terminal.retryable());
     assert!(!target.exists());
     drop(fault);
@@ -623,11 +623,11 @@ fn test_close_reports_write_and_cleanup_failures_together() {
         poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b"before close")).unwrap(),
         12
     );
-    let write_error = poll_worker(|cx| Box::pin(writer.settle()).as_mut().poll(cx)).unwrap_err();
+    let write_error = poll_worker(|cx| std::pin::pin!(writer.settle()).poll(cx)).unwrap_err();
     assert!(write_error.to_string().contains("2 bytes written before failure"));
 
     worker.fail_next_close_with_abort_error();
-    let error = poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap_err();
     assert!(error.to_string().contains("InvalidState"));
     assert!(error.to_string().contains("2 bytes written before failure"));
     let close_cause = local_file_error_in_chain(&error).expect("close error remains structured");
@@ -668,12 +668,12 @@ fn test_close_blocks_new_work_while_draining_accepted_writes() {
     };
     assert_eq!(flush_error.kind(), io::ErrorKind::BrokenPipe);
     assert!(flush_error.to_string().contains("closing"));
-    let commit_error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let commit_error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(commit_error.to_string().contains("closing"));
     assert!(worker.command_kinds().is_empty(), "accepted commands remain pending");
 
     worker.release();
-    poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap();
     assert_eq!(worker.command_kinds(), vec!["write", "close"]);
     assert_eq!(
         worker.command_kinds().iter().filter(|kind| **kind == "close").count(),
@@ -702,11 +702,11 @@ fn test_close_blocks_new_work_after_close_command_is_queued() {
         other => panic!("flush after close is queued must fail immediately, got {other:?}"),
     };
     assert_eq!(flush_error.kind(), io::ErrorKind::BrokenPipe);
-    let commit_error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let commit_error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(commit_error.to_string().contains("closing"));
 
     worker.release();
-    poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap();
     assert_eq!(worker.command_kinds(), vec!["close"]);
 }
 
@@ -721,7 +721,7 @@ fn test_unpolled_close_future_does_not_block_writer_work() {
         poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b"still open")).unwrap(),
         10
     );
-    poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap();
     assert_eq!(worker.command_kinds(), vec!["write", "close"]);
 }
 
@@ -736,8 +736,8 @@ fn test_close_preserves_unobserved_commit_result() {
     drop(commit);
 
     worker.release();
-    poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap();
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(error.to_string().contains("unexpected commit completion"));
     assert_eq!(worker.commit_calls(), 1);
 }
@@ -758,11 +758,11 @@ fn test_close_resumes_commit_cancelled_while_settling_writes() {
     drop(commit);
     worker.release();
 
-    poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap();
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(!error.retryable());
     assert!(error.to_string().contains("unexpected commit completion"));
-    let terminal = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let terminal = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(!terminal.retryable());
     assert!(terminal.to_string().contains("already terminal"));
     assert_eq!(worker.commit_calls(), 1);
@@ -814,10 +814,10 @@ fn test_staged_async_writer_cleanup_failure_can_be_retried() {
     let fault =
         qubit_local_files::test_support::install_test_fault_shared_for_path("writer-staged-abort-cleanup", &target)
             .unwrap();
-    let error = poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap_err();
     let cause = local_file_error_in_chain(&error).expect("close error retains LocalFileError");
     assert_eq!(cause.operation(), qubit_local_files::error::LocalFileOperation::Abort);
-    let repeated = poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap_err();
+    let repeated = poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap_err();
     let repeated_cause = local_file_error_in_chain(&repeated).expect("repeated close retains LocalFileError");
     assert_eq!(
         repeated_cause.operation(),
@@ -865,7 +865,7 @@ fn test_staged_async_writer_cleanup_failure_can_be_retried() {
         OperationOutcome::Succeeded(writer) => writer,
         _ => panic!("probe writer failed to open after cleanup recovery"),
     };
-    poll_worker(|cx| Box::pin(probe_writer.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(probe_writer.close()).poll(cx)).unwrap();
     drop(probe_writer);
     probe_open.wait_settlement().unwrap();
     assert!(!target.exists());
@@ -904,7 +904,7 @@ fn test_staged_async_writer_cleanup_failure_can_be_retried() {
         &std::path::Path::new("/").join(&rooted_target),
     )
     .unwrap();
-    let error = poll_worker(|cx| Box::pin(rooted_writer.close()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(rooted_writer.close()).poll(cx)).unwrap_err();
     drop(fault);
     assert!(error.to_string().contains("Abort"));
     rooted_opening.wait_settlement().unwrap();
@@ -953,7 +953,7 @@ fn test_staged_abort_fault_only_affects_its_registered_path() {
         OperationOutcome::Succeeded(writer) => writer,
         _ => panic!("unrelated writer failed to open"),
     };
-    poll_worker(|cx| Box::pin(unrelated_writer.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(unrelated_writer.close()).poll(cx)).unwrap();
     drop(unrelated_writer);
     unrelated_open.wait_settlement().unwrap();
 
@@ -969,7 +969,7 @@ fn test_staged_abort_fault_only_affects_its_registered_path() {
         OperationOutcome::Succeeded(writer) => writer,
         _ => panic!("fault target writer failed to open"),
     };
-    let error = poll_worker(|cx| Box::pin(target_writer.close()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(target_writer.close()).poll(cx)).unwrap_err();
     assert!(error.to_string().contains("Abort"));
     drop(fault);
     drop(target_writer);
@@ -1084,7 +1084,7 @@ fn test_walker_cancelled_batch_future_reuses_request_id() {
     drop(first);
     worker.release_batch();
     assert!(matches!(
-        poll(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(walker.next_batch()).poll(cx)),
         Poll::Ready(Ok(Some(entries))) if entries == [PathBuf::from("entry")]
     ));
     let state = worker.0.lock().unwrap();
@@ -1244,7 +1244,7 @@ fn test_async_filesystem_opens_real_reader_writer_and_bounded_walker() {
         poll_worker(|cx| Pin::new(&mut reader).poll_read(cx, &mut bytes)).unwrap(),
         0
     );
-    poll_worker(|cx| Box::pin(reader.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(reader.close()).poll(cx)).unwrap();
     drop(reader);
     opening.wait_settlement().unwrap();
 
@@ -1266,7 +1266,7 @@ fn test_async_filesystem_opens_real_reader_writer_and_bounded_walker() {
     );
     poll_worker(|cx| Pin::new(&mut writer).poll_flush(cx)).unwrap();
     assert!(!output.exists(), "flush must not publish an uncommitted writer");
-    let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
+    let outcome = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap();
     assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     assert_eq!(
         observer.snapshot().publication,
@@ -1277,7 +1277,7 @@ fn test_async_filesystem_opens_real_reader_writer_and_bounded_walker() {
         other => panic!("terminal writer must reject later writes, got {other:?}"),
     };
     assert_eq!(error.kind(), std::io::ErrorKind::BrokenPipe);
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(!error.retryable());
     assert!(error.to_string().contains("already terminal"));
     drop(writer);
@@ -1318,7 +1318,7 @@ fn test_async_filesystem_opens_real_reader_writer_and_bounded_walker() {
         _ => panic!("walker open failed"),
     };
     let mut found = Vec::new();
-    while let Some(batch) = poll_worker(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)).unwrap() {
+    while let Some(batch) = poll_worker(|cx| std::pin::pin!(walker.next_batch()).poll(cx)).unwrap() {
         found.extend(batch);
     }
     assert!(
@@ -1375,7 +1375,7 @@ fn test_real_worker_stream_preserves_large_write_order_through_flush_and_commit(
     }
     poll_worker(|cx| Pin::new(&mut writer).poll_flush(cx)).unwrap();
     assert!(!output.exists(), "flush must not publish an uncommitted writer");
-    let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
+    let outcome = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap();
     assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     drop(writer);
     opening.wait_settlement().unwrap();
@@ -1422,7 +1422,7 @@ fn test_terminal_real_worker_writer_releases_single_handle_for_reopen() {
         OperationOutcome::Succeeded(writer) => writer,
         _ => panic!("initial worker writer failed to open"),
     };
-    poll_worker(|cx| Box::pin(abandoned.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(abandoned.close()).poll(cx)).unwrap();
     drop(abandoned);
     abandoned_open.wait_settlement().unwrap();
     assert!(
@@ -1446,7 +1446,7 @@ fn test_terminal_real_worker_writer_releases_single_handle_for_reopen() {
         poll_worker(|cx| Pin::new(&mut replacement).poll_write(cx, b"published")).unwrap(),
         9
     );
-    let outcome = poll_worker(|cx| Box::pin(replacement.commit()).as_mut().poll(cx)).unwrap();
+    let outcome = poll_worker(|cx| std::pin::pin!(replacement.commit()).poll(cx)).unwrap();
     assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     drop(replacement);
     replacement_open.wait_settlement().unwrap();
@@ -1483,7 +1483,7 @@ fn test_real_writer_commit_preserves_typed_error_and_observer() {
     };
     poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b"staged")).unwrap();
     std::fs::write(&destination, b"racer").unwrap();
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap_err();
     assert!(!error.retryable(), "{error:?}, {}", error.commit_error());
     assert_eq!(
         error.commit_error().state(),
@@ -1530,8 +1530,8 @@ fn test_append_facts_survive_close_and_drop() {
         _ => panic!("append writer open failed"),
     };
     poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b" plus close")).unwrap();
-    poll_worker(|cx| Box::pin(writer.settle()).as_mut().poll(cx)).unwrap();
-    poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.settle()).poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap();
     assert_eq!(
         observer.snapshot().publication,
         qubit_local_files::LocalPublicationState::Published
@@ -1556,7 +1556,7 @@ fn test_append_facts_survive_close_and_drop() {
         _ => panic!("append writer open failed"),
     };
     poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b" plus drop")).unwrap();
-    poll_worker(|cx| Box::pin(writer.settle()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.settle()).poll(cx)).unwrap();
     drop(writer);
     opening.wait_settlement().unwrap();
     assert_eq!(
@@ -1596,7 +1596,7 @@ fn test_empty_append_commit_does_not_record_publication() {
         OperationOutcome::Succeeded(writer) => writer,
         _ => panic!("append writer open failed"),
     };
-    let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
+    let outcome = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap();
     assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
     assert_eq!(
@@ -1656,7 +1656,7 @@ fn test_real_writer_close_finishes_commit_started_before_enqueue() {
     assert!(poll(|cx| commit.as_mut().poll(cx)).is_pending());
     drop(commit);
     assert_eq!(std::fs::read(&destination).unwrap(), b"old");
-    let blocked_write = poll_worker(|cx| Box::pin(writer.write_fully_async(b"later")).as_mut().poll(cx)).unwrap_err();
+    let blocked_write = poll_worker(|cx| std::pin::pin!(writer.write_fully_async(b"later")).poll(cx)).unwrap_err();
     assert_eq!(blocked_write.kind(), io::ErrorKind::InvalidData, "{blocked_write}");
     assert!(blocked_write.to_string().contains("commit is pending"));
 
@@ -1666,7 +1666,7 @@ fn test_real_writer_close_finishes_commit_started_before_enqueue() {
     poll_worker(|cx| close.as_mut().poll(cx)).unwrap();
     drop(close);
 
-    let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
+    let outcome = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap();
     assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     assert_eq!(std::fs::read(&destination).unwrap(), b"new contents");
     drop(writer);
@@ -1702,7 +1702,7 @@ fn test_empty_staged_commit_records_publication() {
         OperationOutcome::Succeeded(writer) => writer,
         _ => panic!("staged writer open failed"),
     };
-    let outcome = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx)).unwrap();
+    let outcome = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx)).unwrap();
     assert_eq!(outcome.state(), qubit_local_files::outcome::LocalWriterState::Committed);
     assert_eq!(std::fs::read(&destination).unwrap(), b"");
     assert_eq!(
@@ -1755,7 +1755,7 @@ fn test_rooted_worker_streams_keep_the_captured_authority_after_path_replacement
     let mut contents = [0; 32];
     let count = poll_worker(|cx| Pin::new(&mut reader).poll_read(cx, &mut contents)).unwrap();
     assert_eq!(&contents[..count], b"captured stream");
-    poll_worker(|cx| Box::pin(reader.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(reader.close()).poll(cx)).unwrap();
     drop(reader);
     opening.wait_settlement().unwrap();
 
@@ -1772,7 +1772,7 @@ fn test_rooted_worker_streams_keep_the_captured_authority_after_path_replacement
         _ => panic!("rooted append writer failed to open"),
     };
     poll_worker(|cx| Pin::new(&mut writer).poll_write(cx, b" plus stream")).unwrap();
-    poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap();
     assert_eq!(observer.snapshot().modified_bytes, 12);
     drop(writer);
     opening.wait_settlement().unwrap();
@@ -1821,7 +1821,7 @@ fn test_walker_batches_return_every_entry_on_portable_paths() {
     };
     let mut found = Vec::new();
     let mut batch_count = 0;
-    while let Some(batch) = poll_worker(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)).unwrap() {
+    while let Some(batch) = poll_worker(|cx| std::pin::pin!(walker.next_batch()).poll(cx)).unwrap() {
         assert!(!batch.is_empty(), "a live iterator must not yield empty batches");
         assert!(batch.len() <= 128, "worker batch must respect the entry limit");
         batch_count += 1;
@@ -1880,7 +1880,7 @@ fn test_stream_handle_permit_lives_until_worker_cleanup_settles() {
         rejected.rejection(),
         qubit_local_files::operation::LocalSubmitRejection::CapacityExceeded
     );
-    poll_worker(|cx| Box::pin(reader.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(reader.close()).poll(cx)).unwrap();
     drop(reader);
     opening.wait_settlement().unwrap();
     let mut second = filesystem
@@ -1890,7 +1890,7 @@ fn test_stream_handle_permit_lives_until_worker_cleanup_settles() {
         OperationOutcome::Succeeded(reader) => reader,
         _ => panic!("second reader open failed"),
     };
-    poll_worker(|cx| Box::pin(reader.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(reader.close()).poll(cx)).unwrap();
     drop(reader);
     second.wait_settlement().unwrap();
 }
@@ -1922,7 +1922,7 @@ fn test_settle_rejects_and_latches_over_limit_read_completion() {
     assert!(poll(|cx| Pin::new(&mut reader).poll_read(cx, &mut output)).is_pending());
 
     worker.release();
-    let error = match poll(|cx| Box::pin(reader.settle()).as_mut().poll(cx)) {
+    let error = match poll(|cx| std::pin::pin!(reader.settle()).poll(cx)) {
         Poll::Ready(Err(error)) => error,
         other => panic!("expected over-limit read to fail during settle, got {other:?}"),
     };
@@ -2171,12 +2171,12 @@ fn test_close_is_independent_of_scope_settlement_and_is_repeatable() {
     let worker = Arc::new(FakeWorker::default());
     let mut writer = writer(&worker);
     assert!(matches!(
-        poll(|cx| Box::pin(writer.close()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(writer.close()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
     assert_eq!(worker.0.lock().unwrap().close_count, 1);
     assert!(matches!(
-        poll(|cx| Box::pin(writer.close()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(writer.close()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
     assert_eq!(worker.0.lock().unwrap().close_count, 1);
@@ -2203,7 +2203,7 @@ fn test_close_completes_while_operation_scope_is_still_open() {
     let resource = resource_rx.recv().unwrap();
     let mut writer = AsyncLocalFileWriter::new(resource).unwrap();
     assert!(matches!(
-        poll(|cx| Box::pin(writer.close()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(writer.close()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
     assert_eq!(worker.0.lock().unwrap().close_count, 1);
@@ -2234,7 +2234,7 @@ fn test_cancelled_close_can_be_observed_by_a_later_close_call() {
     drop(close);
     worker.release();
     assert!(matches!(
-        poll(|cx| Box::pin(writer.close()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(writer.close()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
     assert_eq!(worker.0.lock().unwrap().close_count, 1);
@@ -2268,7 +2268,7 @@ fn test_partial_write_failure_latches_actual_count_and_driver_panic_is_unconfirm
     assert_eq!(worker.writes(), b"ab");
     assert_eq!(worker.write_payloads(), [b"abcdef".to_vec(), b"cdef".to_vec()]);
 
-    let error = poll_worker(|cx| Box::pin(writer.commit()).as_mut().poll(cx))
+    let error = poll_worker(|cx| std::pin::pin!(writer.commit()).poll(cx))
         .expect_err("commit must surface the failed write during settlement");
     assert!(!error.retryable());
     assert_eq!(
@@ -2337,7 +2337,7 @@ fn test_walker_enforces_batch_limits_and_drop_confirms_worker_close() {
     let oversized = Some((0..129).map(|index| PathBuf::from(format!("entry-{index}"))).collect());
     let worker = Arc::new(FakeWalkWorker::with_batches([oversized]));
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(Arc::clone(&worker))).unwrap();
-    let error = match poll(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)) {
+    let error = match poll(|cx| std::pin::pin!(walker.next_batch()).poll(cx)) {
         Poll::Ready(Err(error)) => error,
         other => panic!("expected batch count limit failure, got {other:?}"),
     };
@@ -2354,7 +2354,7 @@ fn test_walker_enforces_batch_limits_and_drop_confirms_worker_close() {
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(Arc::clone(&worker))).unwrap();
     let observer = walker.close_observer();
     assert!(
-        matches!(poll(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)), Poll::Ready(Ok(Some(batch))) if batch == [PathBuf::from("entry")])
+        matches!(poll(|cx| std::pin::pin!(walker.next_batch()).poll(cx)), Poll::Ready(Ok(Some(batch))) if batch == [PathBuf::from("entry")])
     );
     let calls_before_drop = worker.0.lock().unwrap().calls;
     drop(walker);
@@ -2364,10 +2364,10 @@ fn test_walker_enforces_batch_limits_and_drop_confirms_worker_close() {
         calls_before_drop,
         "drop must stop subsequent batches"
     );
-    assert!(poll(|cx| Box::pin(observer.wait_closed()).as_mut().poll(cx)).is_pending());
+    assert!(poll(|cx| std::pin::pin!(observer.wait_closed()).poll(cx)).is_pending());
     worker.release_close();
     assert!(matches!(
-        poll(|cx| Box::pin(observer.wait_closed()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(observer.wait_closed()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
     assert!(worker.0.lock().unwrap().closed);
@@ -2375,7 +2375,7 @@ fn test_walker_enforces_batch_limits_and_drop_confirms_worker_close() {
     let long_name = PathBuf::from("x".repeat(256 * 1024 + 1));
     let worker = Arc::new(FakeWalkWorker::with_batches([Some(vec![long_name])]));
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(worker)).unwrap();
-    let error = match poll(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)) {
+    let error = match poll(|cx| std::pin::pin!(walker.next_batch()).poll(cx)) {
         Poll::Ready(Err(error)) => error,
         other => panic!("expected oversized single path to fail, got {other:?}"),
     };
@@ -2390,7 +2390,7 @@ fn test_walker_enforces_batch_limits_and_drop_confirms_worker_close() {
         .collect();
     let worker = Arc::new(FakeWalkWorker::with_batches([Some(oversized_batch)]));
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(Arc::clone(&worker))).unwrap();
-    let error = match poll(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)) {
+    let error = match poll(|cx| std::pin::pin!(walker.next_batch()).poll(cx)) {
         Poll::Ready(Err(error)) => error,
         other => panic!("expected oversized path batch to fail, got {other:?}"),
     };
@@ -2407,44 +2407,44 @@ fn test_walker_terminal_batch_and_close_observer_are_repeatable() {
     let worker = Arc::new(FakeWalkWorker::with_batches([None]));
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(Arc::clone(&worker))).unwrap();
     assert!(matches!(
-        poll(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(walker.next_batch()).poll(cx)),
         Poll::Ready(Ok(None))
     ));
     assert!(matches!(
-        poll(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(walker.next_batch()).poll(cx)),
         Poll::Ready(Ok(None))
     ));
     let observer = walker.close_observer();
     assert!(matches!(
-        poll(|cx| Box::pin(observer.wait_closed()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(observer.wait_closed()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
     assert!(matches!(
-        poll(|cx| Box::pin(walker.close()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(walker.close()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
     assert!(matches!(
-        poll(|cx| Box::pin(walker.close()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(walker.close()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
 
     let worker = Arc::new(FakeWalkWorker::with_batches([Some(vec![PathBuf::from("entry")])]));
     let mut walker = AsyncLocalDirectoryWalker::new(walk_resource(worker)).unwrap();
     assert!(matches!(
-        poll(|cx| Box::pin(walker.close()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(walker.close()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
     assert!(matches!(
-        poll(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(walker.next_batch()).poll(cx)),
         Poll::Ready(Ok(None))
     ));
     let observer = walker.close_observer();
     assert!(matches!(
-        poll(|cx| Box::pin(observer.wait_closed()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(observer.wait_closed()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
     assert!(matches!(
-        poll(|cx| Box::pin(walker.close()).as_mut().poll(cx)),
+        poll(|cx| std::pin::pin!(walker.close()).poll(cx)),
         Poll::Ready(Ok(()))
     ));
 }
@@ -2562,7 +2562,7 @@ fn test_settled_walker_can_reopen_immediately() {
         OperationOutcome::Succeeded(walker) => walker,
         _ => panic!("first walker should open"),
     };
-    while poll_worker(|cx| Box::pin(first.next_batch()).as_mut().poll(cx))
+    while poll_worker(|cx| std::pin::pin!(first.next_batch()).poll(cx))
         .unwrap()
         .is_some()
     {}
@@ -2671,7 +2671,7 @@ fn test_recursive_walkers_share_executor_handle_capacity() {
     drop(second_walker);
     second.wait_settlement().unwrap();
 
-    poll_worker(|cx| Box::pin(first_walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(first_walker.close()).poll(cx)).unwrap();
     drop(first_walker);
     first.wait_settlement().unwrap();
     let mut reopened = filesystem
@@ -2705,7 +2705,7 @@ fn test_recursive_walkers_share_executor_handle_capacity() {
         _ => panic!("single-reader reopen walker should open"),
     };
     let mut reached_leaf = false;
-    while let Some(batch) = poll_worker(|cx| Box::pin(reopen_walker.next_batch()).as_mut().poll(cx)).unwrap() {
+    while let Some(batch) = poll_worker(|cx| std::pin::pin!(reopen_walker.next_batch()).poll(cx)).unwrap() {
         reached_leaf |= batch.iter().any(|path| path.ends_with("nested/leaf"));
     }
     assert!(reached_leaf, "single-reader Reopen must reach nested entries");
@@ -2729,7 +2729,7 @@ fn test_recursive_walkers_share_executor_handle_capacity() {
     };
     let mut saw_limit = false;
     loop {
-        match poll_worker(|cx| Box::pin(fail_walker.next_batch()).as_mut().poll(cx)) {
+        match poll_worker(|cx| std::pin::pin!(fail_walker.next_batch()).poll(cx)) {
             Ok(Some(_)) => {}
             Ok(None) => break,
             Err(error) => {
@@ -2787,7 +2787,7 @@ fn test_failed_stream_opens_release_byte_reservations_before_outcome() {
         OperationOutcome::Succeeded(reader) => reader,
         _ => panic!("valid reader should open"),
     };
-    poll_worker(|cx| Box::pin(reader.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(reader.close()).poll(cx)).unwrap();
     drop(reader);
     reader_opening.wait_settlement().unwrap();
     assert!(matches!(
@@ -2818,7 +2818,7 @@ fn test_failed_stream_opens_release_byte_reservations_before_outcome() {
         OperationOutcome::Succeeded(writer) => writer,
         _ => panic!("valid writer should open"),
     };
-    poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap();
     drop(writer);
     writer_opening.wait_settlement().unwrap();
     assert!(matches!(
@@ -2847,7 +2847,7 @@ fn test_failed_stream_opens_release_byte_reservations_before_outcome() {
         OperationOutcome::Succeeded(walker) => walker,
         _ => panic!("valid walker should open"),
     };
-    poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(walker.close()).poll(cx)).unwrap();
     drop(walker);
     walker_opening.wait_settlement().unwrap();
     assert!(matches!(
@@ -2923,7 +2923,7 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
         OperationOutcome::Succeeded(walker) => walker,
         _ => panic!("512 KiB reader failure probe should open"),
     };
-    poll_worker(|cx| Box::pin(reader_probe_walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(reader_probe_walker.close()).poll(cx)).unwrap();
     drop(reader_probe_walker);
     reader_probe.wait_settlement().unwrap();
 
@@ -2948,7 +2948,7 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
         OperationOutcome::Succeeded(walker) => walker,
         _ => panic!("512 KiB reader probe should open"),
     };
-    poll_worker(|cx| Box::pin(reader_probe_walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(reader_probe_walker.close()).poll(cx)).unwrap();
     drop(reader_probe_walker);
     reader_probe.wait_settlement().unwrap();
     assert!(matches!(
@@ -2978,7 +2978,7 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
         OperationOutcome::Succeeded(walker) => walker,
         _ => panic!("512 KiB writer probe should open"),
     };
-    poll_worker(|cx| Box::pin(writer_probe_walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(writer_probe_walker.close()).poll(cx)).unwrap();
     drop(writer_probe_walker);
     writer_probe.wait_settlement().unwrap();
     assert!(matches!(
@@ -3007,7 +3007,7 @@ fn test_managed_stream_open_rejections_release_bytes_before_outcome() {
         OperationOutcome::Succeeded(walker) => walker,
         _ => panic!("walker probe should open"),
     };
-    poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(walker.close()).poll(cx)).unwrap();
     drop(walker);
     walker_probe.wait_settlement().unwrap();
     assert!(matches!(
@@ -3124,7 +3124,7 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
                 OperationOutcome::Succeeded(writer) => writer,
                 _ => panic!("capacity probe writer should open after settlement"),
             };
-            poll_worker(|cx| Box::pin(writer.close()).as_mut().poll(cx)).unwrap();
+            poll_worker(|cx| std::pin::pin!(writer.close()).poll(cx)).unwrap();
             drop(writer);
             probe_open.wait_settlement().unwrap();
         }
@@ -3386,13 +3386,13 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
     };
     let observer = walker.close_observer();
     let fault = install_test_fault_shared_for_path("walker-cleanup-panic", directory.path()).unwrap();
-    let close_error = poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap_err();
+    let close_error = poll_worker(|cx| std::pin::pin!(walker.close()).poll(cx)).unwrap_err();
     assert!(
         close_error
             .to_string()
             .contains("Unconfirmed: local walker cleanup task panicked")
     );
-    let observer_error = poll_worker(|cx| Box::pin(observer.wait_closed()).as_mut().poll(cx)).unwrap_err();
+    let observer_error = poll_worker(|cx| std::pin::pin!(observer.wait_closed()).poll(cx)).unwrap_err();
     assert_eq!(close_error.to_string(), observer_error.to_string());
     drop(walker);
     drop(fault);
@@ -3443,7 +3443,7 @@ fn test_walker_cleanup_recovery_retries_without_replacing_first_close_result() {
         OperationOutcome::Succeeded(walker) => walker,
         _ => panic!("walker probe should open after recovery"),
     };
-    poll_worker(|cx| Box::pin(probe_walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(probe_walker.close()).poll(cx)).unwrap();
     drop(probe_walker);
     probe.wait_settlement().unwrap();
 }
@@ -3568,7 +3568,7 @@ fn test_stream_close_releases_buffer_budget_before_waking_close_waiter() {
         OperationOutcome::Succeeded(walker) => walker,
         _ => panic!("walker should open after the writer buffer budget is released"),
     };
-    poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(walker.close()).poll(cx)).unwrap();
     drop(walker);
     walker_opening.wait_settlement().unwrap();
     writer_opening.wait_settlement().unwrap();
@@ -3616,11 +3616,11 @@ fn test_settled_walker_reuses_full_byte_budget_after_all_close_paths() {
         match close_path {
             "explicit" => {
                 let observer = walker.close_observer();
-                poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap();
+                poll_worker(|cx| std::pin::pin!(walker.close()).poll(cx)).unwrap();
                 drop(observer);
             }
             "eof" => {
-                while poll_worker(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx))
+                while poll_worker(|cx| std::pin::pin!(walker.next_batch()).poll(cx))
                     .unwrap()
                     .is_some()
                 {}
@@ -3630,7 +3630,7 @@ fn test_settled_walker_reuses_full_byte_budget_after_all_close_paths() {
                 assert!(poll(|cx| pending.as_mut().poll(cx)).is_pending());
                 drop(pending);
                 let observer = walker.close_observer();
-                poll_worker(|cx| Box::pin(walker.close()).as_mut().poll(cx)).unwrap();
+                poll_worker(|cx| std::pin::pin!(walker.close()).poll(cx)).unwrap();
                 drop(observer);
             }
             _ => unreachable!(),
@@ -3650,7 +3650,7 @@ fn test_settled_walker_reuses_full_byte_budget_after_all_close_paths() {
             OperationOutcome::Succeeded(walker) => walker,
             _ => panic!("the walker should reopen after {close_path} cleanup"),
         };
-        poll_worker(|cx| Box::pin(reopened_walker.close()).as_mut().poll(cx)).unwrap();
+        poll_worker(|cx| std::pin::pin!(reopened_walker.close()).poll(cx)).unwrap();
         drop(reopened_walker);
         reopened.wait_settlement().unwrap();
     }
@@ -3702,7 +3702,7 @@ fn test_walker_reserves_batch_and_lookahead_from_shared_byte_pool() {
         "512 KiB shared pool must reserve the full batch-plus-lookahead budget once"
     );
 
-    poll_worker(|cx| Box::pin(first_walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(first_walker.close()).poll(cx)).unwrap();
     drop(first_walker);
     first.wait_settlement().unwrap();
     let mut second = filesystem
@@ -3717,7 +3717,7 @@ fn test_walker_reserves_batch_and_lookahead_from_shared_byte_pool() {
         OperationOutcome::Succeeded(walker) => walker,
         _ => panic!("second walker should open after quota is returned"),
     };
-    poll_worker(|cx| Box::pin(second_walker.close()).as_mut().poll(cx)).unwrap();
+    poll_worker(|cx| std::pin::pin!(second_walker.close()).poll(cx)).unwrap();
     drop(second_walker);
     second.wait_settlement().unwrap();
 }

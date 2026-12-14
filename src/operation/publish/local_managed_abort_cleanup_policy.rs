@@ -215,7 +215,7 @@ mod tests {
     fn block_on<F: Future>(future: F) -> F::Output {
         let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
         let mut context = Context::from_waker(&waker);
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         loop {
             match future.as_mut().poll(&mut context) {
                 Poll::Ready(output) => return output,
@@ -529,7 +529,7 @@ mod tests {
         });
         *resource.id.lock().expect("resource id lock") = Some(id);
 
-        let mut future = Box::pin(cleanup.cleanup(resource, cleanup_context()));
+        let mut future = std::pin::pin!(cleanup.cleanup(resource, cleanup_context()));
         entered_rx.recv().expect("worker starts the abort callback");
         let (woken_tx, woken_rx) = mpsc::channel();
         let panic_waker = Waker::from(Arc::new(PanicWake(woken_tx)));

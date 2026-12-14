@@ -1630,7 +1630,7 @@ mod tests {
         }
 
         fn bounded_poll<F: Future>(future: F) -> Option<F::Output> {
-            let mut future = Box::pin(future);
+            let mut future = std::pin::pin!(future);
             let mut context = Context::from_waker(Waker::noop());
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             loop {
@@ -1804,7 +1804,7 @@ mod tests {
         let second_waker = Waker::from(Arc::new(ChannelWake(second_wake_tx)));
         let mut first_context = Context::from_waker(&first_waker);
         let mut second_context = Context::from_waker(&second_waker);
-        let mut future = Box::pin(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(23)));
+        let mut future = std::pin::pin!(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(23)));
 
         assert!(matches!(future.as_mut().poll(&mut first_context), Poll::Pending));
         assert!(matches!(future.as_mut().poll(&mut second_context), Poll::Pending));
@@ -1928,7 +1928,7 @@ mod tests {
         let (worker_wake_tx, worker_wake_rx) = mpsc::channel();
         let first_waker = Waker::from(Arc::new(ChannelWake(worker_wake_tx)));
         let mut first_context = Context::from_waker(&first_waker);
-        let mut future = Box::pin(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(37)));
+        let mut future = std::pin::pin!(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(37)));
         assert!(matches!(future.as_mut().poll(&mut first_context), Poll::Pending));
 
         let probe = CloneRaceProbe {
@@ -2067,7 +2067,7 @@ mod tests {
         let second_waker = make_waker(wake_tx, Arc::clone(&drops));
         let mut first_context = Context::from_waker(&first_waker);
         let mut second_context = Context::from_waker(&second_waker);
-        let mut future = Box::pin(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(31)));
+        let mut future = std::pin::pin!(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(31)));
 
         assert!(matches!(future.as_mut().poll(&mut first_context), Poll::Pending));
         assert!(matches!(future.as_mut().poll(&mut second_context), Poll::Pending));
@@ -2100,7 +2100,7 @@ mod tests {
         let (error_wake_tx, error_wake_rx) = mpsc::channel();
         let error_waker = make_waker(error_wake_tx, Arc::clone(&drops));
         let mut error_context = Context::from_waker(&error_waker);
-        let mut error_future = Box::pin(super::run_on_worker(&executor, || {
+        let mut error_future = std::pin::pin!(super::run_on_worker(&executor, || {
             Err::<(), _>(crate::LocalFileError::new(
                 crate::LocalFileErrorKind::Io,
                 crate::LocalFileOperation::Configure,

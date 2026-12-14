@@ -434,7 +434,7 @@ fn validate_linux_acl(bytes: &[u8], max_entries: Option<usize>) -> io::Result<()
     let mut other = 0;
     let mut mask = 0;
     let mut named_entries = 0;
-    for entry in bytes[4..].chunks_exact(LINUX_ACL_ENTRY_SIZE) {
+    for entry in bytes[4..].as_chunks::<LINUX_ACL_ENTRY_SIZE>().0 {
         let tag = u16::from_le_bytes(entry[0..2].try_into().map_err(|_| invalid_acl())?);
         let perm = u16::from_le_bytes(entry[2..4].try_into().map_err(|_| invalid_acl())?);
         let id = u32::from_le_bytes(entry[4..8].try_into().map_err(|_| invalid_acl())?);

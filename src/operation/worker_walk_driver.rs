@@ -918,7 +918,7 @@ mod tests {
         max_entries: usize,
         max_bytes: usize,
     ) -> Option<io::Result<Option<Vec<PathBuf>>>> {
-        let mut future = Box::pin(poll_batch(driver, request_id, max_entries, max_bytes));
+        let mut future = std::pin::pin!(poll_batch(driver, request_id, max_entries, max_bytes));
         let mut context = Context::from_waker(Waker::noop());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {

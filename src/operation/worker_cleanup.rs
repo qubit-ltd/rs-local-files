@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(drops.load_seq_cst(), 1);
 
         let (resource, requests, drops) = resource(Poll::Ready(Ok(())), None);
-        let mut cleanup = Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
+        let mut cleanup = std::pin::pin!(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
         assert!(matches!(
             cleanup.as_mut().poll(&mut cx),
             Poll::Ready(qubit_operation::CleanupOutcome::Released)
@@ -208,7 +208,7 @@ mod tests {
         );
         #[cfg(panic = "unwind")]
         crate::operation::poison_test_mutex(&resource.resource_id);
-        let mut cleanup = Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
+        let mut cleanup = std::pin::pin!(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
         let mut cx = Context::from_waker(Waker::noop());
         let outcome = cleanup.as_mut().poll(&mut cx);
 
