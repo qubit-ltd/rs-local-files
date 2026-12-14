@@ -554,8 +554,8 @@ impl LocalStagedDirectory {
                 State::Preserved,
             ));
         }
-        // Any nested-directory match implies a nonempty tree, already rejected above
-        // when traversal is restricted.
+        // Any nested-directory match implies a nonempty tree, already rejected
+        // above when traversal is restricted.
         if entries.len() > maximum_entries {
             return Err(super::super::tree_recovery::LocalTreeAccessError::new(
                 resource_limit(),
@@ -2302,7 +2302,8 @@ mod owner_policy_checkpoint_tests {
             fs::rename(&root, scratch.path().join("original-stage")).expect("retain original root");
             fs::create_dir(&root).expect("replace root binding");
             // The retained authority still resolves the original file. Only the
-            // root's parent binding changed before the root mutation checkpoint.
+            // root's parent binding changed before the root mutation
+            // checkpoint.
             fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).expect("replacement mode");
             let error = stage
                 .apply_owner_policy_mutations(&policy, &retained)
@@ -2655,8 +2656,8 @@ mod owner_policy_checkpoint_tests {
                 rlim_cur: original.rlim_cur.min(128),
                 rlim_max: original.rlim_max,
             };
-            // SAFETY: Only this isolated child's soft limit changes; the hard limit is
-            // preserved.
+            // SAFETY: Only this isolated child's soft limit changes; the hard
+            // limit is preserved.
             assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &reduced) }, 0);
             let mut budget = Self {
                 original,
@@ -2685,8 +2686,8 @@ mod owner_policy_checkpoint_tests {
 
     impl Drop for OwnerPolicyFdBudget {
         fn drop(&mut self) {
-            // SAFETY: Restore this child's original soft limit without changing its hard
-            // limit.
+            // SAFETY: Restore this child's original soft limit without changing
+            // its hard limit.
             assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &self.original) }, 0);
         }
     }

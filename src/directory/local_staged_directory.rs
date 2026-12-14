@@ -258,7 +258,8 @@ impl Drop for LocalStagedDirectory {
     /// Closes the stage handle before triggering the owner's final cleanup
     /// attempt.
     fn drop(&mut self) {
-        // Close the child authority before the owner attempts namespace cleanup.
+        // Close the child authority before the owner attempts namespace
+        // cleanup.
         drop(self.directory.take());
         drop(self.owner.take());
     }

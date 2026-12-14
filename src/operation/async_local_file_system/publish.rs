@@ -345,8 +345,9 @@ impl AsyncLocalFileSystem {
                     let _ = crate::local::test_fault_error();
                     panic!("injected panic after direct append");
                 }
-                // Cancellation is honored up to this gate. There is no stop check
-                // after entering commit: the native publication result is authoritative.
+                // Cancellation is honored up to this gate. There is no stop
+                // check after entering commit: the native publication result is
+                // authoritative.
                 #[cfg(feature = "test-support")]
                 crate::test_support::hit_test_gate_for_authority_path(
                     "lf7-writer-before-publish",
@@ -614,7 +615,8 @@ impl AsyncLocalFileSystem {
                     return OperationOutcome::Stopped(stop);
                 }
                 // Async publication requires direct children. Validate all
-                // paths before opening the destination parent or creating a stage.
+                // paths before opening the destination parent or creating a
+                // stage.
                 let invalid_path = request.files.iter().find(|file| {
                     crate::LocalRelativePath::new(file.path.as_path()).is_err() || file.path.components().count() != 1
                 });

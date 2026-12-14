@@ -991,8 +991,8 @@ mod tests {
         super::STREAM_WORKER_PANIC_PAYLOAD_DROPS.store_seq_cst(0);
         inner.panic_next_command.store_seq_cst(true);
 
-        // A separate worker can finish a command without consuming this worker's
-        // injection.
+        // A separate worker can finish a command without consuming this
+        // worker's injection.
         let unrelated = std::sync::Arc::new(WorkerStreamInner {
             executor: executor.clone(),
             native: Mutex::new(None),

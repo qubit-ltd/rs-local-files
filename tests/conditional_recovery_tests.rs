@@ -33,8 +33,8 @@ fn windows_file_identity(path: &std::path::Path) -> (u32, u64) {
 
     let file = File::open(path).expect("identity path should open");
     let mut information = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: `file` owns a live handle and `information` is the correctly sized
-    // output buffer.
+    // SAFETY: `file` owns a live handle and `information` is the correctly
+    // sized output buffer.
     let result = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) };
     assert_ne!(result, 0, "Windows should report the native file identity");
 

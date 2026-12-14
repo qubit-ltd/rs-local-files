@@ -384,7 +384,8 @@ fn test_native_append_commit_preserves_bytes_after_later_write_failure() {
     use qubit_operation::OperationManager;
     use qubit_operation::OperationOutcome;
 
-    // The worker consumes a process-wide fault. Isolate it from other stream tests.
+    // The worker consumes a process-wide fault. Isolate it from other stream
+    // tests.
     const CHILD: &str = "QUBIT_TEST_NATIVE_APPEND_FAILURE_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())

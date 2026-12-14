@@ -74,7 +74,8 @@ fn publish_cleanup_result(state: &CleanupState) {
 /// * `waker` — task notification handle obtained from the waiting future.
 fn safe_wake(waker: Waker) {
     if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker.wake())) {
-        // The shared bounded disposer contains a payload whose destructor panics.
+        // The shared bounded disposer contains a payload whose destructor
+        // panics.
         dispose_panic_payload(payload);
     }
 }

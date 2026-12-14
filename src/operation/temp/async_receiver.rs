@@ -210,7 +210,8 @@ mod tests {
         std::task::RawWakerVTable::new(publish_during_clone, |_| {}, |_| {}, drop_clone_publish_waker);
 
     unsafe fn clone_counted_waker(data: *const ()) -> std::task::RawWaker {
-        // SAFETY: the Arc allocation stays alive until all cloned raw wakers drop.
+        // SAFETY: the Arc allocation stays alive until all cloned raw wakers
+        // drop.
         let count = unsafe { Arc::<DropCount>::from_raw(data.cast()) };
         let cloned = Arc::clone(&count);
         std::mem::forget(count);

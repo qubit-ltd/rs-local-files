@@ -145,7 +145,8 @@ fn test_lf3_native_windows_optional_explicitly_unsupported_query_keeps_metadata(
             unsafe { SetLastError(ERROR_CODE.load_relaxed()) };
             0
         } else {
-            // SAFETY: forwards the live handle and output buffer from query_info.
+            // SAFETY: forwards the live handle and output buffer from
+            // query_info.
             unsafe { GetFileInformationByHandleEx(handle, class, output, size) }
         }
     }
@@ -197,7 +198,8 @@ fn test_windows_observation_does_not_require_file_standard_info() {
             unsafe { SetLastError(ERROR_ACCESS_DENIED) };
             0
         } else {
-            // SAFETY: forwards the live handle and output buffer from query_info.
+            // SAFETY: forwards the live handle and output buffer from
+            // query_info.
             unsafe { GetFileInformationByHandleEx(handle, class, output, size) }
         }
     }

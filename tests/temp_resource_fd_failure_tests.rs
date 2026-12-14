@@ -41,7 +41,8 @@ impl DescriptorBudget {
             rlim_cur: original.rlim_cur.min(128),
             rlim_max: original.rlim_max,
         };
-        // SAFETY: This runs only in an isolated child and preserves the hard limit.
+        // SAFETY: This runs only in an isolated child and preserves the hard
+        // limit.
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &reduced) }, 0);
         let mut budget = Self {
             original,
@@ -66,7 +67,8 @@ impl DescriptorBudget {
 
 impl Drop for DescriptorBudget {
     fn drop(&mut self) {
-        // SAFETY: Restores this child's original soft limit and unchanged hard limit.
+        // SAFETY: Restores this child's original soft limit and unchanged hard
+        // limit.
         assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &self.original) }, 0);
     }
 }

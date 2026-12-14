@@ -99,7 +99,8 @@ mod tests {
     }
 
     unsafe fn publish_abort_during_clone(data: *const ()) -> std::task::RawWaker {
-        // SAFETY: the probe remains alive through the poll and registered waker drop.
+        // SAFETY: the probe remains alive through the poll and registered waker
+        // drop.
         let probe = unsafe { &*(data.cast::<PublishOnCloneProbe>()) };
         *probe.state.result.lock().unwrap() = Some(CleanupOutcome::Released);
         std::task::RawWaker::new(data, &PUBLISH_ON_CLONE_VTABLE)
@@ -397,8 +398,8 @@ mod tests {
             locks_available: AtomicBool::new(false),
             panic_on_drop: true,
         };
-        // SAFETY: the raw waker's data points to a probe kept alive until the poll
-        // returns.
+        // SAFETY: the raw waker's data points to a probe kept alive until the
+        // poll returns.
         let waker = unsafe {
             Waker::from_raw(std::task::RawWaker::new(
                 &probe as *const _ as *const (),

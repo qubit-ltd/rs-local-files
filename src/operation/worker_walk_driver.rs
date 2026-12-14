@@ -763,7 +763,8 @@ mod tests {
     }
 
     unsafe fn batch_waker_clone(data: *const ()) -> RawWaker {
-        // SAFETY: each raw waker owns one Arc reference; this callback preserves it.
+        // SAFETY: each raw waker owns one Arc reference; this callback
+        // preserves it.
         let probe = std::mem::ManuallyDrop::new(unsafe { Arc::<BatchWakerProbe>::from_raw(data.cast()) });
         probe.clones.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
         record_batch_waker_callback(&probe);
@@ -797,7 +798,8 @@ mod tests {
     );
 
     fn batch_waker(probe: Arc<BatchWakerProbe>) -> Waker {
-        // SAFETY: the callback vtable maintains one Arc reference per raw waker.
+        // SAFETY: the callback vtable maintains one Arc reference per raw
+        // waker.
         unsafe { Waker::from_raw(RawWaker::new(Arc::into_raw(probe).cast(), &BATCH_WAKER_VTABLE)) }
     }
 
@@ -848,7 +850,8 @@ mod tests {
     );
 
     fn panic_drop_waker(probe: Arc<PanicDropWakerProbe>) -> Waker {
-        // SAFETY: the callback vtable maintains one Arc reference per raw waker.
+        // SAFETY: the callback vtable maintains one Arc reference per raw
+        // waker.
         unsafe { Waker::from_raw(RawWaker::new(Arc::into_raw(probe).cast(), &PANIC_DROP_WAKER_VTABLE)) }
     }
 
@@ -1332,7 +1335,8 @@ mod tests {
     );
 
     fn close_poll_callback_waker(probe: Arc<ClosePollCallbackProbe>) -> Waker {
-        // SAFETY: the callback vtable maintains one Arc reference per raw waker.
+        // SAFETY: the callback vtable maintains one Arc reference per raw
+        // waker.
         unsafe { Waker::from_raw(RawWaker::new(Arc::into_raw(probe).cast(), &CLOSE_POLL_CALLBACK_VTABLE)) }
     }
 

@@ -376,7 +376,8 @@ impl Output for ConditionalWriterBackend {
     /// `input` and that adding `index` and `count` does not overflow, as
     /// required by [`Output::write_unchecked`].
     unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
-        // SAFETY: delegated to the native backend with the caller-provided valid range.
+        // SAFETY: delegated to the native backend with the caller-provided
+        // valid range.
         self.checkpoint_before_write()?;
         match self {
             #[cfg(any(unix, windows))]

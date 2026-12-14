@@ -386,7 +386,8 @@ mod tests {
 
         // A failed abort keeps the managed owner available for a later recovery
         // attempt. The published failure guarantees the worker already returned
-        // its permit, so recovery can retry through the cleanup policy directly.
+        // its permit, so recovery can retry through the cleanup policy
+        // directly.
         let mut resource = resource;
         resource.abort = abort_ok;
         assert!(matches!(

@@ -163,8 +163,8 @@ mod unix {
         assert_eq!(65_534, metadata.uid());
         assert_eq!(0o700, metadata.mode() & 0o7777);
 
-        // Keep saved UID 0 so the isolated child can restore its original identity for
-        // cleanup.
+        // Keep saved UID 0 so the isolated child can restore its original
+        // identity for cleanup.
         assert_eq!(
             0,
             unsafe { setresuid(0, 65_534, 0) },

@@ -346,9 +346,9 @@ where
                 entries.extend(displaced_entries);
                 return Err((stage, error));
             }
-            // Recheck immediately before the reverse native operation. Identity alone
-            // misses in-place writes to the installed candidate after the earlier
-            // publication readback.
+            // Recheck immediately before the reverse native operation. Identity
+            // alone misses in-place writes to the installed candidate after the
+            // earlier publication readback.
             stage = LocalConditionalWriteStage::RollbackPrecheck;
             let candidate_still_installed = match backend.is_candidate(&installed) {
                 Ok(identity) => identity,

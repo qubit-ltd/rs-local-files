@@ -163,8 +163,8 @@ impl RootedResolutionCursor {
                 crate::observation::LocalObservationRequirement::Optional,
             )?;
             let mut standard = FILE_STANDARD_INFO::default();
-            // SAFETY: `file` owns a live reparse-point handle and `standard` is a correctly
-            // sized writable result buffer.
+            // SAFETY: `file` owns a live reparse-point handle and `standard` is
+            // a correctly sized writable result buffer.
             let result = unsafe {
                 GetFileInformationByHandleEx(
                     file.as_raw_handle(),

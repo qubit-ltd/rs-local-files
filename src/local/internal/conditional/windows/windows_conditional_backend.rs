@@ -306,8 +306,9 @@ impl WindowsConditionalBackend {
         let (installed_identity, identity_error) = self.observe_entry_identity(installed.as_ref());
         observation_error = observation_error.or(identity_error);
         // A failed reverse operation cannot undo the earlier publication fact.
-        // Only a verified restoration or the candidate's current target identity
-        // establishes a definite state; other observations remain indeterminate.
+        // Only a verified restoration or the candidate's current target
+        // identity establishes a definite state; other observations remain
+        // indeterminate.
         let publication = if installed_identity == Some(self.candidate_identity) {
             LocalConditionalPublicationState::Published
         } else if observation_error.is_none() && expected_restored.is_some() && installed_identity == expected_restored

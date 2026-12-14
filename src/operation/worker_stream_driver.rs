@@ -698,7 +698,8 @@ mod tests {
     }
 
     unsafe fn command_waker_clone(data: *const ()) -> RawWaker {
-        // SAFETY: each raw waker owns one Arc reference; this callback preserves it.
+        // SAFETY: each raw waker owns one Arc reference; this callback
+        // preserves it.
         let probe = std::mem::ManuallyDrop::new(unsafe { Arc::<CommandWakerProbe>::from_raw(data.cast()) });
         probe.clones.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
         record_command_waker_callback(&probe);
@@ -732,7 +733,8 @@ mod tests {
     );
 
     fn command_waker(probe: Arc<CommandWakerProbe>) -> Waker {
-        // SAFETY: the callback vtable maintains one Arc reference per raw waker.
+        // SAFETY: the callback vtable maintains one Arc reference per raw
+        // waker.
         unsafe { Waker::from_raw(RawWaker::new(Arc::into_raw(probe).cast(), &COMMAND_WAKER_VTABLE)) }
     }
 
@@ -1083,7 +1085,8 @@ mod tests {
         }
         unsafe fn wake_by_ref(_: *const ()) {}
         unsafe fn drop_waker(data: *const ()) {
-            // SAFETY: each raw waker owns one Arc reference; release it before panicking.
+            // SAFETY: each raw waker owns one Arc reference; release it before
+            // panicking.
             unsafe { drop(Arc::<PanicOnDrop>::from_raw(data.cast())) };
             panic!("waker destructor panic");
         }
@@ -1146,7 +1149,8 @@ mod tests {
         }
         unsafe fn wake_by_ref(_: *const ()) {}
         unsafe fn drop_waker(data: *const ()) {
-            // SAFETY: each raw waker owns one Arc reference; release it before panicking.
+            // SAFETY: each raw waker owns one Arc reference; release it before
+            // panicking.
             unsafe { drop(Arc::<PanicOnDrop>::from_raw(data.cast())) };
             panic!("waker destructor panic");
         }

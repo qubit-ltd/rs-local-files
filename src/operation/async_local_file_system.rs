@@ -621,8 +621,9 @@ impl AsyncLocalFileSystem {
                 }
                 #[cfg(feature = "test-support")]
                 if crate::local::test_support_enabled_for_path("async-open-writer-post-open-failure", &execution_path) {
-                    // The registered owner now holds the native writer, so dropping its reference
-                    // exercises the same terminal cleanup path as a late stop request.
+                    // The registered owner now holds the native writer, so
+                    // dropping its reference exercises the same terminal
+                    // cleanup path as a late stop request.
                     drop(resource);
                     let error = crate::LocalFileError::from_io(
                         crate::LocalFileOperation::OpenWriter,
@@ -1857,7 +1858,8 @@ mod tests {
         }
 
         unsafe fn clone_after_releasing_worker(data: *const ()) -> RawWaker {
-            // SAFETY: the probe outlives the future poll and all raw-waker callbacks.
+            // SAFETY: the probe outlives the future poll and all raw-waker
+            // callbacks.
             let probe = unsafe { &*(data.cast::<CloneRaceProbe>()) };
             probe
                 .release_worker
@@ -1883,7 +1885,8 @@ mod tests {
         unsafe fn no_op_raw_waker(_: *const ()) {}
 
         unsafe fn panic_on_cloned_waker_drop(data: *const ()) {
-            // SAFETY: the probe outlives the cloned waker dropped during this poll.
+            // SAFETY: the probe outlives the cloned waker dropped during this
+            // poll.
             let probe = unsafe { &*(data.cast::<CloneRaceProbe>()) };
             probe.panicking_clone_drops.seq_cst().fetch_add(1);
             std::panic::panic_any(PanicPayload(Arc::clone(&probe.panic_payload_drops)));
@@ -1934,8 +1937,8 @@ mod tests {
             panicking_clone_drops: Arc::new(AtomicUsize::new(0)),
             panic_payload_drops: Arc::new(AtomicUsize::new(0)),
         };
-        // SAFETY: the probe remains alive through the second poll and its cloned waker
-        // drop.
+        // SAFETY: the probe remains alive through the second poll and its
+        // cloned waker drop.
         let completion_race_waker = unsafe {
             Waker::from_raw(RawWaker::new(
                 (&probe as *const CloneRaceProbe).cast(),
@@ -1997,7 +2000,8 @@ mod tests {
             }
         }
         unsafe fn clone_waker(data: *const ()) -> RawWaker {
-            // SAFETY: every data pointer is a live Box<RawWake> owned by its RawWaker.
+            // SAFETY: every data pointer is a live Box<RawWake> owned by its
+            // RawWaker.
             let state = unsafe { &*(data.cast::<RawWake>()) };
             let clone = Box::new(RawWake {
                 sender: state.sender.clone(),
@@ -2007,18 +2011,21 @@ mod tests {
             RawWaker::new(Box::into_raw(clone).cast(), &RAW_WAKER_VTABLE)
         }
         unsafe fn wake(data: *const ()) {
-            // SAFETY: wake consumes the Box<RawWake> represented by this RawWaker.
+            // SAFETY: wake consumes the Box<RawWake> represented by this
+            // RawWaker.
             let state = unsafe { Box::from_raw(data.cast_mut().cast::<RawWake>()) };
             let _ = state.sender.send(());
             drop(state);
         }
         unsafe fn wake_by_ref(data: *const ()) {
-            // SAFETY: the borrowed RawWaker keeps its Box<RawWake> alive for this call.
+            // SAFETY: the borrowed RawWaker keeps its Box<RawWake> alive for
+            // this call.
             let state = unsafe { &*(data.cast::<RawWake>()) };
             let _ = state.sender.send(());
         }
         unsafe fn drop_waker(data: *const ()) {
-            // SAFETY: drop_waker consumes the Box<RawWake> represented by this RawWaker.
+            // SAFETY: drop_waker consumes the Box<RawWake> represented by this
+            // RawWaker.
             drop(unsafe { Box::from_raw(data.cast_mut().cast::<RawWake>()) });
         }
         static RAW_WAKER_VTABLE: RawWakerVTable = RawWakerVTable::new(clone_waker, wake, wake_by_ref, drop_waker);
@@ -2029,7 +2036,8 @@ mod tests {
                 drops,
                 panic_on_drop: false,
             });
-            // SAFETY: the vtable owns and releases exactly one Box<RawWake> per RawWaker.
+            // SAFETY: the vtable owns and releases exactly one Box<RawWake> per
+            // RawWaker.
             unsafe { Waker::from_raw(RawWaker::new(Box::into_raw(state).cast(), &RAW_WAKER_VTABLE)) }
         }
 

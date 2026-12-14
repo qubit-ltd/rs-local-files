@@ -259,8 +259,8 @@ fn test_symlink_expansion_accounts_for_retained_resolved_prefix() {
     fs::write(fixture.path().join("a/b/ccc"), b"payload").expect("target file should exist");
     symlink("b/ccc", fixture.path().join("a/l")).expect("relative link should exist");
     let unrestricted = Root::open(fixture.path()).expect("root authority should open");
-    // Each input and target fits separately, but the retained `a` makes resolution
-    // exceed either limit.
+    // Each input and target fits separately, but the retained `a` makes
+    // resolution exceed either limit.
     let cases = [
         (
             LocalResolutionLimits::new().with_max_actual_components(2),

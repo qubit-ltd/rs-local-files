@@ -325,7 +325,8 @@ fn bench_vectored_io(c: &mut Criterion) {
             group.throughput(criterion::Throughput::Bytes(byte_count));
             sample_vectored_allocations(&payload, count, size);
 
-            // Verify both reader interfaces and their exact ordered prefix before timing.
+            // Verify both reader interfaces and their exact ordered prefix
+            // before timing.
             let (mut inherent_reader, _reader_fixture) = vectored_reader_fixture(&payload, count);
             let (mut direct_reader, _direct_fixture) = vectored_reader_fixture(&payload, count);
             let inherent_read = vectored_read_once(&mut inherent_reader, &payload, count, size, false);

@@ -119,7 +119,8 @@ impl LocalDirectoryHandle {
                         source,
                     )
                 })?;
-                // SAFETY: `geteuid` is a side-effect-free process identity query.
+                // SAFETY: `geteuid` is a side-effect-free process identity
+                // query.
                 if metadata.mode() & 0o077 != 0 || metadata.uid() != unsafe { geteuid() } {
                     return Err(LocalFileError::new(
                         LocalFileErrorKind::RequirementNotMet,

@@ -806,7 +806,8 @@ pub(crate) fn apply_current_user_access(file: &File, directory: bool, read_only:
     check_failure!(AclApply);
     if read_only && !directory {
         check_failure!(ReadOnly);
-        // Attribute changes are performed through the retained handle, not a path.
+        // Attribute changes are performed through the retained handle, not a
+        // path.
         let mut information = unsafe { zeroed::<FILE_BASIC_INFO>() };
         if unsafe {
             GetFileInformationByHandleEx(

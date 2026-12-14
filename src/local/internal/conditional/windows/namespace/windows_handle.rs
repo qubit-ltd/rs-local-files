@@ -136,7 +136,8 @@ pub(super) fn open_host_file(path: &Path, access: u32) -> io::Result<File> {
         return Err(io::Error::new(ErrorKind::InvalidInput, "path contains an interior NUL"));
     }
     // SAFETY: `wide` is NUL terminated and remains live for the synchronous
-    // CreateFileW call. The returned handle is checked before ownership transfer.
+    // CreateFileW call. The returned handle is checked before ownership
+    // transfer.
     let handle = unsafe {
         CreateFileW(
             wide.as_ptr(),

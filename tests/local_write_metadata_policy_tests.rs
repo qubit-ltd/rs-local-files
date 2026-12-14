@@ -265,7 +265,8 @@ fn test_use_staging_does_not_require_old_read_access() {
         assert!(status.success(), "non-root permission child must pass");
         return;
     }
-    // SAFETY: geteuid takes no arguments and has no memory or ownership contract.
+    // SAFETY: geteuid takes no arguments and has no memory or ownership
+    // contract.
     assert_ne!(
         unsafe { libc::geteuid() },
         0,
