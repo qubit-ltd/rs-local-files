@@ -45,9 +45,9 @@ jobs:
             pkg install -y bash ca_root_nss git python311
             toolchain_dir=$(mktemp -d)
             trap 'rm -rf "$toolchain_dir"' EXIT
-            fetch -qo "$toolchain_dir/rust.tar.xz" https://static.rust-lang.org/dist/rust-1.94.0-x86_64-unknown-freebsd.tar.xz
+            fetch -qo "$toolchain_dir/rust.tar.xz" https://static.rust-lang.org/dist/rust-1.100.1-x86_64-unknown-freebsd.tar.xz
             tar -xf "$toolchain_dir/rust.tar.xz" -C "$toolchain_dir"
-            "$toolchain_dir/rust-1.94.0-x86_64-unknown-freebsd/install.sh" --prefix=/usr/local --without=rust-docs
+            "$toolchain_dir/rust-1.100.1-x86_64-unknown-freebsd/install.sh" --prefix=/usr/local --without=rust-docs
             pw useradd ci-runner -m -s /bin/sh
             mkdir -p /tmp/ci-home /tmp/ci-cargo /tmp/ci-target
             chown -R ci-runner:ci-runner /tmp/ci-home /tmp/ci-cargo /tmp/ci-target
@@ -115,7 +115,7 @@ jobs:
         run: ./update-infra.sh --check
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.94.0
+          toolchain: 1.100.1
           components: rust-src
       - uses: actions/setup-python@v6
         if: runner.os == 'Windows'
@@ -180,10 +180,10 @@ jobs:
         run: ./.infra/bin/ci-check.sh --only=clippy
       - name: Run documentation tests and README version check
         run: |
-          cargo +1.94.0 test --doc --verbose
+          cargo +1.100.1 test --doc --verbose
           ./.infra/bin/infra-tool.sh rs-infra-verify --project "$GITHUB_WORKSPACE" run --suite readme
       - name: Generate strict all-features documentation
-        run: RUSTDOCFLAGS="-D warnings -D missing-docs" cargo +1.94.0 doc --all-features --no-deps --verbose
+        run: RUSTDOCFLAGS="-D warnings -D missing-docs" cargo +1.100.1 doc --all-features --no-deps --verbose
 
   rust-ci:
     uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8
@@ -209,7 +209,7 @@ jobs:
         run: ./update-infra.sh --check
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.94.0
+          toolchain: 1.100.1
           components: rust-src
       - name: Prepare local path dependencies
         run: ./.infra/bin/prepare-local-path-dependencies.sh
@@ -290,7 +290,7 @@ jobs:
         run: ./update-infra.sh --check
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.94.0
+          toolchain: 1.100.1
           components: rust-src
       - name: Prepare local path dependencies
         run: ./.infra/bin/prepare-local-path-dependencies.sh
@@ -333,7 +333,7 @@ jobs:
         run: ./update-infra.sh --check
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.94.0
+          toolchain: 1.100.1
           components: llvm-tools-preview, rust-src
       - name: Prepare local path dependencies
         run: ./.infra/bin/prepare-local-path-dependencies.sh
@@ -345,7 +345,7 @@ jobs:
         run: ./.infra/bin/coverage.sh
       - name: Build project (release)
         if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}
-        run: cargo +1.94.0 build --release --verbose
+        run: cargo +1.100.1 build --release --verbose
       - name: Comment coverage on pull request
         if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/github-script@v7
@@ -402,7 +402,7 @@ jobs:
           path: .
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.94.0
+          toolchain: 1.100.1
           components: rust-src
       - name: Prepare local path dependencies
         run: ./.infra/bin/prepare-local-path-dependencies.sh

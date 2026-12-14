@@ -212,7 +212,7 @@ PYCODE
     echo 'UID-difference scenario completion marker was missing' >&2
     exit 1
   fi
-  rustup target add --toolchain 1.94 x86_64-unknown-freebsd armv7-linux-androideabi
-  cargo +1.94 check --locked --target x86_64-unknown-freebsd
-  cargo +1.94 check --locked --target armv7-linux-androideabi
+  rustup target add --toolchain 1.100.1 x86_64-unknown-freebsd armv7-linux-androideabi
+  cargo +1.100.1 check --locked --target x86_64-unknown-freebsd
+  cargo +1.100.1 check --locked --target armv7-linux-androideabi
 fi
