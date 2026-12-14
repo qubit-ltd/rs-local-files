@@ -54,6 +54,15 @@ pub(crate) fn copy_tree<B: CopyTreeBackend>(
     let mut frames = vec![root_frame];
     while !frames.is_empty() {
         let current = backend.frame_context(frames.last().expect("non-empty frame stack"));
+        #[cfg(feature = "test-support")]
+        if stats.files > 0 && stats.symlinks > 0 && crate::local::take_test_support("copy-tree-after-mixed-entry") {
+            return Err(backend.error(
+                LocalCopyDirStage::ReadSourceDirectory,
+                &current,
+                stats,
+                crate::local::test_fault_error(),
+            ));
+        }
         if let Err(source_error) = budget.check_deadline() {
             return Err(backend.error(LocalCopyDirStage::ReadSourceDirectory, &current, stats, source_error));
         }

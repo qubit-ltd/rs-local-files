@@ -266,7 +266,7 @@ pub(crate) fn hit_test_gate_for_authority(name: &str, authority: usize) {
 ///
 /// - `name`: Selector of the gate.
 /// - `path`: Operation path associated with the worker boundary.
-#[cfg(test)]
+#[cfg(feature = "test-support")]
 pub(crate) fn hit_test_gate_for_path(name: &str, path: &Path) {
     let state = gates()
         .lock()

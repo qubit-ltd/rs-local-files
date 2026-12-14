@@ -379,6 +379,8 @@ impl HostLocalFileSystem {
         crate::tests::rooted::support::resolution_observation_tests::reach_deadline_boundary(
             crate::tests::rooted::support::resolution_observation_tests::DeadlineBoundary::HostCopyParentPreparationComplete,
         );
+        #[cfg(feature = "test-support")]
+        crate::test_support::hit_test_gate_for_path("copy-host-after-parent-preparation", target);
         if let Err(error) = budget.check_deadline() {
             let failure = copy_failure_unchanged(copy_io_error(source, target, error));
             return Err(if parent_dirs_to_sync.is_empty() {

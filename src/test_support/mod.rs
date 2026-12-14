@@ -69,6 +69,8 @@ pub use test_gate::TestGateGuard;
 pub(crate) use test_gate::hit_test_gate_for_authority;
 #[cfg(feature = "test-support")]
 pub(crate) use test_gate::hit_test_gate_for_authority_path;
+#[cfg(feature = "test-support")]
+pub(crate) use test_gate::hit_test_gate_for_path;
 #[cfg(all(feature = "test-support", feature = "async"))]
 pub(crate) use test_gate::hit_test_gate_for_resource;
 #[cfg(feature = "test-support")]
