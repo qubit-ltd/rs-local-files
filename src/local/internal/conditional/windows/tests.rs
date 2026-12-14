@@ -539,8 +539,7 @@ fn test_conditional_windows_absent_race_never_overwrites_late_target() {
 #[test]
 fn test_conditional_windows_candidate_name_change_keeps_recovery_copy() {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
+    use qubit_atomic::atomic::primitive::AtomicBool;
 
     let directory = tempfile::tempdir().expect("fixture directory should be created");
     let target = directory.path().join("target");
@@ -558,7 +557,7 @@ fn test_conditional_windows_candidate_name_change_keeps_recovery_copy() {
             move || {
                 fs::remove_file(&replaced_candidate_path)?;
                 fs::write(&replaced_candidate_path, b"replacement entry")?;
-                replacement_completed_in_hook.store(true, Ordering::SeqCst);
+                replacement_completed_in_hook.store_seq_cst(true);
                 Ok(())
             },
         ),
@@ -573,7 +572,7 @@ fn test_conditional_windows_candidate_name_change_keeps_recovery_copy() {
     .expect_err("candidate identity change must stop publication");
 
     assert!(
-        replacement_completed.load(Ordering::SeqCst),
+        replacement_completed.load_seq_cst(),
         "candidate replacement hook must complete"
     );
     assert_eq!(failure.stage(), crate::error::LocalConditionalWriteStage::Publish);

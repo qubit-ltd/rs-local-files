@@ -7,8 +7,7 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -29,7 +28,7 @@ impl ReaderPathBinding for OverflowRecorder {
     }
 
     fn verify_until(&self, _: Option<Instant>) -> LocalResult<LocalSourceVerification> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.calls.seq_cst().fetch_add(1);
         Ok(LocalSourceVerification::Unchanged)
     }
 }
@@ -48,5 +47,5 @@ fn test_path_binding_deadline_overflow_rejects_verification_before_calling_bindi
         error.reason(),
         Some("path binding deadline exceeds the monotonic clock range")
     );
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(calls.load_seq_cst(), 0);
 }

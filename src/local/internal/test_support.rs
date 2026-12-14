@@ -13,11 +13,7 @@ use std::sync::Condvar;
 #[cfg(feature = "test-support")]
 use std::sync::Mutex;
 #[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicBool;
-#[cfg(feature = "test-support")]
-use std::sync::atomic::AtomicUsize;
-#[cfg(feature = "test-support")]
-use std::sync::atomic::Ordering;
+use qubit_atomic::atomic::primitive::{AtomicBool, AtomicUsize};
 
 #[cfg(feature = "test-support")]
 use super::active_fault::ActiveFault;
@@ -26,15 +22,15 @@ use super::test_fault_guard::TestFaultGuard;
 
 /// Whether the selected one-shot fault has already been consumed.
 #[cfg(feature = "test-support")]
-static ONE_SHOT_FAULT_TAKEN: AtomicBool = AtomicBool::new(false);
+static ONE_SHOT_FAULT_TAKEN: AtomicBool = AtomicBool::const_new(false);
 
 /// Number of times the selected occurrence-counted boundary was reached.
 #[cfg(feature = "test-support")]
-static NTH_FAULT_OCCURRENCES: AtomicUsize = AtomicUsize::new(0);
+static NTH_FAULT_OCCURRENCES: AtomicUsize = AtomicUsize::const_new(0);
 
 /// Number of matching calls configured for the active repeated selector.
 #[cfg(feature = "test-support")]
-static REPEATED_FAULT_COUNT: AtomicUsize = AtomicUsize::new(1);
+static REPEATED_FAULT_COUNT: AtomicUsize = AtomicUsize::const_new(1);
 
 /// Process-local selector and waiter notification shared by integration tests.
 #[cfg(feature = "test-support")]
@@ -196,9 +192,9 @@ fn install_test_fault_for_path(
         name: name.to_owned(),
         path,
     });
-    ONE_SHOT_FAULT_TAKEN.store(false, Ordering::Relaxed);
-    NTH_FAULT_OCCURRENCES.store(0, Ordering::Relaxed);
-    REPEATED_FAULT_COUNT.store(repeat_count, Ordering::Relaxed);
+    ONE_SHOT_FAULT_TAKEN.store_relaxed(false);
+    NTH_FAULT_OCCURRENCES.store_relaxed(0);
+    REPEATED_FAULT_COUNT.store_relaxed(repeat_count);
     Ok(TestFaultGuard { active: true })
 }
 
@@ -207,9 +203,9 @@ fn install_test_fault_for_path(
 pub(super) fn release_test_fault() {
     let mut active = ACTIVE_FAULT.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     active.take();
-    ONE_SHOT_FAULT_TAKEN.store(false, Ordering::Relaxed);
-    NTH_FAULT_OCCURRENCES.store(0, Ordering::Relaxed);
-    REPEATED_FAULT_COUNT.store(1, Ordering::Relaxed);
+    ONE_SHOT_FAULT_TAKEN.store_relaxed(false);
+    NTH_FAULT_OCCURRENCES.store_relaxed(0);
+    REPEATED_FAULT_COUNT.store_relaxed(1);
     ACTIVE_FAULT.1.notify_one();
 }
 
@@ -317,7 +313,7 @@ pub(crate) fn take(name: &str) -> bool {
 pub(crate) fn take_for_path(name: &str, path: &std::path::Path) -> bool {
     is_enabled_impl(name, Some(path))
         && ONE_SHOT_FAULT_TAKEN
-            .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+            .relaxed().compare_exchange(false, true)
             .is_ok()
 }
 
@@ -334,14 +330,14 @@ pub(crate) fn take_for_path(name: &str, path: &std::path::Path) -> bool {
 #[inline]
 pub(crate) fn take_repeated(name: &str) -> bool {
     is_enabled(name)
-        && NTH_FAULT_OCCURRENCES.fetch_add(1, Ordering::Relaxed) < REPEATED_FAULT_COUNT.load(Ordering::Relaxed)
+        && NTH_FAULT_OCCURRENCES.relaxed().fetch_add(1) < REPEATED_FAULT_COUNT.load_relaxed()
 }
 
 /// Returns how many matching fault boundaries have been reached in the active
 /// guard.
 #[cfg(all(feature = "test-support", test))]
 pub(crate) fn test_fault_occurrence_count() -> usize {
-    NTH_FAULT_OCCURRENCES.load(Ordering::Relaxed)
+    NTH_FAULT_OCCURRENCES.load_relaxed()
 }
 
 /// Returns whether this is the selected occurrence of one isolated fault.
@@ -417,7 +413,7 @@ fn is_enabled_impl(_name: &str, _path: Option<&std::path::Path>) -> bool {
 fn take_impl(name: &str) -> bool {
     is_enabled_impl(name, None)
         && ONE_SHOT_FAULT_TAKEN
-            .compare_exchange(false, true, Ordering::Relaxed, Ordering::Relaxed)
+            .relaxed().compare_exchange(false, true)
             .is_ok()
 }
 
@@ -434,7 +430,7 @@ fn take_impl(name: &str) -> bool {
 #[must_use]
 #[inline]
 fn take_on_nth_impl(name: &str, occurrence: usize) -> bool {
-    is_enabled_impl(name, None) && NTH_FAULT_OCCURRENCES.fetch_add(1, Ordering::Relaxed) + 1 == occurrence
+    is_enabled_impl(name, None) && NTH_FAULT_OCCURRENCES.relaxed().fetch_add(1) + 1 == occurrence
 }
 
 #[cfg(all(test, feature = "test-support"))]

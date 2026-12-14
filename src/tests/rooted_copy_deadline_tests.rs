@@ -15,6 +15,7 @@ use std::os::windows::fs::symlink_file;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
+use qubit_atomic::atomic::primitive::AtomicBool;
 use std::time::Instant;
 
 use crate::LocalCopyConflictPolicy;
@@ -186,12 +187,12 @@ fn test_rooted_copy_accepts_parent_created_after_preflight() {
     for allowance in 0..64 {
         let parent = PathBuf::from(format!("parent-{allowance}"));
         let native_parent = fixture.path().join(&parent);
-        let created_by_racer = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let created_by_racer = std::sync::Arc::new(AtomicBool::new(false));
         let callback_flag = std::sync::Arc::clone(&created_by_racer);
         let callback_parent = native_parent.clone();
         let _hook = observations::install_rooted_copy_parent_preflight_callback(move || {
             fs::create_dir(callback_parent).expect("concurrent parent creation should win the race");
-            callback_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            callback_flag.store_seq_cst(true);
         });
         let _clock = observations::DeadlineClockGuard::expire_after(allowance);
         let target = parent.join("target");
@@ -208,12 +209,12 @@ fn test_rooted_copy_accepts_parent_created_after_preflight() {
                 assert_eq!(7, outcome.stats().bytes());
                 assert_eq!(b"payload", fs::read(fixture.path().join(&target)).unwrap().as_slice());
                 completed = true;
-                race_observed |= created_by_racer.load(std::sync::atomic::Ordering::SeqCst);
+                race_observed |= created_by_racer.load_seq_cst();
                 break;
             }
             Err(failure) => {
                 assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
-                if created_by_racer.load(std::sync::atomic::Ordering::SeqCst) {
+                if created_by_racer.load_seq_cst() {
                     race_observed = true;
                     assert!(native_parent.is_dir());
                 }

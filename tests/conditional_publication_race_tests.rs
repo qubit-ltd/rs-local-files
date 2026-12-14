@@ -228,12 +228,12 @@ fn test_hooks_are_instance_local_and_shared_by_clones() {
     let directory = tempdir().unwrap();
     let first_path = directory.path().join("first");
     let second_path = directory.path().join("second");
-    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = std::sync::Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
     let observed = calls.clone();
     let configured = conditional::host().with_conditional_test_hooks(TestConditionalHooks::once(
         TestConditionalPoint::BeforePublish,
         move || {
-            observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            observed.seq_cst().fetch_add(1);
             Ok(())
         },
     ));
@@ -249,7 +249,7 @@ fn test_hooks_are_instance_local_and_shared_by_clones() {
         writer.write_fully(b"B").unwrap();
         let _outcome = writer.commit().unwrap();
     }
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(calls.load_seq_cst(), 1);
     assert_eq!(std::fs::read(first_path).unwrap(), b"B");
     assert_eq!(std::fs::read(second_path).unwrap(), b"B");
 }
@@ -258,12 +258,12 @@ fn test_hooks_are_instance_local_and_shared_by_clones() {
 fn test_another_instance_does_not_consume_configured_hook() {
     let directory = tempdir().unwrap();
     let target = directory.path().join("target");
-    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let calls = std::sync::Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
     let observed = calls.clone();
     let configured = conditional::host().with_conditional_test_hooks(TestConditionalHooks::once(
         TestConditionalPoint::BeforePublish,
         move || {
-            observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            observed.seq_cst().fetch_add(1);
             Ok(())
         },
     ));
@@ -277,7 +277,7 @@ fn test_another_instance_does_not_consume_configured_hook() {
         .unwrap();
     writer.write_fully(b"B").unwrap();
     let _outcome = writer.commit().unwrap();
-    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(calls.load_seq_cst(), 0);
     drop(configured);
 }
 
@@ -287,7 +287,7 @@ fn test_conditional_hooks_and_existing_test_faults_survive_core_reconfiguration(
     let existing = directory.path().join("existing");
     let target = directory.path().join("target");
     std::fs::write(&existing, b"A").unwrap();
-    let hook_ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hook_ran = std::sync::Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
     let observed = hook_ran.clone();
     let filesystem = conditional::host()
         .with_test_faults(Some(TestFaultPlan::fail_once(
@@ -297,7 +297,7 @@ fn test_conditional_hooks_and_existing_test_faults_survive_core_reconfiguration(
         .with_conditional_test_hooks(TestConditionalHooks::once(
             TestConditionalPoint::BeforePublish,
             move || {
-                observed.store(true, std::sync::atomic::Ordering::SeqCst);
+                observed.store_seq_cst(true);
                 Ok(())
             },
         ));
@@ -314,5 +314,5 @@ fn test_conditional_hooks_and_existing_test_faults_survive_core_reconfiguration(
         .unwrap();
     writer.write_fully(b"B").unwrap();
     let _outcome = writer.commit().unwrap();
-    assert!(hook_ran.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(hook_ran.load_seq_cst());
 }
