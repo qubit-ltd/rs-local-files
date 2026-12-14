@@ -806,7 +806,8 @@ mod native_write_failure_tests {
             .expect("existing owner directory");
         let path = stage.directory().diagnostic_path().join("nested");
         let before = std::fs::metadata(&path).expect("existing metadata");
-        // The second authority clone opens the already-existing child directory.
+        // The second authority clone opens the already-existing child
+        // directory.
         let guard = NativeIoFaultGuard::fail_on(NativeIoPoint::CloneAuthority, 2);
         let error = stage
             .ensure_owner_parent_directories(Path::new("nested"))

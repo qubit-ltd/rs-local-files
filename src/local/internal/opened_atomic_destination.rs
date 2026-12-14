@@ -502,12 +502,14 @@ mod tests {
                     rooted_destination_identity_matches(&parent, &name, &rooted).expect("unchanged rooted identity")
                 );
 
-                // Retain the original inode so the filesystem cannot recycle its identity.
+                // Retain the original inode so the filesystem cannot recycle
+                // its identity.
                 let observed = fixture.path().join("observed");
                 fs::rename(&path, &observed).expect("replace after identity observation");
                 match replacement {
                     "file" => fs::write(&path, b"replacement").expect("different inode"),
-                    // A following lookup would see the original inode; no-follow must reject this link.
+                    // A following lookup would see the original inode;
+                    // no-follow must reject this link.
                     "symlink" => symlink("observed", &path).expect("link to original inode"),
                     _ => fs::create_dir(&path).expect("directory replacement"),
                 }

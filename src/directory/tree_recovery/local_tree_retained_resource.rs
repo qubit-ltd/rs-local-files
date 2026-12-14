@@ -736,7 +736,8 @@ impl Drop for LocalTreeRetainedResource {
     /// observe or retry failures should call
     /// [`LocalTreeRetainedResource::cleanup`].
     fn drop(&mut self) {
-        // Drop cannot report cleanup errors; explicit cleanup preserves them for retry.
+        // Drop cannot report cleanup errors; explicit cleanup preserves them
+        // for retry.
         if self.cleanup_armed {
             let _ = self.cleanup_inner();
         }

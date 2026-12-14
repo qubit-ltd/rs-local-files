@@ -11,7 +11,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 #[cfg(test)]
-static ASYNC_NATIVE_STAGE_OBSERVATION_FAULT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ASYNC_NATIVE_STAGE_OBSERVATION_FAULT: qubit_atomic::atomic::primitive::AtomicBool =
+    qubit_atomic::atomic::primitive::AtomicBool::const_new(false);
 use std::sync::MutexGuard;
 
 use qubit_io::Output;
@@ -344,8 +345,9 @@ impl AsyncLocalFileSystem {
                     let _ = crate::local::test_fault_error();
                     panic!("injected panic after direct append");
                 }
-                // Cancellation is honored up to this gate. There is no stop check
-                // after entering commit: the native publication result is authoritative.
+                // Cancellation is honored up to this gate. There is no stop
+                // check after entering commit: the native publication result is
+                // authoritative.
                 #[cfg(feature = "test-support")]
                 crate::test_support::hit_test_gate_for_authority_path(
                     "lf7-writer-before-publish",
@@ -613,7 +615,8 @@ impl AsyncLocalFileSystem {
                     return OperationOutcome::Stopped(stop);
                 }
                 // Async publication requires direct children. Validate all
-                // paths before opening the destination parent or creating a stage.
+                // paths before opening the destination parent or creating a
+                // stage.
                 let invalid_path = request.files.iter().find(|file| {
                     crate::LocalRelativePath::new(file.path.as_path()).is_err() || file.path.components().count() != 1
                 });
@@ -707,7 +710,7 @@ impl AsyncLocalFileSystem {
                     let mut input = file.bytes.as_slice();
                     #[cfg(test)]
                     let _native_observation_fault = if request.name == "native-observation-failure"
-                        && ASYNC_NATIVE_STAGE_OBSERVATION_FAULT.swap(false, std::sync::atomic::Ordering::SeqCst)
+                        && ASYNC_NATIVE_STAGE_OBSERVATION_FAULT.seq_cst().fetch_clear()
                     {
                         Some(crate::tests::native_io_fault_tests::NativeIoFaultGuard::fail_on(
                             crate::tests::native_io_fault_tests::NativeIoPoint::Observation,
@@ -2044,7 +2047,7 @@ mod relative_host_publish_tests {
         let directory = tempfile::tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
-        ASYNC_NATIVE_STAGE_OBSERVATION_FAULT.store(true, std::sync::atomic::Ordering::SeqCst);
+        ASYNC_NATIVE_STAGE_OBSERVATION_FAULT.store_seq_cst(true);
         let (mut operation, observer) = filesystem
             .submit_staged_tree_publish(
                 &manager,

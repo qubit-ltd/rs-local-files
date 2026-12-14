@@ -224,8 +224,9 @@ fn query_security_descriptor(
         max_bytes,
         acl_budget,
         |information, output, capacity, needed| {
-            // SAFETY: the caller supplies either a null pointer with zero capacity
-            // for the probe or a writable allocation of exactly this capacity.
+            // SAFETY: the caller supplies either a null pointer with zero
+            // capacity for the probe or a writable allocation of exactly this
+            // capacity.
             unsafe { NtQuerySecurityObject(handle, information, output, capacity, needed) }
         },
     )
@@ -318,9 +319,9 @@ fn query_security_descriptor_with(
 fn current_user_sid() -> LocalResult<String> {
     let mut token = ptr::null_mut();
     // Prefer the impersonation token when this thread has one, so the observed
-    // principal matches the effective caller. Fall back only for ERROR_NO_TOKEN.
-    // SAFETY: the pseudo thread handle is valid for this thread; `token` points
-    // to writable storage for a returned token handle.
+    // principal matches the effective caller. Fall back only for
+    // ERROR_NO_TOKEN. SAFETY: the pseudo thread handle is valid for this
+    // thread; `token` points to writable storage for a returned token handle.
     if unsafe { OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, 1, &mut token) } == 0 {
         let error = io::Error::last_os_error();
         if error.raw_os_error() != Some(ERROR_NO_TOKEN as i32) {

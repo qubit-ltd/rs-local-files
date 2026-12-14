@@ -161,14 +161,13 @@ fn publish_abort_result<W: Send + 'static>(state: &LocalAbortCleanupState<W>) {
 mod tests {
     use std::future::Future;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::AsyncCleanup;
     use qubit_operation::CleanupContext;
     use qubit_operation::CleanupOutcome;
@@ -216,7 +215,7 @@ mod tests {
     fn block_on<F: Future>(future: F) -> F::Output {
         let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
         let mut context = Context::from_waker(&waker);
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         loop {
             match future.as_mut().poll(&mut context) {
                 Poll::Ready(output) => return output,
@@ -264,19 +263,19 @@ mod tests {
         panic!("abort callback panic")
     }
 
-    static PANIC_PAYLOAD_DROPS: AtomicUsize = AtomicUsize::new(0);
+    static PANIC_PAYLOAD_DROPS: AtomicUsize = AtomicUsize::const_new(0);
 
     struct SecondaryAbortPanicPayload;
     impl Drop for SecondaryAbortPanicPayload {
         fn drop(&mut self) {
-            PANIC_PAYLOAD_DROPS.fetch_add(1, Ordering::SeqCst);
+            PANIC_PAYLOAD_DROPS.seq_cst().fetch_add(1);
         }
     }
 
     struct AbortPanicPayload;
     impl Drop for AbortPanicPayload {
         fn drop(&mut self) {
-            PANIC_PAYLOAD_DROPS.fetch_add(1, Ordering::SeqCst);
+            PANIC_PAYLOAD_DROPS.seq_cst().fetch_add(1);
             std::panic::panic_any(SecondaryAbortPanicPayload);
         }
     }
@@ -387,7 +386,8 @@ mod tests {
 
         // A failed abort keeps the managed owner available for a later recovery
         // attempt. The published failure guarantees the worker already returned
-        // its permit, so recovery can retry through the cleanup policy directly.
+        // its permit, so recovery can retry through the cleanup policy
+        // directly.
         let mut resource = resource;
         resource.abort = abort_ok;
         assert!(matches!(
@@ -418,7 +418,7 @@ mod tests {
     #[cfg(panic = "unwind")]
     #[test]
     fn test_abort_payload_destructor_panic_still_publishes_recoverable_writer() {
-        PANIC_PAYLOAD_DROPS.store(0, Ordering::SeqCst);
+        PANIC_PAYLOAD_DROPS.store_seq_cst(0);
         let (_manager, executor, id) = setup();
         let cleanup = Arc::new(LocalManagedAbortCleanup::<u8>::new(executor.cleanup_executor()));
         let resource = resource(&executor, id, abort_panics_with_panicking_payload);
@@ -433,7 +433,7 @@ mod tests {
             .expect("local file error source");
         assert_eq!(LocalFileErrorKind::Indeterminate, error.kind());
         assert_eq!(LocalFileOperation::Abort, error.operation());
-        assert_eq!(2, PANIC_PAYLOAD_DROPS.load(Ordering::SeqCst));
+        assert_eq!(2, PANIC_PAYLOAD_DROPS.load_seq_cst());
         assert_eq!(Some(9), *resource.native.lock().expect("original native writer"));
 
         resource.abort = abort_ok;
@@ -529,7 +529,7 @@ mod tests {
         });
         *resource.id.lock().expect("resource id lock") = Some(id);
 
-        let mut future = Box::pin(cleanup.cleanup(resource, cleanup_context()));
+        let mut future = std::pin::pin!(cleanup.cleanup(resource, cleanup_context()));
         entered_rx.recv().expect("worker starts the abort callback");
         let (woken_tx, woken_rx) = mpsc::channel();
         let panic_waker = Waker::from(Arc::new(PanicWake(woken_tx)));

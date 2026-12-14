@@ -325,8 +325,8 @@ impl Input for LocalObservedReader {
     /// The caller must guarantee that `index..index + count` is a valid range
     /// inside `output` and that the addition does not overflow.
     unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
-        // The Input caller guarantees this range; LocalFileReader applies the same
-        // contract.
+        // The Input caller guarantees this range; LocalFileReader applies the
+        // same contract.
         unsafe { Input::read_unchecked(&mut self.reader, output, index, count) }
     }
 }

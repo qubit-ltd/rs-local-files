@@ -80,13 +80,12 @@ mod tests {
     use std::future::Future;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::CleanupOutcome;
 
     use super::super::LocalAbortCleanupState;
@@ -100,7 +99,8 @@ mod tests {
     }
 
     unsafe fn publish_abort_during_clone(data: *const ()) -> std::task::RawWaker {
-        // SAFETY: the probe remains alive through the poll and registered waker drop.
+        // SAFETY: the probe remains alive through the poll and registered waker
+        // drop.
         let probe = unsafe { &*(data.cast::<PublishOnCloneProbe>()) };
         *probe.state.result.lock().unwrap() = Some(CleanupOutcome::Released);
         std::task::RawWaker::new(data, &PUBLISH_ON_CLONE_VTABLE)
@@ -109,12 +109,10 @@ mod tests {
     unsafe fn drop_publish_on_clone_waker(data: *const ()) {
         // SAFETY: the probe remains alive until after the poll returns.
         let probe = unsafe { &*(data.cast::<PublishOnCloneProbe>()) };
-        probe.drops.fetch_add(1, Ordering::SeqCst);
+        probe.drops.seq_cst().fetch_add(1);
         let result_available = probe.state.result.try_lock().is_ok();
         let waker_available = probe.state.waker.try_lock().is_ok();
-        probe
-            .locks_available
-            .store(result_available && waker_available, Ordering::SeqCst);
+        probe.locks_available.store_seq_cst(result_available && waker_available);
         if probe.panic_on_drop {
             panic!("injected abort waiter waker drop panic");
         }
@@ -214,7 +212,7 @@ mod tests {
         assert!(poisoner.join().is_err());
         #[cfg(panic = "unwind")]
         crate::operation::poison_test_mutex(&state.result);
-        let wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let waker = Waker::from(Arc::new(TestWake(Arc::clone(&wake_count))));
         let mut context = Context::from_waker(&waker);
 
@@ -225,26 +223,26 @@ mod tests {
         let registered_waker = state.waker.lock().unwrap_or_else(|error| error.into_inner());
         let registered_waker = registered_waker.as_ref().expect("pending poll registers a waker");
         registered_waker.wake_by_ref();
-        assert_eq!(1, wake_count.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(1, wake_count.load_seq_cst());
     }
 
-    struct TestWake(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    struct TestWake(std::sync::Arc<qubit_atomic::atomic::primitive::AtomicUsize>);
 
     impl std::task::Wake for TestWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
     #[test]
     fn test_abort_wait_replaces_waker_when_a_second_poll_is_pending() {
         let (mut wait, state) = wait::<u16>();
-        let first_wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let replacement_wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let first_wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
+        let replacement_wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let first_waker = Waker::from(Arc::new(TestWake(Arc::clone(&first_wake_count))));
         let mut first_context = Context::from_waker(&first_waker);
 
@@ -265,8 +263,8 @@ mod tests {
             .as_ref()
             .expect("second pending poll retains a waker")
             .wake_by_ref();
-        assert_eq!(0, first_wake_count.load(std::sync::atomic::Ordering::SeqCst));
-        assert_eq!(1, replacement_wake_count.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(0, first_wake_count.load_seq_cst());
+        assert_eq!(1, replacement_wake_count.load_seq_cst());
     }
 
     fn panic_on_clone(_: *const ()) -> std::task::RawWaker {
@@ -400,8 +398,8 @@ mod tests {
             locks_available: AtomicBool::new(false),
             panic_on_drop: true,
         };
-        // SAFETY: the raw waker's data points to a probe kept alive until the poll
-        // returns.
+        // SAFETY: the raw waker's data points to a probe kept alive until the
+        // poll returns.
         let waker = unsafe {
             Waker::from_raw(std::task::RawWaker::new(
                 &probe as *const _ as *const (),
@@ -414,8 +412,8 @@ mod tests {
             Future::poll(std::pin::Pin::new(&mut wait), &mut context),
             Poll::Ready(CleanupOutcome::Released)
         ));
-        assert_eq!(1, probe.drops.load(Ordering::SeqCst));
-        assert!(probe.locks_available.load(Ordering::SeqCst));
+        assert_eq!(1, probe.drops.load_seq_cst());
+        assert!(probe.locks_available.load_seq_cst());
         std::mem::forget(waker);
     }
 
@@ -448,8 +446,8 @@ mod tests {
             Future::poll(std::pin::Pin::new(&mut wait), &mut context),
             Poll::Ready(CleanupOutcome::Released)
         ));
-        assert_eq!(1, probe.drops.load(Ordering::SeqCst));
-        assert!(!probe.locks_available.load(Ordering::SeqCst));
+        assert_eq!(1, probe.drops.load_seq_cst());
+        assert!(!probe.locks_available.load_seq_cst());
         std::mem::forget(waker);
     }
 
@@ -457,7 +455,7 @@ mod tests {
     #[test]
     fn test_abort_wait_recovers_poisoned_waker_after_clone_panic_publishes_result() {
         let (mut wait, state) = wait::<u8>();
-        let wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let registered = Waker::from(Arc::new(TestWake(Arc::clone(&wake_count))));
         let mut registered_context = Context::from_waker(&registered);
 
@@ -478,6 +476,6 @@ mod tests {
             Poll::Ready(CleanupOutcome::Released)
         ));
         assert!(state.waker.lock().unwrap_or_else(|error| error.into_inner()).is_none());
-        assert_eq!(0, wake_count.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(0, wake_count.load_seq_cst());
     }
 }

@@ -8,11 +8,11 @@
 
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
 
 mod port;
 mod task;
@@ -480,11 +480,7 @@ where
     /// # Parameters
     /// - `id` — operation identifier assigned by the manager.
     fn bind(&self, id: OperationId) -> Result<(), qubit_operation::ExternalBindError> {
-        if self
-            .claimed
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
+        if self.claimed.compare_exchange(false, true).is_err() {
             return Err(qubit_operation::ExternalBindError::AlreadyBound);
         }
         let mut port = self.port.lock().unwrap_or_else(|e| e.into_inner());
@@ -496,7 +492,7 @@ where
     /// - `scope` — admitted operation scope used by the worker task.
     fn activate(self: Arc<Self>, scope: OperationScope) -> Result<(), ExecutionFailure> {
         let id = scope.id();
-        if self.activation_started.swap(true, Ordering::AcqRel) {
+        if self.activation_started.fetch_set() {
             return Err(ExecutionFailure {
                 operation_id: id,
                 summary: DiagnosticSummary::new("local job activation was already attempted"),
@@ -791,11 +787,10 @@ mod outcome_summary_tests {
 #[cfg(test)]
 mod waker_tests {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ExecutionPhase;
 
     use super::Port;
@@ -813,11 +808,11 @@ mod waker_tests {
 
     impl Wake for CountWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -866,7 +861,7 @@ mod waker_tests {
         assert!(port.wakers[1].is_some(), "registered waker remains in its slot");
         PreparedLocalJob::<(), (), ()>::discard_waker(old);
         drop(replacement);
-        assert_eq!(0, target.0.load(Ordering::SeqCst));
+        assert_eq!(0, target.0.load_seq_cst());
     }
 
     #[test]
@@ -881,8 +876,8 @@ mod waker_tests {
         assert!(port.wakers.iter().all(Option::is_none));
         PreparedLocalJob::<(), (), ()>::wake_all(wakers);
 
-        assert_eq!(first.0.load(Ordering::SeqCst), 1);
-        assert_eq!(second.0.load(Ordering::SeqCst), 1);
+        assert_eq!(first.0.load_seq_cst(), 1);
+        assert_eq!(second.0.load_seq_cst(), 1);
     }
 
     #[test]
@@ -893,7 +888,7 @@ mod waker_tests {
 
         PreparedLocalJob::<(), (), ()>::wake_all(wakers);
 
-        assert_eq!(1, target.0.load(Ordering::SeqCst));
+        assert_eq!(1, target.0.load_seq_cst());
     }
 
     #[test]
@@ -919,7 +914,7 @@ mod waker_tests {
 
         PreparedLocalJob::<(), (), ()>::wake_all(wakers);
 
-        assert_eq!(1, target.0.load(Ordering::SeqCst));
+        assert_eq!(1, target.0.load_seq_cst());
     }
 
     #[test]
@@ -945,7 +940,7 @@ mod waker_tests {
     fn test_owned_waker_wake_notifies_the_registered_target() {
         let notified = Arc::new(CountWake(AtomicUsize::new(0)));
         Waker::from(Arc::clone(&notified)).wake();
-        assert_eq!(notified.0.load(Ordering::SeqCst), 1);
+        assert_eq!(notified.0.load_seq_cst(), 1);
     }
 }
 
@@ -953,9 +948,8 @@ mod waker_tests {
 mod activation_state_tests {
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationControl;
     use qubit_operation::OperationManager;
@@ -1224,7 +1218,7 @@ mod activation_state_tests {
                     .queue
                     .push(
                         Box::new(move || {
-                            queued_work.fetch_add(1, Ordering::SeqCst);
+                            queued_work.seq_cst().fetch_add(1);
                         }),
                         false,
                         queue_limit,
@@ -1280,7 +1274,7 @@ mod activation_state_tests {
                 assert_eq!(0, executor_for_job.inner.waiter_slots.used());
                 assert_eq!(0, executor_for_job.inner.byte_slots.used());
                 assert_eq!(0, executor_for_job.inner.handle_slots.used());
-                assert_eq!(0, queued_work_for_job.load(Ordering::SeqCst));
+                assert_eq!(0, queued_work_for_job.load_seq_cst());
                 *observed_job.lock().unwrap_or_else(|error| error.into_inner()) = Some(job);
                 Ok::<_, ()>(())
             })
@@ -1296,14 +1290,10 @@ mod activation_state_tests {
             .send(())
             .expect("worker is still waiting");
         let drain_deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while queued_work.load(Ordering::SeqCst) < queue_limit && std::time::Instant::now() < drain_deadline {
+        while queued_work.load_seq_cst() < queue_limit && std::time::Instant::now() < drain_deadline {
             std::thread::yield_now();
         }
-        assert_eq!(
-            queue_limit,
-            queued_work.load(Ordering::SeqCst),
-            "accepted queue entries drain"
-        );
+        assert_eq!(queue_limit, queued_work.load_seq_cst(), "accepted queue entries drain");
         let job = observed
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -1485,9 +1475,7 @@ mod tests {
     #[derive(Debug, PartialEq)]
     struct AlternateError(u8);
 
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
-
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationControl;
     use qubit_operation::OperationManager;
@@ -1757,7 +1745,7 @@ mod tests {
             }
 
             fn wake_by_ref(self: &std::sync::Arc<Self>) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
             }
         }
 
@@ -1785,7 +1773,7 @@ mod tests {
 
         OperationControl::request_stop(&*prepared, qubit_operation::StopReason::UserCancelled);
 
-        assert_eq!(1, counter.0.load(Ordering::SeqCst));
+        assert_eq!(1, counter.0.load_seq_cst());
         let stopped = OperationControl::snapshot(&*prepared);
         assert_eq!(
             Some(qubit_operation::StopReason::UserCancelled),
@@ -1800,13 +1788,12 @@ mod tests {
 mod prepared_job_ownership_tests {
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationControl;
     use qubit_operation::OperationManager;
@@ -1826,7 +1813,7 @@ mod prepared_job_ownership_tests {
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -1945,7 +1932,7 @@ mod prepared_job_ownership_tests {
 
         OperationControl::request_stop(&*job, qubit_operation::StopReason::UserCancelled);
 
-        assert_eq!(1, wake_count.0.load(Ordering::SeqCst));
+        assert_eq!(1, wake_count.0.load_seq_cst());
         assert_eq!(
             Some(qubit_operation::StopReason::UserCancelled),
             job.port.lock().unwrap_or_else(|error| error.into_inner()).stop
@@ -1958,7 +1945,7 @@ mod prepared_job_ownership_tests {
 
         let manager = OperationManager::new(ManagerOptions::default()).expect("manager");
         let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).expect("executor");
-        let task_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let task_ran = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
         let observed = Arc::new(Mutex::new(None));
         let observed_job = Arc::clone(&observed);
         let task_ran_by_job = Arc::clone(&task_ran);
@@ -1976,7 +1963,7 @@ mod prepared_job_ownership_tests {
                     executor_for_job.reserve_handle().expect("handle permit"),
                     LocalFactObserver::new(),
                     move |_| {
-                        task_ran.store(true, Ordering::SeqCst);
+                        task_ran.store_seq_cst(true);
                         OperationOutcome::<(), ()>::Succeeded(())
                     },
                 );
@@ -2008,7 +1995,7 @@ mod prepared_job_ownership_tests {
             .wait()
             .expect("queued stopped job should settle during drain");
         assert_eq!(0, shutdown.snapshot.cleaning_resources);
-        assert!(!task_ran.load(Ordering::SeqCst));
+        assert!(!task_ran.load_seq_cst());
         let job = observed
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -2082,7 +2069,7 @@ mod prepared_job_ownership_tests {
                 .unwrap_or_else(|error| error.into_inner())
                 .is_none()
         );
-        assert!(wakes.iter().all(|wake| wake.0.load(Ordering::SeqCst) == 1));
+        assert!(wakes.iter().all(|wake| wake.0.load_seq_cst() == 1));
     }
 
     #[test]
@@ -2137,7 +2124,7 @@ mod prepared_job_ownership_tests {
 
         // All three control polls share one task waker, so wake_all
         // deduplicates it.
-        assert_eq!(1, wake.0.load(Ordering::SeqCst));
+        assert_eq!(1, wake.0.load_seq_cst());
         assert!(matches!(
             OperationControl::poll_outcome(&*job, &mut context),
             Poll::Pending

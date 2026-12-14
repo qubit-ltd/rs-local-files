@@ -277,16 +277,16 @@ impl LocalCopyFailure {
         let map_target = |path: &Path| map_backend_path(path, backend_target, request_target, rooted);
         self.details.request_source_path = Some(request_source.to_path_buf());
         self.details.request_target_path = Some(request_target.to_path_buf());
-        self.details.failed_source_path = self.details.failed_source_path.as_deref().map(&map_source);
-        self.details.failed_target_path = self.details.failed_target_path.as_deref().map(&map_target);
+        self.details.failed_source_path = self.details.failed_source_path.as_deref().map(map_source);
+        self.details.failed_target_path = self.details.failed_target_path.as_deref().map(map_target);
         let error_path = self.details.error.path().map(map_source);
-        let error_target = self.details.error.target().map(&map_target);
+        let error_target = self.details.error.target().map(map_target);
         self.details
             .error
             .replace_paths(error_path, error_target, current_directory.map(Path::to_path_buf));
         if let Some(cleanup) = self.details.cleanup_error.as_mut() {
-            let path = cleanup.path().map(&map_target);
-            let target = cleanup.target().map(&map_target);
+            let path = cleanup.path().map(map_target);
+            let target = cleanup.target().map(map_target);
             cleanup.replace_paths(path, target, current_directory.map(Path::to_path_buf));
         }
         self.details.staging_path = self.details.staging_path.as_deref().map(map_target);

@@ -244,8 +244,8 @@ impl RootedStagedFile {
             ));
         };
         let mut status = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // SAFETY: parent is a live directory descriptor, name is NUL terminated,
-        // and status points to writable storage for `fstatat`.
+        // SAFETY: parent is a live directory descriptor, name is NUL
+        // terminated, and status points to writable storage for `fstatat`.
         let observed = unsafe {
             libc::fstatat(
                 self.parent.as_raw_fd(),

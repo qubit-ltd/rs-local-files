@@ -204,7 +204,8 @@ pub(crate) mod lifecycle {
                 continue;
             }
             if opcode == 12 && remaining_entries >= 3 {
-                // Writer staging may temporarily own a sandbox and payload as well.
+                // Writer staging may temporarily own a sandbox and payload as
+                // well.
                 remaining_entries -= 3;
                 let target = parent.join("writer-payload");
                 let policy = if selector & 1 == 0 {
@@ -242,7 +243,8 @@ pub(crate) mod lifecycle {
             }
             if opcode == 0 {
                 if current.is_none() && remaining_entries >= 4 {
-                    // Reserve sandbox, resource, directory payload, and a keep target.
+                    // Reserve sandbox, resource, directory payload, and a keep
+                    // target.
                     remaining_entries -= 4;
                     expected_source = LocalTempSourceState::Owned;
                     source_replaced = false;
@@ -289,8 +291,8 @@ pub(crate) mod lifecycle {
                         .iter()
                         .any(|path: &PathBuf| path == &source_path || path.parent() == Some(source_path.as_path())) =>
                 {
-                    // Save the actual original first: replacing by unlink/create could reuse its
-                    // identity.
+                    // Save the actual original first: replacing by
+                    // unlink/create could reuse its identity.
                     fs::rename(&source_path, root.path().join(format!("saved-{index}")))
                         .expect("save original entity before external replacement");
                     let marker = if matches!(resource, Resource::Directory(_)) {
@@ -424,7 +426,8 @@ pub(crate) mod lifecycle {
                                         directory_snapshot.expect("owned directory has a publication snapshot"),
                                     ));
                                 }
-                                // A retained published guard may clean its sandbox, never its target.
+                                // A retained published guard may clean its
+                                // sandbox, never its target.
                                 let cleanup = retained.resource.cleanup();
                                 expected_source = if cleanup.is_ok() {
                                     LocalTempSourceState::Released

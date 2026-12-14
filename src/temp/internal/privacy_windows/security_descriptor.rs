@@ -121,8 +121,8 @@ impl SecurityDescriptor {
         {
             return Err(last_os_error());
         }
-        // NtCreateFile with this descriptor creates an explicit DACL without inheriting
-        // ACEs.
+        // NtCreateFile with this descriptor creates an explicit DACL without
+        // inheriting ACEs.
         descriptor.Control |= SE_DACL_PROTECTED;
         Ok(Self { descriptor, acl })
     }

@@ -12,6 +12,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
+
 use super::support::resolution_observation_tests;
 use crate::LocalFileOperation;
 use crate::LocalSymlinkPolicy;
@@ -24,7 +26,7 @@ use crate::rooted::Root;
 use crate::rooted_local_file_system::resolve_rooted_path;
 
 #[derive(Debug)]
-struct NoopPolicy(Arc<std::sync::atomic::AtomicUsize>);
+struct NoopPolicy(Arc<AtomicUsize>);
 
 impl LocalResolutionPolicy for NoopPolicy {
     #[inline]
@@ -34,7 +36,7 @@ impl LocalResolutionPolicy for NoopPolicy {
         _: LocalResolutionScope,
         _: LocalResolutionOrigin,
     ) -> crate::LocalResult<()> {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.0.relaxed().fetch_add(1);
         Ok(())
     }
 
@@ -106,7 +108,7 @@ fn test_complete_resolver_uses_linear_ordinary_path_work() {
 fn test_complete_resolver_keeps_restricted_ordinary_paths_on_linear_cursor() {
     let temporary = tempfile::tempdir().expect("fixture should exist");
     let unrestricted_root = Root::open(temporary.path()).expect("authority should open");
-    let policy_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let policy_calls = Arc::new(AtomicUsize::new(0));
     let contracts = [
         ResolutionContract::unrestricted().tightened(LocalResolutionLimits::new().with_max_actual_components(256)),
         ResolutionContract::unrestricted().with_policy(Arc::new(NoopPolicy(Arc::clone(&policy_calls)))),
@@ -143,7 +145,7 @@ fn test_complete_resolver_keeps_restricted_ordinary_paths_on_linear_cursor() {
             assert_eq!(0, fallback, "contracted ordinary paths must use the sequential cursor");
         }
     }
-    assert_eq!(8 + 32 + 64 + 3, policy_calls.load(std::sync::atomic::Ordering::Relaxed));
+    assert_eq!(8 + 32 + 64 + 3, policy_calls.load_relaxed());
 }
 
 #[test]
@@ -257,8 +259,8 @@ fn test_symlink_expansion_accounts_for_retained_resolved_prefix() {
     fs::write(fixture.path().join("a/b/ccc"), b"payload").expect("target file should exist");
     symlink("b/ccc", fixture.path().join("a/l")).expect("relative link should exist");
     let unrestricted = Root::open(fixture.path()).expect("root authority should open");
-    // Each input and target fits separately, but the retained `a` makes resolution
-    // exceed either limit.
+    // Each input and target fits separately, but the retained `a` makes
+    // resolution exceed either limit.
     let cases = [
         (
             LocalResolutionLimits::new().with_max_actual_components(2),

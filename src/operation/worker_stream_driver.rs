@@ -11,11 +11,11 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicU64;
 use qubit_operation::ResourceRef;
 
 use super::LocalNativeStream;
@@ -159,13 +159,13 @@ impl WorkerStreamDriver {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(Some(cleanup_permit)),
             _buffer_budget: buffer_budget,
             _handle_budget: Mutex::new(Some(handle_budget)),
             observer: options.observer,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             append_mode: options.append_mode,
             #[cfg(feature = "test-support")]
             authority_identity: options.authority_identity,
@@ -211,7 +211,7 @@ impl WorkerStreamDriver {
                 request: request.clone(),
                 write_offset,
             });
-            !self.0.active.swap(true, Ordering::AcqRel)
+            !self.0.active.fetch_set()
         };
         if should_start {
             let terminal = matches!(request.command, LocalStreamCommand::Close | LocalStreamCommand::Abort);
@@ -372,12 +372,7 @@ impl LocalStreamDriver for WorkerStreamDriver {
             super::super::LocalPublicationState::Published => crate::LocalWriteFailureState::Published,
             super::super::LocalPublicationState::Unknown => crate::LocalWriteFailureState::Indeterminate,
         };
-        Some((
-            state,
-            snapshot
-                .modified_bytes
-                .max(self.0.written_bytes.load(Ordering::Acquire)),
-        ))
+        Some((state, snapshot.modified_bytes.max(self.0.written_bytes.load())))
     }
 
     /// Enqueues a terminal abort command and retries queue admission briefly.
@@ -502,8 +497,13 @@ impl NativeStreamWriter for WorkerStreamDriver {
     ) -> Poll<io::Result<LocalStreamCompletion>> {
         let child_id = {
             let mut ids = self.0.native_write_ids.lock().unwrap_or_else(|e| e.into_inner());
-            *ids.entry((request.id, offset))
-                .or_insert_with(|| self.0.next_internal_request_id.fetch_add(1, Ordering::Relaxed).max(1))
+            *ids.entry((request.id, offset)).or_insert_with(|| {
+                self.0
+                    .next_internal_request_id
+                    .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+                    .fetch_add(1)
+                    .max(1)
+            })
         };
         let LocalStreamCommand::Write { bytes } = &request.command else {
             return Poll::Ready(Err(io::Error::new(
@@ -622,9 +622,6 @@ mod tests {
     use std::sync::Arc;
     use std::sync::Condvar;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
     use std::task::Context;
     use std::task::Poll;
@@ -632,6 +629,9 @@ mod tests {
     use std::task::RawWakerVTable;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicU64;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
 
@@ -685,16 +685,23 @@ mod tests {
     }
 
     fn record_command_waker_callback(probe: &CommandWakerProbe) {
-        probe.callbacks.fetch_add(1, Ordering::Relaxed);
+        probe
+            .callbacks
+            .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+            .fetch_add(1);
         if probe.inner.state.try_lock().is_err() || probe.inner.native_write_ids.try_lock().is_err() {
-            probe.locked_callbacks.fetch_add(1, Ordering::Relaxed);
+            probe
+                .locked_callbacks
+                .rmw(qubit_atomic::atomic::RmwOrder::Relaxed)
+                .fetch_add(1);
         }
     }
 
     unsafe fn command_waker_clone(data: *const ()) -> RawWaker {
-        // SAFETY: each raw waker owns one Arc reference; this callback preserves it.
+        // SAFETY: each raw waker owns one Arc reference; this callback
+        // preserves it.
         let probe = std::mem::ManuallyDrop::new(unsafe { Arc::<CommandWakerProbe>::from_raw(data.cast()) });
-        probe.clones.fetch_add(1, Ordering::Relaxed);
+        probe.clones.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
         record_command_waker_callback(&probe);
         RawWaker::new(Arc::into_raw(Arc::clone(&probe)).cast(), &COMMAND_WAKER_VTABLE)
     }
@@ -714,7 +721,7 @@ mod tests {
     unsafe fn command_waker_drop(data: *const ()) {
         // SAFETY: drop consumes the Arc reference owned by this raw waker.
         let probe = unsafe { Arc::<CommandWakerProbe>::from_raw(data.cast()) };
-        probe.drops.fetch_add(1, Ordering::Relaxed);
+        probe.drops.rmw(qubit_atomic::atomic::RmwOrder::Relaxed).fetch_add(1);
         record_command_waker_callback(&probe);
     }
 
@@ -726,7 +733,8 @@ mod tests {
     );
 
     fn command_waker(probe: Arc<CommandWakerProbe>) -> Waker {
-        // SAFETY: the callback vtable maintains one Arc reference per raw waker.
+        // SAFETY: the callback vtable maintains one Arc reference per raw
+        // waker.
         unsafe { Waker::from_raw(RawWaker::new(Arc::into_raw(probe).cast(), &COMMAND_WAKER_VTABLE)) }
     }
 
@@ -806,13 +814,13 @@ mod tests {
                 write_offset: 0,
             }])),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(true),
             cleanup_permit: Mutex::new(None),
             _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(handle_budget)),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -881,13 +889,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
             _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(Arc::new(executor.reserve_handle().unwrap()))),
             observer: Some(observer),
-            written_bytes: std::sync::atomic::AtomicU64::new(5),
+            written_bytes: AtomicU64::new(5),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: true,
@@ -913,13 +921,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(true),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
             _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -967,13 +975,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(true),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
             _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -996,9 +1004,9 @@ mod tests {
         let waker = command_waker(Arc::clone(&probe));
         let mut context = Context::from_waker(&waker);
         assert!(driver.poll_command(&mut context, &request).is_pending());
-        assert_eq!(probe.clones.load(Ordering::Relaxed), 1);
-        assert_eq!(old_probe.drops.load(Ordering::Relaxed), 1);
-        assert_eq!(0, old_probe.locked_callbacks.load(Ordering::Relaxed));
+        assert_eq!(probe.clones.load_relaxed(), 1);
+        assert_eq!(old_probe.drops.load_relaxed(), 1);
+        assert_eq!(0, old_probe.locked_callbacks.load_relaxed());
 
         let ready_probe = command_waker_probe(Arc::clone(&driver.0));
         driver.0.state.lock().unwrap().commands.insert(
@@ -1018,8 +1026,8 @@ mod tests {
             driver.poll_command(&mut hostile_context, &ready),
             Poll::Ready(Ok(_))
         ));
-        assert_eq!(ready_probe.drops.load(Ordering::Relaxed), 1);
-        assert_eq!(0, ready_probe.locked_callbacks.load(Ordering::Relaxed));
+        assert_eq!(ready_probe.drops.load_relaxed(), 1);
+        assert_eq!(0, ready_probe.locked_callbacks.load_relaxed());
 
         let write = LocalStreamRequest {
             id: 103,
@@ -1044,7 +1052,7 @@ mod tests {
             Poll::Ready(Ok(super::super::LocalStreamCompletion::Written(5)))
         ));
         assert!(!driver.0.native_write_ids.lock().unwrap().contains_key(&(write.id, 2)));
-        assert_eq!(0, probe.locked_callbacks.load(Ordering::Relaxed));
+        assert_eq!(0, probe.locked_callbacks.load_relaxed());
 
         let abandoned_commands = {
             let mut state = driver.0.state.lock().unwrap();
@@ -1077,7 +1085,8 @@ mod tests {
         }
         unsafe fn wake_by_ref(_: *const ()) {}
         unsafe fn drop_waker(data: *const ()) {
-            // SAFETY: each raw waker owns one Arc reference; release it before panicking.
+            // SAFETY: each raw waker owns one Arc reference; release it before
+            // panicking.
             unsafe { drop(Arc::<PanicOnDrop>::from_raw(data.cast())) };
             panic!("waker destructor panic");
         }
@@ -1105,13 +1114,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(None),
             _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(None),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -1140,7 +1149,8 @@ mod tests {
         }
         unsafe fn wake_by_ref(_: *const ()) {}
         unsafe fn drop_waker(data: *const ()) {
-            // SAFETY: each raw waker owns one Arc reference; release it before panicking.
+            // SAFETY: each raw waker owns one Arc reference; release it before
+            // panicking.
             unsafe { drop(Arc::<PanicOnDrop>::from_raw(data.cast())) };
             panic!("waker destructor panic");
         }
@@ -1164,13 +1174,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
             _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: true,
@@ -1268,13 +1278,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().unwrap())),
             _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -1365,13 +1375,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(Some(cleanup_permit)),
             _buffer_budget: buffer_budget,
             _handle_budget: Mutex::new(Some(handle_budget)),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -1390,12 +1400,12 @@ mod tests {
         assert!(driver.0.state.lock().unwrap().commands.is_empty());
         assert!(driver.0.queue.lock().unwrap().is_empty());
         assert!(
-            probe.callbacks.load(Ordering::Relaxed) >= 2,
+            probe.callbacks.load_relaxed() >= 2,
             "the rejected waiter callback is observed"
         );
-        assert_eq!(0, probe.locked_callbacks.load(Ordering::Relaxed));
+        assert_eq!(0, probe.locked_callbacks.load_relaxed());
         drop(waker);
-        assert_eq!(0, probe.locked_callbacks.load(Ordering::Relaxed));
+        assert_eq!(0, probe.locked_callbacks.load_relaxed());
         assert!(matches!(result, std::task::Poll::Ready(Err(ref error)) if error.kind() == io::ErrorKind::WouldBlock));
     }
 
@@ -1438,13 +1448,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(Some(cleanup_permit)),
             _buffer_budget: buffer_budget,
             _handle_budget: Mutex::new(Some(handle_budget)),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -1534,13 +1544,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(None),
             _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).unwrap())),
             _handle_budget: Mutex::new(Some(Arc::new(executor.reserve_handle().unwrap()))),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -1708,13 +1718,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(Some(cleanup_permit)),
             _buffer_budget: buffer_budget,
             _handle_budget: Mutex::new(Some(handle_budget)),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -1744,13 +1754,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
+            next_internal_request_id: AtomicU64::new(1 << 63),
             active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(Some(executor.reserve_cleanup().expect("cleanup permit"))),
             _buffer_budget: Arc::new(Mutex::new(executor.reserve_bytes(0).expect("buffer permit"))),
             _handle_budget: Mutex::new(Some(Arc::new(executor.reserve_handle().expect("handle permit")))),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -1823,13 +1833,13 @@ mod tests {
             }),
             queue: Mutex::new(VecDeque::new()),
             native_write_ids: Mutex::new(HashMap::new()),
-            next_internal_request_id: std::sync::atomic::AtomicU64::new(1 << 63),
-            active: std::sync::atomic::AtomicBool::new(false),
+            next_internal_request_id: AtomicU64::new(1 << 63),
+            active: AtomicBool::new(false),
             cleanup_permit: Mutex::new(None),
             _buffer_budget: buffer_budget,
             _handle_budget: Mutex::new(Some(handle_budget)),
             observer: None,
-            written_bytes: std::sync::atomic::AtomicU64::new(0),
+            written_bytes: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             authority_identity: 0,
             append_mode: false,
@@ -1858,7 +1868,7 @@ mod tests {
         };
         assert_eq!(result_kind, io::ErrorKind::WouldBlock);
         assert!(driver.0.queue.lock().unwrap().is_empty());
-        assert!(!driver.0.active.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!driver.0.active.load());
         assert!(driver.0.native.lock().unwrap().is_some());
 
         drop(held_cleanup);

@@ -74,7 +74,8 @@ fn publish_cleanup_result(state: &CleanupState) {
 /// * `waker` — task notification handle obtained from the waiting future.
 fn safe_wake(waker: Waker) {
     if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| waker.wake())) {
-        // The shared bounded disposer contains a payload whose destructor panics.
+        // The shared bounded disposer contains a payload whose destructor
+        // panics.
         dispose_panic_payload(payload);
     }
 }
@@ -223,7 +224,7 @@ mod tests {
 
     struct DropPanics;
     struct ThreadWake(std::thread::Thread);
-    struct CountingWake(Arc<std::sync::atomic::AtomicUsize>);
+    struct CountingWake(Arc<qubit_atomic::atomic::primitive::AtomicUsize>);
     struct BlockingWake {
         entered: std::sync::mpsc::Sender<()>,
         release: Mutex<std::sync::mpsc::Receiver<()>>,
@@ -238,10 +239,10 @@ mod tests {
     }
     impl std::task::Wake for CountingWake {
         fn wake(self: Arc<Self>) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
     impl std::task::Wake for BlockingWake {
@@ -334,10 +335,10 @@ mod tests {
     }
 
     fn block_on<F: Future>(future: F) -> F::Output {
-        let wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let waker = Waker::from(Arc::new(CountingWake(Arc::clone(&wake_count))));
         let mut context = Context::from_waker(&waker);
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         loop {
             match future.as_mut().poll(&mut context) {
                 Poll::Ready(value) => return value,
@@ -535,7 +536,7 @@ mod tests {
         started_rx.recv().expect("worker reaches the gate");
         let owner = test_owner(&manager, &executor, parent.path());
         let context = CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
-        let mut future = Box::pin(cleanup.cleanup(owner, context));
+        let mut future = std::pin::pin!(cleanup.cleanup(owner, context));
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let waker = Waker::from(Arc::new(BlockingWake {
@@ -717,7 +718,7 @@ mod tests {
             "queued cleanup holds the only cleanup permit"
         );
 
-        let mut settlement = Box::pin(operation.wait_settlement());
+        let mut settlement = std::pin::pin!(operation.wait_settlement());
         assert!(poll_for(settlement.as_mut(), std::time::Duration::from_millis(25)).is_none());
 
         let (following_tx, following_rx) = std::sync::mpsc::channel();
@@ -806,7 +807,7 @@ mod tests {
             .pending_result
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(None);
-        let wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let waker = Waker::from(Arc::new(CountingWake(Arc::clone(&wake_count))));
         *state.waker.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(waker);
 
@@ -826,7 +827,7 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_none()
         );
-        assert_eq!(1, wake_count.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(1, wake_count.load_seq_cst());
     }
 
     fn cleanup_error() -> crate::LocalFileError {
@@ -850,7 +851,7 @@ mod tests {
             waker: Mutex::new(None),
             owner: Mutex::new(Some(owner)),
         });
-        let mut wait = Box::pin(CleanupWait {
+        let mut wait = std::pin::pin!(CleanupWait {
             state: Arc::clone(&state),
             marker: std::marker::PhantomData,
         });
@@ -899,7 +900,7 @@ mod tests {
             waker: Mutex::new(None),
             owner: Mutex::new(None),
         });
-        let mut wait = Box::pin(CleanupWait {
+        let mut wait = std::pin::pin!(CleanupWait {
             state: Arc::clone(&state),
             marker: std::marker::PhantomData,
         });
@@ -922,7 +923,7 @@ mod tests {
             waker: Mutex::new(None),
             owner: Mutex::new(None),
         });
-        let mut wait = Box::pin(CleanupWait {
+        let mut wait = std::pin::pin!(CleanupWait {
             state: Arc::clone(&state),
             marker: std::marker::PhantomData,
         });
@@ -945,7 +946,7 @@ mod tests {
             waker: Mutex::new(None),
             owner: Mutex::new(None),
         });
-        let mut wait = Box::pin(CleanupWait {
+        let mut wait = std::pin::pin!(CleanupWait {
             state: Arc::clone(&state),
             marker: std::marker::PhantomData,
         });
@@ -984,7 +985,7 @@ mod tests {
         assert!(poisoned.is_err());
         assert!(state.result.is_poisoned());
 
-        let mut wait = Box::pin(CleanupWait {
+        let mut wait = std::pin::pin!(CleanupWait {
             state: Arc::clone(&state),
             marker: std::marker::PhantomData,
         });
@@ -1018,11 +1019,11 @@ mod tests {
         #[cfg(panic = "unwind")]
         crate::operation::poison_test_mutex(&state.result);
 
-        let mut wait = Box::pin(CleanupWait {
+        let mut wait = std::pin::pin!(CleanupWait {
             state: Arc::clone(&state),
             marker: std::marker::PhantomData,
         });
-        let wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let waker = Waker::from(Arc::new(CountingWake(Arc::clone(&wake_count))));
         let mut context = Context::from_waker(&waker);
 
@@ -1035,7 +1036,7 @@ mod tests {
             .as_ref()
             .expect("pending cleanup registers its waker")
             .wake_by_ref();
-        assert_eq!(1, wake_count.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(1, wake_count.load_seq_cst());
         *state.result.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(None);
         assert!(matches!(
             wait.as_mut().poll(&mut context),
@@ -1058,18 +1059,18 @@ mod tests {
             waker: Mutex::new(Some(Waker::from(Arc::new(DropPanics)))),
             owner: Mutex::new(None),
         });
-        let mut wait = Box::pin(CleanupWait {
+        let mut wait = std::pin::pin!(CleanupWait {
             state: Arc::clone(&state),
             marker: std::marker::PhantomData,
         });
-        let wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let current_waker = Waker::from(Arc::new(CountingWake(Arc::clone(&wake_count))));
         let mut context = Context::from_waker(&current_waker);
 
         assert!(matches!(wait.as_mut().poll(&mut context), Poll::Pending));
         let stored_waker = state.waker.lock().expect("cleanup waker lock");
         stored_waker.as_ref().expect("current waker is stored").wake_by_ref();
-        assert_eq!(1, wake_count.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(1, wake_count.load_seq_cst());
     }
 
     #[test]
@@ -1080,12 +1081,12 @@ mod tests {
             waker: Mutex::new(None),
             owner: Mutex::new(None),
         });
-        let mut wait = Box::pin(CleanupWait {
+        let mut wait = std::pin::pin!(CleanupWait {
             state: Arc::clone(&state),
             marker: std::marker::PhantomData,
         });
-        let first_wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let second_wake_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let first_wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
+        let second_wake_count = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let first_waker = Waker::from(Arc::new(CountingWake(Arc::clone(&first_wake_count))));
         let second_waker = Waker::from(Arc::new(CountingWake(Arc::clone(&second_wake_count))));
         let mut first_context = Context::from_waker(&first_waker);
@@ -1098,8 +1099,8 @@ mod tests {
         let stored_waker = state.waker.lock().expect("cleanup waker lock");
         let stored_waker = stored_waker.as_ref().expect("second poll retains a waker");
         stored_waker.wake_by_ref();
-        assert_eq!(0, first_wake_count.load(std::sync::atomic::Ordering::SeqCst));
-        assert_eq!(1, second_wake_count.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(0, first_wake_count.load_seq_cst());
+        assert_eq!(1, second_wake_count.load_seq_cst());
     }
 
     #[test]
@@ -1285,7 +1286,7 @@ mod tests {
             .join("cleanup-blocker");
         std::fs::write(&blocker, b"keep sandbox nonempty").expect("block sandbox release");
         let context = CleanupContext::new(qubit_operation::ContextOptions::default()).expect("cleanup context");
-        let mut wait = Box::pin(Arc::clone(&cleanup).cleanup(owner, context));
+        let mut wait = std::pin::pin!(Arc::clone(&cleanup).cleanup(owner, context));
         let waker = plain_waker();
         let mut task_context = Context::from_waker(&waker);
         assert!(matches!(wait.as_mut().poll(&mut task_context), Poll::Pending));

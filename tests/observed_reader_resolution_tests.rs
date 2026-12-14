@@ -381,13 +381,15 @@ fn test_fixed_observed_binding_target_byte_limit_has_exact_boundary() {
         // Independent byte budget, all lengths are native Unix path bytes:
         // - original fixed-reader recipe `alias` / `second-alias`;
         // - original recipe's ordinary component plus its native `/` separator;
-        // - ordinary components of the native link target plus one `/` separator for
-        //   each component (`target/payload` and `longer/item`);
-        // - the native link target bytes are represented by those expanded components
-        //   and delimiters, not charged a second time;
+        // - ordinary components of the native link target plus one `/`
+        //   separator for each component (`target/payload` and `longer/item`);
+        // - the native link target bytes are represented by those expanded
+        //   components and delimiters, not charged a second time;
         // - final Rooted namespace-absolute target path (`/target/payload` or
-        //   `/longer/item`), relative to the virtual root rather than its host path.
-        // The raw link target also has its separate `symlink_target_bytes` limit.
+        //   `/longer/item`), relative to the virtual root rather than its host
+        //   path.
+        // The raw link target also has its separate `symlink_target_bytes`
+        // limit.
         let expected = alias_path.as_os_str().len()
             + alias_path.as_os_str().len()
             + 1

@@ -200,7 +200,8 @@ fn test_later_depth_failure_preserves_earlier_directory_permission_effect() {
                 .collect::<Vec<_>>()
         );
 
-        // Keep the empty directory first in the actual native enumeration order.
+        // Keep the empty directory first in the actual native enumeration
+        // order.
         assert_eq!(
             empty_name,
             fs::read_dir(&source).unwrap().next().unwrap().unwrap().file_name()

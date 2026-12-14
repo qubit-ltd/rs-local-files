@@ -1111,7 +1111,7 @@ mod tests {
             calls.iter().map(|call| call.1).collect::<Vec<_>>(),
             [0, 0, 1, 1, 3, 3, 4, 4]
         );
-        assert!(calls.chunks_exact(2).all(|pair| pair[0].0 == pair[1].0));
+        assert!(calls.as_chunks::<2>().0.iter().all(|pair| pair[0].0 == pair[1].0));
         assert!(calls.iter().all(|call| call.2 == calls[0].2));
         assert_eq!(written.lock().unwrap().as_slice(), payload.as_slice());
         assert_eq!(state.queued_write_bytes, 0);

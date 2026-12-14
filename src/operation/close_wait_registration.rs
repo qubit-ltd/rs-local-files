@@ -86,17 +86,17 @@ mod tests {
     use std::panic::catch_unwind;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Poll;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::CloseWaitRegistration;
     use super::WorkerWalkCloseState;
 
     struct PanicDropProbe {
         drops: AtomicUsize,
-        panic_on_drop: std::sync::atomic::AtomicBool,
+        panic_on_drop: qubit_atomic::atomic::primitive::AtomicBool,
     }
 
     unsafe fn panic_drop_clone(data: *const ()) -> std::task::RawWaker {
@@ -114,8 +114,8 @@ mod tests {
 
     unsafe fn panic_drop_drop(data: *const ()) {
         let probe = unsafe { Arc::<PanicDropProbe>::from_raw(data.cast()) };
-        probe.drops.fetch_add(1, Ordering::SeqCst);
-        if probe.panic_on_drop.swap(false, Ordering::SeqCst) {
+        probe.drops.seq_cst().fetch_add(1);
+        if probe.panic_on_drop.seq_cst().fetch_clear() {
             panic!("injected close waiter drop panic");
         }
     }
@@ -172,7 +172,7 @@ mod tests {
     fn panic_drop_probe() -> Arc<PanicDropProbe> {
         Arc::new(PanicDropProbe {
             drops: AtomicUsize::new(0),
-            panic_on_drop: std::sync::atomic::AtomicBool::new(true),
+            panic_on_drop: qubit_atomic::atomic::primitive::AtomicBool::new(true),
         })
     }
 
@@ -233,9 +233,9 @@ mod tests {
                 }
                 result => panic!("unexpected terminal registration result: {result:?}"),
             }
-            assert_eq!(0, probe.drops.load(Ordering::SeqCst));
+            assert_eq!(0, probe.drops.load_seq_cst());
             drop(registration);
-            probe.panic_on_drop.store(false, Ordering::SeqCst);
+            probe.panic_on_drop.store_seq_cst(false);
             drop(waker);
         }
     }
@@ -279,7 +279,7 @@ mod tests {
         let waker = panic_drop_waker(Arc::clone(&probe));
         let mut registration = CloseWaitRegistration::new(Arc::clone(&state));
         assert!(registration.poll(&waker).is_pending());
-        probe.panic_on_drop.store(false, Ordering::SeqCst);
+        probe.panic_on_drop.store_seq_cst(false);
         drop(waker);
         let waiters = state
             .lock()
@@ -307,7 +307,7 @@ mod tests {
         let canceled_waker = panic_drop_waker(Arc::clone(&canceled_probe));
         assert!(canceled.poll(&canceled_waker).is_pending());
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(canceled_waker))).is_err());
-        canceled_probe.panic_on_drop.store(true, Ordering::SeqCst);
+        canceled_probe.panic_on_drop.store_seq_cst(true);
 
         let replacement_probe = panic_drop_probe();
         let replacement_waker = panic_drop_waker(Arc::clone(&replacement_probe));
@@ -316,11 +316,11 @@ mod tests {
         assert!(replaced.unwrap().is_pending());
         assert_eq!(
             2,
-            canceled_probe.drops.load(Ordering::SeqCst),
+            canceled_probe.drops.load_seq_cst(),
             "replaced registration waker was disposed"
         );
         assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(replacement_waker))).is_err());
-        replacement_probe.panic_on_drop.store(true, Ordering::SeqCst);
+        replacement_probe.panic_on_drop.store_seq_cst(true);
 
         let mut other = CloseWaitRegistration::new(Arc::clone(&state));
         assert!(other.poll(Waker::noop()).is_pending());
@@ -329,7 +329,7 @@ mod tests {
             canceled_drop.is_ok(),
             "cancellation must contain the removed waker destructor panic"
         );
-        assert_eq!(2, replacement_probe.drops.load(Ordering::SeqCst));
+        assert_eq!(2, replacement_probe.drops.load_seq_cst());
         assert_eq!(
             1,
             state.lock().unwrap().waiters.len(),

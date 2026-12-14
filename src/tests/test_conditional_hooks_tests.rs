@@ -8,8 +8,8 @@
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use crate::test_support::TestConditionalHooks;
 use crate::test_support::TestConditionalPoint;
@@ -19,7 +19,7 @@ fn test_hook_parts_preserve_point_and_run_the_action_once() {
     let calls = Arc::new(AtomicUsize::new(0));
     let action_calls = Arc::clone(&calls);
     let hooks = TestConditionalHooks::once(TestConditionalPoint::AfterPublish, move || {
-        action_calls.fetch_add(1, Ordering::SeqCst);
+        action_calls.seq_cst().fetch_add(1);
         Ok::<(), io::Error>(())
     });
 
@@ -31,6 +31,6 @@ fn test_hook_parts_preserve_point_and_run_the_action_once() {
         .take()
         .expect("action should exist");
     run().expect("hook action should succeed");
-    assert_eq!(1, calls.load(Ordering::SeqCst));
+    assert_eq!(1, calls.load_seq_cst());
     assert!(action.lock().expect("hook lock should be available").is_none());
 }

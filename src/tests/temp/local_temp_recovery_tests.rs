@@ -169,7 +169,8 @@ fn test_recovery_observation_failure_keeps_source_and_failing_path() {
     }
     let failing_path = fixture.path().join("second");
     let mut recovery = LocalTempRecovery::from_native_entries_with_paths(fixture.path().join("recovery"), entries);
-    // Each entry observes its retained handle; the second handle observation fails.
+    // Each entry observes its retained handle; the second handle observation
+    // fails.
     let fault = NativeIoFaultGuard::fail_on(NativeIoPoint::Observation, 2);
 
     let error = recovery

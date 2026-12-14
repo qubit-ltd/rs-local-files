@@ -7,7 +7,8 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::atomic::primitive::AtomicU64;
 
 use super::disk_permit::DiskPermit;
 use super::disk_permit_state::DiskPermitState;
@@ -27,7 +28,7 @@ impl DiskPermitPool {
     pub(crate) fn new(limit: u64) -> Self {
         Self {
             state: Arc::new(DiskPermitState {
-                used: std::sync::atomic::AtomicU64::new(0),
+                used: AtomicU64::new(0),
                 limit,
             }),
         }
@@ -46,6 +47,6 @@ impl DiskPermitPool {
 
     /// Returns the number of temporary bytes currently reserved.
     pub(crate) fn used(&self) -> u64 {
-        self.state.used.load(Ordering::Acquire)
+        self.state.used.load()
     }
 }

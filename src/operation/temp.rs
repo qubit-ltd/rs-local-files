@@ -498,14 +498,13 @@ mod tests {
     use std::pin::Pin;
     use std::sync::Arc;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::RawWaker;
     use std::task::RawWakerVTable;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
     use qubit_operation::OperationOptions;
@@ -534,7 +533,7 @@ mod tests {
 
     impl Drop for CountedPanicPayload {
         fn drop(&mut self) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -548,15 +547,13 @@ mod tests {
 
     struct TransitionPanicPayload {
         resource: qubit_operation::ResourceRef<LocalTempResource>,
-        dropped_unlocked: Arc<std::sync::atomic::AtomicBool>,
+        dropped_unlocked: Arc<qubit_atomic::atomic::primitive::AtomicBool>,
     }
 
     impl Drop for TransitionPanicPayload {
         fn drop(&mut self) {
-            self.dropped_unlocked.store(
-                self.resource.native.try_lock().is_ok(),
-                std::sync::atomic::Ordering::SeqCst,
-            );
+            self.dropped_unlocked
+                .store_seq_cst(self.resource.native.try_lock().is_ok());
             panic!("injected transition panic payload drop panic");
         }
     }
@@ -620,7 +617,7 @@ mod tests {
 
         super::safe_wake(waker);
 
-        assert_eq!(1, drops.load(Ordering::SeqCst));
+        assert_eq!(1, drops.load_seq_cst());
     }
 
     #[test]
@@ -1172,7 +1169,7 @@ mod tests {
             .expect("local executor");
         let filesystem = LocalFileSystem::host().expect("filesystem");
         let parent_path = parent.path().to_path_buf();
-        let invoked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let invoked = Arc::new(qubit_atomic::atomic::primitive::AtomicUsize::new(0));
         let completion = manager
             .run_and_settle(qubit_operation::OperationOptions::default(), move |scope| {
                 let reservation = scope.reserve_resource().expect("resource reservation");
@@ -1204,7 +1201,7 @@ mod tests {
                                 (Option<LocalTempNative>, ()),
                                 (LocalTempNative, crate::LocalFileError),
                             > {
-                                invoked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                                invoked.seq_cst().fetch_add(1);
                                 let cause = crate::LocalFileError::new(
                                     crate::LocalFileErrorKind::Unsupported,
                                     LocalFileOperation::PersistTemp,
@@ -1224,7 +1221,7 @@ mod tests {
                     let native = access.resource.native.lock().expect("native lock");
                     assert!(matches!(native.as_ref(), Some(LocalTempNative::Sealed(_))));
                 }
-                assert_eq!(invoked.load(std::sync::atomic::Ordering::SeqCst), 3);
+                assert_eq!(invoked.load_seq_cst(), 3);
                 drop(access);
                 Ok::<(), ()>(())
             })
@@ -1256,7 +1253,7 @@ mod tests {
                     .expect("managed temp resource");
                 *id_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference.id());
                 let access = LocalTempFileAccess { resource: reference };
-                let payload_drop_saw_unlocked_owner = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let payload_drop_saw_unlocked_owner = Arc::new(qubit_atomic::atomic::primitive::AtomicBool::new(false));
                 let resource_for_payload = access.clone_resource_ref();
                 let payload_drop_result = Arc::clone(&payload_drop_saw_unlocked_owner);
                 let receiver = access
@@ -1271,7 +1268,7 @@ mod tests {
                     )
                     .expect("command queued");
                 assert!(matches!(block_on(receiver), Err(LocalTempCommandError::Panicked)));
-                assert!(payload_drop_saw_unlocked_owner.load(std::sync::atomic::Ordering::SeqCst));
+                assert!(payload_drop_saw_unlocked_owner.load_seq_cst());
                 let retry_receiver = access
                     .enqueue_native_transition(
                         &executor,
@@ -1630,7 +1627,7 @@ mod tests {
     fn block_on<F: std::future::Future>(future: F) -> F::Output {
         let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
         let mut context = Context::from_waker(&waker);
-        let mut future = Box::pin(future);
+        let mut future = std::pin::pin!(future);
         loop {
             if let Poll::Ready(output) = future.as_mut().poll(&mut context) {
                 return output;

@@ -63,7 +63,7 @@ fn test_recursive_worker_walker_returns_native_entry_error() {
     // consuming its one-shot fault.
     let _fault = install_test_fault_shared("walker-entry").unwrap();
     let error = loop {
-        match poll_worker(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)) {
+        match poll_worker(|cx| std::pin::pin!(walker.next_batch()).poll(cx)) {
             Ok(Some(batch)) => assert!(!batch.is_empty(), "successful prefixes should contain entries"),
             Ok(None) => panic!("injected entry error should be reported before end of traversal"),
             Err(error) => break error,
@@ -100,7 +100,7 @@ fn test_async_walker_preserves_native_resource_limit() {
         _ => panic!("walker open failed"),
     };
 
-    let error = poll_worker(|cx| Box::pin(walker.next_batch()).as_mut().poll(cx)).unwrap_err();
+    let error = poll_worker(|cx| std::pin::pin!(walker.next_batch()).poll(cx)).unwrap_err();
     assert_eq!(error.kind(), LocalFileErrorKind::ResourceLimit);
     assert_eq!(error.path(), Some(directory.path()));
     let limit = error

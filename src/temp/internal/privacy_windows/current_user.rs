@@ -55,8 +55,8 @@ impl CurrentUser {
         #[cfg(test)]
         super::fail_if(super::FailurePoint::Token)?;
         let mut token = ptr::null_mut();
-        // GetCurrentProcess is a pseudo-handle; OpenProcessToken returns an owned
-        // handle.
+        // GetCurrentProcess is a pseudo-handle; OpenProcessToken returns an
+        // owned handle.
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
             return Err(last_os_error());
         }
@@ -112,10 +112,11 @@ impl CurrentUser {
     pub(super) fn sid(&self) -> io::Result<PSID> {
         #[cfg(test)]
         super::fail_if(super::FailurePoint::Sid)?;
-        // GetTokenInformation returns TOKEN_USER at the start of this owned buffer.
-        // SAFETY: `information` is allocated in machine-word units (and thus
-        // aligned for `TOKEN_USER`), and the successful TokenUser query wrote
-        // that record into this live buffer. The SID pointer is borrowed from it.
+        // GetTokenInformation returns TOKEN_USER at the start of this owned
+        // buffer. SAFETY: `information` is allocated in machine-word units (and
+        // thus aligned for `TOKEN_USER`), and the successful TokenUser query
+        // wrote that record into this live buffer. The SID pointer is borrowed
+        // from it.
         let sid = unsafe { (*(self.information.as_ptr().cast::<TOKEN_USER>())).User.Sid };
         // SAFETY: short-circuit evaluation excludes null; otherwise `sid`
         // points into the still-live TokenUser result buffer.

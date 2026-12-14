@@ -7,7 +7,6 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use super::disk_permit_state::DiskPermitState;
 
@@ -34,26 +33,17 @@ impl DiskPermit {
         let Some(next_amount) = self.amount.checked_add(amount) else {
             return false;
         };
-        let mut current = self.state.used.load(Ordering::Acquire);
-        loop {
-            let Some(next_used) = current.checked_add(amount) else {
-                return false;
-            };
-            if next_used > self.state.limit {
-                return false;
-            }
-            match self
-                .state
-                .used
-                .compare_exchange_weak(current, next_used, Ordering::AcqRel, Ordering::Acquire)
-            {
-                Ok(_) => {
-                    self.amount = next_amount;
-                    return true;
-                }
-                Err(actual) => current = actual,
-            }
+        let limit = self.state.limit;
+        if self
+            .state
+            .used
+            .try_fetch_update(|current| current.checked_add(amount).filter(|&next| next <= limit))
+            .is_err()
+        {
+            return false;
         }
+        self.amount = next_amount;
+        true
     }
 }
 
@@ -61,6 +51,6 @@ impl DiskPermit {
 impl Drop for DiskPermit {
     /// Returns all temporary bytes still held when this permit is dropped.
     fn drop(&mut self) {
-        self.state.used.fetch_sub(self.amount, Ordering::AcqRel);
+        self.state.used.fetch_sub(self.amount);
     }
 }

@@ -7,8 +7,8 @@
 // =============================================================================
 
 use std::sync::Arc;
-#[cfg(test)]
-use std::sync::atomic::Ordering;
+
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 use super::permit::Permit;
 use super::permit_state::PermitState;
@@ -26,7 +26,7 @@ impl PermitPool {
     pub(crate) fn new(limit: usize) -> Self {
         Self {
             state: Arc::new(PermitState {
-                used: std::sync::atomic::AtomicUsize::new(0),
+                used: AtomicUsize::new(0),
                 limit,
             }),
         }
@@ -46,6 +46,6 @@ impl PermitPool {
     /// Returns the number of units currently held by the pool.
     #[cfg(test)]
     pub(crate) fn used(&self) -> usize {
-        self.state.used.load(Ordering::Acquire)
+        self.state.used.load()
     }
 }

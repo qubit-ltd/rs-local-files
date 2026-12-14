@@ -285,7 +285,7 @@ async fn seal_access(
                 return Err((LocalTempNative::File(file), LocalStageFailure::Stopped));
             }
             #[cfg(all(test, feature = "test-support"))]
-            tests::SEAL_ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            tests::SEAL_ATTEMPTS.seq_cst().fetch_add(1);
             let transition = match file
                 .seal_with_options(&crate::options::LocalSealOptions::new().with_file_sync(stage.file_sync))
             {
@@ -486,13 +486,13 @@ mod tests {
     use std::sync::Arc;
     #[cfg(feature = "test-support")]
     use std::sync::Mutex;
-    #[cfg(feature = "test-support")]
-    use std::sync::atomic::AtomicUsize;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
 
+    #[cfg(feature = "test-support")]
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::OperationOptions;
     use qubit_operation::OperationOutcome;
 
@@ -506,7 +506,7 @@ mod tests {
     use crate::operation::temp::submit_temp_file;
 
     #[cfg(feature = "test-support")]
-    pub(super) static SEAL_ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+    pub(super) static SEAL_ATTEMPTS: AtomicUsize = AtomicUsize::const_new(0);
     #[cfg(feature = "test-support")]
     static SEAL_TEST_LOCK: Mutex<()> = Mutex::new(());
 
@@ -643,7 +643,7 @@ mod tests {
             Arc::as_ptr(&filesystem.core) as usize,
         )
         .expect("write boundary gate");
-        SEAL_ATTEMPTS.store(0, std::sync::atomic::Ordering::SeqCst);
+        SEAL_ATTEMPTS.store_seq_cst(0);
         let mut operation = stage_bytes(
             filesystem,
             executor,
@@ -660,7 +660,7 @@ mod tests {
             block_on(operation.wait_outcome()).expect("operation outcome"),
             OperationOutcome::Stopped(_) | OperationOutcome::Failed(LocalStageFailure::Stopped)
         ));
-        assert_eq!(SEAL_ATTEMPTS.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(SEAL_ATTEMPTS.load_seq_cst(), 0);
         assert_eq!(block_on(operation.wait_settlement()).recovery_count, 0);
     }
 
@@ -678,7 +678,7 @@ mod tests {
             Arc::as_ptr(&filesystem.core) as usize,
         )
         .expect("post-seal gate");
-        SEAL_ATTEMPTS.store(0, std::sync::atomic::Ordering::SeqCst);
+        SEAL_ATTEMPTS.store_seq_cst(0);
         let mut operation = stage_bytes(
             filesystem,
             executor,
@@ -695,7 +695,7 @@ mod tests {
             block_on(operation.wait_outcome()).expect("operation outcome"),
             OperationOutcome::Stopped(_) | OperationOutcome::Failed(LocalStageFailure::Stopped)
         ));
-        assert_eq!(SEAL_ATTEMPTS.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(SEAL_ATTEMPTS.load_seq_cst(), 1);
         let settlement = block_on(operation.wait_settlement());
         assert_eq!(settlement.recovery_count, 0);
         assert!(settlement.cleanup_failures.is_empty());

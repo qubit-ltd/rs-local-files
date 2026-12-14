@@ -87,12 +87,11 @@ impl<T: WorkerClosable> qubit_operation::AsyncCleanup<T> for WorkerCleanup<T> {
 mod tests {
     use std::io;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::AsyncCleanup;
 
     use super::super::worker_closable::WorkerClosable;
@@ -107,13 +106,13 @@ mod tests {
 
     impl Drop for TestResource {
         fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
+            self.drops.seq_cst().fetch_add(1);
         }
     }
 
     impl WorkerClosable for TestResource {
         fn request_cleanup(&self) {
-            self.requests.fetch_add(1, Ordering::SeqCst);
+            self.requests.seq_cst().fetch_add(1);
         }
 
         fn poll_cleanup(&self, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -159,27 +158,27 @@ mod tests {
         let mut cx = Context::from_waker(Waker::noop());
 
         assert!(cleanup.as_mut().poll(&mut cx).is_pending());
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 0);
+        assert_eq!(requests.load_seq_cst(), 1);
+        assert_eq!(drops.load_seq_cst(), 0);
         drop(cleanup);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
 
         let (resource, requests, drops) = resource(Poll::Ready(Ok(())), None);
-        let mut cleanup = Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
+        let mut cleanup = std::pin::pin!(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
         assert!(matches!(
             cleanup.as_mut().poll(&mut cx),
             Poll::Ready(qubit_operation::CleanupOutcome::Released)
         ));
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(requests.load_seq_cst(), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
     fn test_dispose_requests_cleanup_and_drops_resource() {
         let (resource, requests, drops) = resource(Poll::Pending, None);
         WorkerCleanup::<TestResource>::dispose(resource);
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
-        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(requests.load_seq_cst(), 1);
+        assert_eq!(drops.load_seq_cst(), 1);
     }
 
     #[test]
@@ -209,7 +208,7 @@ mod tests {
         );
         #[cfg(panic = "unwind")]
         crate::operation::poison_test_mutex(&resource.resource_id);
-        let mut cleanup = Box::pin(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
+        let mut cleanup = std::pin::pin!(WorkerCleanup::<TestResource>::policy().cleanup(resource, context()));
         let mut cx = Context::from_waker(Waker::noop());
         let outcome = cleanup.as_mut().poll(&mut cx);
 
@@ -217,10 +216,10 @@ mod tests {
             Poll::Ready(qubit_operation::CleanupOutcome::Failed { failure, resource }) => {
                 assert_eq!(failure.resource_id, expected_id);
                 assert_eq!(failure.stage, qubit_operation::CleanupStage::AsyncRelease);
-                assert_eq!(requests.load(Ordering::SeqCst), 1);
-                assert_eq!(drops.load(Ordering::SeqCst), 0);
+                assert_eq!(requests.load_seq_cst(), 1);
+                assert_eq!(drops.load_seq_cst(), 0);
                 drop(resource);
-                assert_eq!(drops.load(Ordering::SeqCst), 1);
+                assert_eq!(drops.load_seq_cst(), 1);
             }
             _ => panic!("expected failed cleanup outcome"),
         }

@@ -9,7 +9,9 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicBool;
+
+use qubit_atomic::atomic::primitive::AtomicBool;
+use qubit_atomic::atomic::primitive::AtomicU64;
 
 use super::LocalNativeStream;
 use super::worker_stream_queued_request::WorkerStreamQueuedRequest;
@@ -32,7 +34,7 @@ pub(super) struct WorkerStreamInner {
     /// Maps each parent write and payload offset to one worker request ID.
     pub(super) native_write_ids: Mutex<std::collections::HashMap<(u64, usize), u64>>,
     /// Next ID reserved for an internal native write attempt.
-    pub(super) next_internal_request_id: std::sync::atomic::AtomicU64,
+    pub(super) next_internal_request_id: AtomicU64,
     /// Whether a drain task currently owns the queue.
     pub(super) active: AtomicBool,
     /// Reserved capacity for worker-side cleanup.
@@ -44,7 +46,7 @@ pub(super) struct WorkerStreamInner {
     /// Optional effect observer updated after each successful append write.
     pub(super) observer: Option<super::super::LocalFactObserver>,
     /// Total bytes confirmed written through this worker.
-    pub(super) written_bytes: std::sync::atomic::AtomicU64,
+    pub(super) written_bytes: AtomicU64,
     /// Whether successful writes publish append-specific facts.
     pub(super) append_mode: bool,
     /// Captured filesystem authority used to scope deterministic test gates.
@@ -52,7 +54,7 @@ pub(super) struct WorkerStreamInner {
     pub(super) authority_identity: usize,
     /// One-shot panic injection scoped to this worker instance.
     #[cfg(test)]
-    pub(super) panic_next_command: std::sync::atomic::AtomicBool,
+    pub(super) panic_next_command: AtomicBool,
 }
 
 impl WorkerStreamInner {

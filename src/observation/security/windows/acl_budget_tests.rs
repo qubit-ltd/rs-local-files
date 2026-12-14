@@ -25,7 +25,8 @@ fn test_review_acl_budget_zero_accepts_null_dacl_without_acl_payload() {
     let result = query_security_descriptor_with(4, Some(0), Some(0), |_, output, capacity, needed| {
         capacities.borrow_mut().push(capacity);
         if capacity == 0 {
-            // SAFETY: the probe's output argument is the writable `needed` scalar.
+            // SAFETY: the probe's output argument is the writable `needed`
+            // scalar.
             unsafe { *needed = 20 };
             return STATUS_BUFFER_TOO_SMALL;
         }
@@ -71,12 +72,14 @@ fn test_review_acl_budget_exact_limit_allows_payload_and_bounded_growth_retry() 
         if *calls == 1 {
             // Initial probe advertises a shorter result; payload query reports
             // the stable length on the bounded retry.
-            // SAFETY: `needed` points to writable storage supplied by the caller.
+            // SAFETY: `needed` points to writable storage supplied by the
+            // caller.
             unsafe { *needed = 24 };
             return STATUS_BUFFER_TOO_SMALL;
         }
         if *calls == 2 {
-            // SAFETY: `needed` points to writable storage supplied by the caller.
+            // SAFETY: `needed` points to writable storage supplied by the
+            // caller.
             unsafe { *needed = 28 };
             return STATUS_BUFFER_TOO_SMALL;
         }

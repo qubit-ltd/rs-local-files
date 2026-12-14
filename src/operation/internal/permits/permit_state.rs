@@ -6,7 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use std::sync::atomic::AtomicUsize;
+use qubit_atomic::atomic::primitive::AtomicUsize;
 
 /// Tracks the bounded count shared by live permits.
 pub(super) struct PermitState {

@@ -79,11 +79,11 @@ impl<T> Future for AsyncReceiver<T> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_atomic::atomic::primitive::AtomicBool;
+    use qubit_atomic::atomic::primitive::AtomicUsize;
 
     use super::super::async_result;
 
@@ -95,7 +95,7 @@ mod tests {
         }
 
         fn wake_by_ref(self: &Arc<Self>) {
-            self.0.fetch_add(1, Ordering::SeqCst);
+            self.0.seq_cst().fetch_add(1);
         }
     }
 
@@ -144,11 +144,10 @@ mod tests {
     unsafe fn drop_receiver_waker(data: *const ()) {
         // SAFETY: the probe outlives the receiver and its registered waker.
         let probe = unsafe { &*(data.cast::<ReceiverDropProbe>()) };
-        probe.drops.fetch_add(1, Ordering::SeqCst);
-        probe.locks_available.store(
-            probe.result.value.try_lock().is_ok() && probe.result.waker.try_lock().is_ok(),
-            Ordering::SeqCst,
-        );
+        probe.drops.seq_cst().fetch_add(1);
+        probe
+            .locks_available
+            .store_seq_cst(probe.result.value.try_lock().is_ok() && probe.result.waker.try_lock().is_ok());
     }
 
     unsafe fn clone_receiver_drop_waker(data: *const ()) -> std::task::RawWaker {
@@ -198,12 +197,10 @@ mod tests {
     unsafe fn drop_clone_publish_waker(data: *const ()) {
         // SAFETY: the probe outlives the registered raw waker.
         let probe = unsafe { &*(data.cast::<ClonePublishProbe>()) };
-        probe.drops.fetch_add(1, Ordering::SeqCst);
+        probe.drops.seq_cst().fetch_add(1);
         let value_available = probe.result.value.try_lock().is_ok();
         let waker_available = probe.result.waker.try_lock().is_ok();
-        probe
-            .locks_available
-            .store(value_available && waker_available, Ordering::SeqCst);
+        probe.locks_available.store_seq_cst(value_available && waker_available);
         if probe.panic_on_drop {
             panic!("injected registered waker drop panic");
         }
@@ -213,7 +210,8 @@ mod tests {
         std::task::RawWakerVTable::new(publish_during_clone, |_| {}, |_| {}, drop_clone_publish_waker);
 
     unsafe fn clone_counted_waker(data: *const ()) -> std::task::RawWaker {
-        // SAFETY: the Arc allocation stays alive until all cloned raw wakers drop.
+        // SAFETY: the Arc allocation stays alive until all cloned raw wakers
+        // drop.
         let count = unsafe { Arc::<DropCount>::from_raw(data.cast()) };
         let cloned = Arc::clone(&count);
         std::mem::forget(count);
@@ -223,7 +221,7 @@ mod tests {
     unsafe fn drop_counted_waker(data: *const ()) {
         // SAFETY: every raw waker owns one Arc strong reference.
         let count = unsafe { Arc::<DropCount>::from_raw(data.cast()) };
-        count.0.fetch_add(1, Ordering::SeqCst);
+        count.0.seq_cst().fetch_add(1);
     }
 
     const COUNTED_DROP_VTABLE: std::task::RawWakerVTable =
@@ -334,8 +332,8 @@ mod tests {
             std::pin::Pin::new(&mut receiver).poll(&mut context),
             std::task::Poll::Ready(53)
         ));
-        assert_eq!(1, probe.drops.load(Ordering::SeqCst));
-        assert!(probe.locks_available.load(Ordering::SeqCst));
+        assert_eq!(1, probe.drops.load_seq_cst());
+        assert!(probe.locks_available.load_seq_cst());
         std::mem::forget(waker);
     }
 
@@ -360,8 +358,8 @@ mod tests {
             std::pin::Pin::new(&mut receiver).poll(&mut context),
             std::task::Poll::Ready(53)
         ));
-        assert_eq!(1, probe.drops.load(Ordering::SeqCst));
-        assert!(probe.locks_available.load(Ordering::SeqCst));
+        assert_eq!(1, probe.drops.load_seq_cst());
+        assert!(probe.locks_available.load_seq_cst());
         std::mem::forget(waker);
     }
 
@@ -380,7 +378,7 @@ mod tests {
             std::pin::Pin::new(&mut receiver).poll(&mut context),
             std::task::Poll::Ready(41)
         ));
-        assert_eq!(1, drops.load(Ordering::SeqCst));
+        assert_eq!(1, drops.load_seq_cst());
     }
 
     #[test]
@@ -401,8 +399,8 @@ mod tests {
         let mut context = std::task::Context::from_waker(&waker);
         assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
         drop(receiver);
-        assert_eq!(1, drops.load(Ordering::SeqCst));
-        assert!(probe.locks_available.load(Ordering::SeqCst));
+        assert_eq!(1, drops.load_seq_cst());
+        assert!(probe.locks_available.load_seq_cst());
         drop(sender);
         std::mem::forget(waker);
     }
@@ -441,8 +439,8 @@ mod tests {
         assert!(std::pin::Pin::new(&mut receiver).poll(&mut latest_context).is_pending());
         assert!(sender.send(42).is_ok());
 
-        assert_eq!(previous_wakes.load(Ordering::SeqCst), 0);
-        assert_eq!(latest_wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(previous_wakes.load_seq_cst(), 0);
+        assert_eq!(latest_wakes.load_seq_cst(), 1);
         assert!(matches!(
             std::pin::Pin::new(&mut receiver).poll(&mut latest_context),
             std::task::Poll::Ready(42)
@@ -505,7 +503,7 @@ mod tests {
         );
 
         assert!(sender.send(23).is_ok());
-        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(wakes.load_seq_cst(), 1);
         assert!(matches!(
             std::pin::Pin::new(&mut receiver).poll(&mut replacement_context),
             std::task::Poll::Ready(23)
@@ -532,7 +530,7 @@ mod tests {
         let mut context = std::task::Context::from_waker(&waker);
         assert!(std::pin::Pin::new(&mut receiver).poll(&mut context).is_pending());
         assert!(sender.send(17).is_ok());
-        assert_eq!(wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(wakes.load_seq_cst(), 1);
         assert!(matches!(
             std::pin::Pin::new(&mut receiver).poll(&mut context),
             std::task::Poll::Ready(17)

@@ -6,7 +6,7 @@
 
 ## 手册目标与读者
 
-本手册面向 Rust 1.94 及以上版本的 `qubit-local-files` 0.6.0 使用者，适用于直接操作主机
+本手册面向 Rust 1.100.1 及以上版本的 `qubit-local-files` 0.6.0 使用者，适用于直接操作主机
 文件系统，或需要把操作限制在一个已打开目录之下的应用。它不是 provider 注册表、远程
 文件系统 API，也不替代 provider 层的逻辑路径模型。同步 API 保持可用；可选 `async`
 feature 提供与运行时无关的 facade，并通过有界本地 worker 执行阻塞文件系统调用。

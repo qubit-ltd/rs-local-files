@@ -12,11 +12,10 @@ use std::io::Read;
 use std::io::Write;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_io::AsyncInput;
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::operation::LocalExecutionConfig;
@@ -170,7 +169,7 @@ impl AsyncInput for SliceInput {
         count: usize,
     ) -> Poll<std::io::Result<usize>> {
         let this = self.get_mut();
-        this.polls.fetch_add(1, Ordering::SeqCst);
+        this.polls.seq_cst().fetch_add(1);
         let count = count.min(this.bytes.len().saturating_sub(this.position));
         output[index..index + count].copy_from_slice(&this.bytes[this.position..this.position + count]);
         this.position += count;
@@ -331,7 +330,7 @@ fn test_stage_stream_returns_unpolled_input_when_disk_budget_is_too_small() {
     };
     assert_eq!(input.bytes, b"payload");
     assert_eq!(input.position, 0);
-    assert_eq!(polls.load(Ordering::SeqCst), 0);
+    assert_eq!(polls.load_seq_cst(), 0);
 }
 
 #[test]
@@ -384,7 +383,7 @@ fn test_stage_reserves_full_disk_budget_before_admission_and_retries_after_relea
         ),
         Err(qubit_local_files::operation::handoff::LocalStageStreamSubmitError::Budget { .. })
     ));
-    assert_eq!(short_polls.load(Ordering::SeqCst), 0);
+    assert_eq!(short_polls.load_seq_cst(), 0);
 
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
@@ -454,7 +453,7 @@ fn test_stage_reserves_full_disk_budget_before_admission_and_retries_after_relea
         panic!("shared disk exhaustion is a budget rejection");
     };
     assert_eq!(input.position, 0);
-    assert_eq!(polls.load(Ordering::SeqCst), 0);
+    assert_eq!(polls.load_seq_cst(), 0);
 
     let OperationOutcome::Succeeded(lease) = block_on(first.wait_outcome()).unwrap() else {
         panic!("exact-capacity stage should complete");
@@ -509,7 +508,7 @@ fn test_stage_reserves_full_disk_budget_before_admission_and_retries_after_relea
     let OperationOutcome::Succeeded(lease) = block_on(stream_retry.wait_outcome()).unwrap() else {
         panic!("full-capacity stream retry should complete");
     };
-    assert_eq!(polls.load(Ordering::SeqCst), 2);
+    assert_eq!(polls.load_seq_cst(), 2);
     drop(lease);
     block_on(stream_retry.wait_settlement());
 }
@@ -596,7 +595,7 @@ fn test_stage_admission_rejection_returns_owned_payloads() {
     };
     assert_eq!(input.bytes, b"owned input");
     assert_eq!(input.position, 0);
-    assert_eq!(polls.load(Ordering::SeqCst), 0);
+    assert_eq!(polls.load_seq_cst(), 0);
 }
 
 #[test]
@@ -671,7 +670,7 @@ fn test_stream_uses_one_sentinel_read_for_exact_eof_and_rejects_over_limit() {
     let OperationOutcome::Succeeded(lease) = block_on(exact.wait_outcome()).unwrap() else {
         panic!("exact EOF at the limit should stage successfully");
     };
-    assert_eq!(polls.load(Ordering::SeqCst), 2, "one full read plus the EOF sentinel");
+    assert_eq!(polls.load_seq_cst(), 2, "one full read plus the EOF sentinel");
     let export = block_on(lease.export_read_handle(&executor)).unwrap();
     let mut contents = Vec::new();
     export.file.try_clone().unwrap().read_to_end(&mut contents).unwrap();
@@ -698,7 +697,7 @@ fn test_stream_uses_one_sentinel_read_for_exact_eof_and_rejects_over_limit() {
         block_on(over.wait_outcome()).unwrap(),
         OperationOutcome::Failed(LocalStageFailure::ContentTooLarge)
     ));
-    assert_eq!(polls.load(Ordering::SeqCst), 2, "the second read is the sentinel");
+    assert_eq!(polls.load_seq_cst(), 2, "the second read is the sentinel");
     assert_eq!(block_on(over.wait_settlement()).recovery_count, 0);
 }
 

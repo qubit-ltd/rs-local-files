@@ -102,7 +102,7 @@ fn block_on<T>(future: impl std::future::Future<Output = T>) -> T {
             self.0.unpark();
         }
     }
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = Context::from_waker(&waker);
     loop {

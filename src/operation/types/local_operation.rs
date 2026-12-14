@@ -229,13 +229,12 @@ mod tests {
     #[cfg(feature = "async")]
     use std::future::Future;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     #[cfg(feature = "async")]
     use std::task::Wake;
     #[cfg(feature = "async")]
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
     use qubit_operation::GroupOptions;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
@@ -248,7 +247,7 @@ mod tests {
 
     impl Drop for DropFlag {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.store_seq_cst(true);
         }
     }
 
@@ -308,7 +307,7 @@ mod tests {
             match operation.try_take_outcome().unwrap() {
                 Some(outcome) => break outcome,
                 None => {
-                    assert!(!released.load(Ordering::SeqCst));
+                    assert!(!released.load_seq_cst());
                     assert!(std::time::Instant::now() < deadline, "operation did not finish");
                     std::thread::yield_now();
                 }
@@ -318,7 +317,7 @@ mod tests {
             outcome,
             OperationOutcome::Succeeded(37) | OperationOutcome::Stopped(_)
         ));
-        assert!(released.load(Ordering::SeqCst));
+        assert!(released.load_seq_cst());
         let initial_settlement = operation.wait_settlement_for(std::time::Duration::ZERO).unwrap();
         assert!(matches!(
             initial_settlement,
@@ -350,7 +349,7 @@ mod tests {
             block_on(asynchronous.wait_outcome()).unwrap(),
             OperationOutcome::Succeeded(41)
         ));
-        assert!(released.load(Ordering::SeqCst));
+        assert!(released.load_seq_cst());
         assert_eq!(block_on(asynchronous.wait_settlement()).operation_id, id);
 
         let inner = group

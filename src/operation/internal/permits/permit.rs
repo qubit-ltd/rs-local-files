@@ -7,7 +7,6 @@
 // =============================================================================
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use super::permit_state::PermitState;
 
@@ -47,25 +46,17 @@ impl Permit {
         let Some(next_amount) = self.amount.checked_add(amount) else {
             return Err((self.state.limit, 0, amount));
         };
-        let mut current = self.state.used.load(Ordering::Acquire);
-        loop {
-            let Some(next_used) = current.checked_add(amount) else {
-                return Err((self.state.limit, self.state.limit.saturating_sub(current), amount));
-            };
-            if next_used > self.state.limit {
-                return Err((self.state.limit, self.state.limit.saturating_sub(current), amount));
+        let limit = self.state.limit;
+        match self
+            .state
+            .used
+            .try_fetch_update(|current| current.checked_add(amount).filter(|&next| next <= limit))
+        {
+            Ok(_) => {
+                self.amount = next_amount;
+                Ok(())
             }
-            match self
-                .state
-                .used
-                .compare_exchange_weak(current, next_used, Ordering::AcqRel, Ordering::Acquire)
-            {
-                Ok(_) => {
-                    self.amount = next_amount;
-                    return Ok(());
-                }
-                Err(actual) => current = actual,
-            }
+            Err(observed) => Err((limit, limit.saturating_sub(observed), amount)),
         }
     }
 
@@ -75,13 +66,27 @@ impl Permit {
     pub(crate) fn shrink(&mut self, amount: usize) {
         let released = amount.min(self.amount);
         self.amount -= released;
-        self.state.used.fetch_sub(released, Ordering::AcqRel);
+        self.state.used.fetch_sub(released);
     }
 }
 
 impl Drop for Permit {
     /// Returns all units still held when the permit is dropped.
     fn drop(&mut self) {
-        self.state.used.fetch_sub(self.amount, Ordering::AcqRel);
+        self.state.used.fetch_sub(self.amount);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::permit_pool::PermitPool;
+
+    #[test]
+    fn test_try_grow_reports_capacity_from_rejected_observation() {
+        let pool = PermitPool::new(3);
+        let mut permit = pool.try_acquire(2).unwrap();
+
+        assert_eq!(permit.try_grow(2), Err((3, 1, 2)));
+        assert_eq!(pool.used(), 2);
     }
 }

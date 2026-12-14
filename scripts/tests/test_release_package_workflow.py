@@ -67,7 +67,7 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
         self.assertRegex(workflow, r"(?m)^name: Release package validation$")
         self.assertRegex(workflow, r"(?m)^on:\n  workflow_dispatch:\s*$")
         self.assertIn("uses: actions/checkout@v6", workflow)
-        self.assertIn("toolchain: 1.94.0", workflow)
+        self.assertIn("toolchain: 1.100.1", workflow)
         self.assertLess(
             workflow.index("rs-infra-verify run --suite package"),
             workflow.index("./scripts/check_release_package.sh"),

@@ -187,8 +187,8 @@ fn query_filesystem(
 /// * `file` is the retained descriptor whose filesystem is inspected.
 #[cfg(target_os = "linux")]
 fn filesystem_facts(file: &File) -> io::Result<LocalFileSystemObservation> {
-    // SAFETY: `statfs` is initialized by fstatfs on success and the descriptor is
-    // valid.
+    // SAFETY: `statfs` is initialized by fstatfs on success and the descriptor
+    // is valid.
     let mut stats = unsafe { std::mem::zeroed::<libc::statfs>() };
     // SAFETY: the descriptor and writable output are valid for this call.
     if unsafe { libc::fstatfs(file.as_raw_fd(), &mut stats) } == -1 {
@@ -224,8 +224,8 @@ fn filesystem_facts(file: &File) -> io::Result<LocalFileSystemObservation> {
 /// * `file` is the retained descriptor whose filesystem is inspected.
 #[cfg(target_os = "macos")]
 fn filesystem_facts(file: &File) -> io::Result<LocalFileSystemObservation> {
-    // SAFETY: `statfs` is initialized by fstatfs on success and the descriptor is
-    // valid.
+    // SAFETY: `statfs` is initialized by fstatfs on success and the descriptor
+    // is valid.
     let mut stats = unsafe { std::mem::zeroed::<libc::statfs>() };
     // SAFETY: the descriptor and writable output are valid for this call.
     if unsafe { libc::fstatfs(file.as_raw_fd(), &mut stats) } == -1 {
@@ -356,8 +356,8 @@ fn query_linux_acl(
 ) -> io::Result<LocalAclPresence> {
     let mut buffer = Vec::new();
     for _ in 0..ACL_RETRIES {
-        // SAFETY: xattr name is NUL-terminated; null output with size zero requests its
-        // length.
+        // SAFETY: xattr name is NUL-terminated; null output with size zero
+        // requests its length.
         let length = unsafe { libc::fgetxattr(file.as_raw_fd(), name.as_ptr().cast(), std::ptr::null_mut(), 0) };
         if length == -1 {
             let error = io::Error::last_os_error();
@@ -376,8 +376,8 @@ fn query_linux_acl(
             .try_reserve_exact(length)
             .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, "ACL allocation failed"))?;
         buffer.resize(length, 0);
-        // SAFETY: the buffer has `length` writable bytes and the descriptor/name remain
-        // valid.
+        // SAFETY: the buffer has `length` writable bytes and the
+        // descriptor/name remain valid.
         let read = unsafe {
             libc::fgetxattr(
                 file.as_raw_fd(),
@@ -434,7 +434,7 @@ fn validate_linux_acl(bytes: &[u8], max_entries: Option<usize>) -> io::Result<()
     let mut other = 0;
     let mut mask = 0;
     let mut named_entries = 0;
-    for entry in bytes[4..].chunks_exact(LINUX_ACL_ENTRY_SIZE) {
+    for entry in bytes[4..].as_chunks::<LINUX_ACL_ENTRY_SIZE>().0 {
         let tag = u16::from_le_bytes(entry[0..2].try_into().map_err(|_| invalid_acl())?);
         let perm = u16::from_le_bytes(entry[2..4].try_into().map_err(|_| invalid_acl())?);
         let id = u32::from_le_bytes(entry[4..8].try_into().map_err(|_| invalid_acl())?);

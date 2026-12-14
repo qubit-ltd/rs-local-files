@@ -189,11 +189,10 @@ impl<T: Send + 'static, E: Send + 'static> Drop for AsyncLocalOperation<T, E> {
 mod tests {
     use std::future::Future;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
-    use std::sync::atomic::Ordering;
     use std::task::Wake;
     use std::task::Waker;
 
+    use qubit_atomic::atomic::primitive::AtomicBool;
     use qubit_operation::GroupOptions;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
@@ -206,7 +205,7 @@ mod tests {
 
     impl Drop for DropFlag {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.store_seq_cst(true);
         }
     }
 
@@ -261,14 +260,14 @@ mod tests {
             match operation.try_take_outcome().unwrap() {
                 Some(outcome) => break outcome,
                 None => {
-                    assert!(!released.load(Ordering::SeqCst));
+                    assert!(!released.load_seq_cst());
                     assert!(std::time::Instant::now() < deadline, "operation did not finish");
                     std::thread::yield_now();
                 }
             }
         };
         assert!(matches!(outcome, OperationOutcome::Succeeded(17)));
-        assert!(released.load(Ordering::SeqCst));
+        assert!(released.load_seq_cst());
         assert_eq!(block_on(operation.wait_settlement()).operation_id, id);
     }
 
@@ -290,7 +289,7 @@ mod tests {
             OperationOutcome::Failed("expected failure")
         ));
         let _ = operation.request_stop(qubit_operation::StopReason::UserCancelled);
-        assert!(released.load(Ordering::SeqCst));
+        assert!(released.load_seq_cst());
     }
 
     #[test]
@@ -305,7 +304,7 @@ mod tests {
         };
         let mut sync = operation.into_sync();
         assert!(matches!(sync.wait_outcome().unwrap(), OperationOutcome::Succeeded(23)));
-        assert!(released.load(Ordering::SeqCst));
+        assert!(released.load_seq_cst());
         sync.wait_settlement().unwrap();
 
         let inner = block_on(group.try_submit_async(OperationOptions::default(), |_| async { Ok::<_, ()>(29_u8) }))
@@ -316,7 +315,7 @@ mod tests {
             budget: Some(budget(&released)),
         };
         let observer = operation.into_observer();
-        assert!(released.load(Ordering::SeqCst));
+        assert!(released.load_seq_cst());
         assert_eq!(block_on(observer.wait_settlement()).operation_id, observer.id());
     }
 
@@ -331,6 +330,6 @@ mod tests {
             budget: Some(budget(&released)),
         };
         drop(operation);
-        assert!(released.load(Ordering::SeqCst));
+        assert!(released.load_seq_cst());
     }
 }

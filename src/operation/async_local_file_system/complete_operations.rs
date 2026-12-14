@@ -1823,10 +1823,9 @@ mod stop_gate_tests {
     use std::path::Path;
     use std::path::PathBuf;
     use std::sync::Arc;
-    use std::sync::atomic::AtomicUsize;
-    use std::sync::atomic::Ordering;
     use std::sync::mpsc;
 
+    use qubit_atomic::atomic::primitive::AtomicUsize;
     use qubit_operation::EffectFact;
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
@@ -2000,7 +1999,7 @@ mod stop_gate_tests {
                     super::stop_outcome::<super::LocalCreateDirectoryOperationResult, super::LocalFileError>(&scope)
                         .is_some()
                 );
-                let result = before_native_call(&scope, || native_calls_for_task.fetch_add(1, Ordering::SeqCst));
+                let result = before_native_call(&scope, || native_calls_for_task.seq_cst().fetch_add(1));
                 Ok::<_, ()>(result.map_err(|stop| stop.reason))
             })
             .unwrap();
@@ -2013,7 +2012,7 @@ mod stop_gate_tests {
             operation.wait_outcome().unwrap(),
             OperationOutcome::Stopped(report) if report.reason == StopReason::UserCancelled
         ));
-        assert_eq!(native_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(native_calls.load_seq_cst(), 0);
     }
 
     #[test]

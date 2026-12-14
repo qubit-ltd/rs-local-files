@@ -650,13 +650,13 @@ mod tests {
     #[test]
     fn test_returned_live_file_retains_recovery_handle_quota_until_drop() {
         use std::sync::Arc;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
+
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         struct QuotaToken(Arc<AtomicUsize>);
         impl Drop for QuotaToken {
             fn drop(&mut self) {
-                self.0.fetch_sub(2, Ordering::AcqRel);
+                self.0.fetch_sub(2);
             }
         }
 
@@ -676,16 +676,16 @@ mod tests {
         let used = Arc::new(AtomicUsize::new(2));
         let retained_quota: Arc<dyn Send + Sync> = Arc::new(QuotaToken(Arc::clone(&used)));
         assert_eq!(recovery.retain_handle_quota(retained_quota), 2);
-        assert_eq!(used.load(Ordering::Acquire), 2);
+        assert_eq!(used.load(), 2);
         let debug = format!("{recovery:?}");
         assert!(debug.contains("RetainedHandleQuota"));
         assert!(!debug.contains("QuotaToken"), "quota debug output must stay redacted");
 
         let mut returned = recovery.into_file().expect("extract the live file owner");
-        assert_eq!(used.load(Ordering::Acquire), 2, "extracted owner must retain its quota");
+        assert_eq!(used.load(), 2, "extracted owner must retain its quota");
         returned.cleanup().expect("cleanup releases the native handles");
 
-        assert_eq!(used.load(Ordering::Acquire), 0, "cleanup refunds the released handles");
+        assert_eq!(used.load(), 0, "cleanup refunds the released handles");
         assert!(!path.exists());
         assert!(!sandbox.exists());
     }

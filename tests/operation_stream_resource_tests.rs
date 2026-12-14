@@ -69,7 +69,7 @@ fn test_reader_claim_is_exclusive_and_panicking_driver_becomes_io_error() {
     };
     assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
 
-    let error = match poll(|cx| Box::pin(reader.seek(SeekFrom::Start(0))).as_mut().poll(cx)) {
+    let error = match poll(|cx| std::pin::pin!(reader.seek(SeekFrom::Start(0))).poll(cx)) {
         Poll::Ready(Err(error)) => error,
         other => panic!("expected a contained driver panic, got {other:?}"),
     };
@@ -79,7 +79,7 @@ fn test_reader_claim_is_exclusive_and_panicking_driver_becomes_io_error() {
 #[test]
 fn test_close_and_drop_contain_driver_panics() {
     let mut reader = AsyncLocalFileReader::new(resource()).unwrap();
-    let error = match poll(|cx| Box::pin(reader.close()).as_mut().poll(cx)) {
+    let error = match poll(|cx| std::pin::pin!(reader.close()).poll(cx)) {
         Poll::Ready(Err(error)) => error,
         other => panic!("expected a contained driver panic, got {other:?}"),
     };
@@ -90,13 +90,13 @@ fn test_close_and_drop_contain_driver_panics() {
 #[test]
 fn test_writer_commit_and_close_contain_driver_panics() {
     let mut writer = AsyncLocalFileWriter::new(resource()).unwrap();
-    let error = match poll(|cx| Box::pin(writer.commit()).as_mut().poll(cx)) {
+    let error = match poll(|cx| std::pin::pin!(writer.commit()).poll(cx)) {
         Poll::Ready(Err(error)) => error,
         other => panic!("expected a contained commit driver panic, got {other:?}"),
     };
     assert!(!error.retryable());
 
-    let error = match poll(|cx| Box::pin(writer.close()).as_mut().poll(cx)) {
+    let error = match poll(|cx| std::pin::pin!(writer.close()).poll(cx)) {
         Poll::Ready(Err(error)) => error,
         other => panic!("expected a contained close driver panic, got {other:?}"),
     };

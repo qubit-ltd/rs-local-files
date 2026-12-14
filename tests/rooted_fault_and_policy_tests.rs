@@ -1422,7 +1422,8 @@ fn test_rooted_writer_exercises_destination_identity_fault_boundaries() {
             Some(libc::EIO),
             LocalFileErrorKind::Io,
         ),
-        // The remaining selectors fail during descriptor-relative identity verification.
+        // The remaining selectors fail during descriptor-relative identity
+        // verification.
         (
             "rooted-identity-mismatch",
             std::io::ErrorKind::InvalidInput,

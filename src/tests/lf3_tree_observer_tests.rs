@@ -1016,8 +1016,8 @@ fn test_lf3_tree_special_file_rejection_is_independent() {
         .expect("stage should be created");
     let fifo = fixture.path().join(stage.relative_name()).join("pipe");
     let path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).expect("fixture path has no NUL");
-    // SAFETY: `path` is NUL terminated and points to a writable child path in the
-    // fixture.
+    // SAFETY: `path` is NUL terminated and points to a writable child path in
+    // the fixture.
     assert_eq!(0, unsafe { mkfifo(path.as_ptr(), 0o600) });
     let mut observer = stage
         .observe_tree_with_options(&LocalListOptions::new())

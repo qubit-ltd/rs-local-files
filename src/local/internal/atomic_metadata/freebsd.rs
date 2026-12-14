@@ -180,8 +180,8 @@ fn list_attributes(file: &File, namespace: libc::c_int) -> Result<BTreeSet<Vec<u
             }
         },
         |buffer| {
-            // SAFETY: `buffer` is writable for its full length and the descriptor
-            // remains live for this non-retaining call.
+            // SAFETY: `buffer` is writable for its full length and the
+            // descriptor remains live for this non-retaining call.
             let read =
                 unsafe { libc::extattr_list_fd(file.as_raw_fd(), namespace, buffer.as_mut_ptr().cast(), buffer.len()) };
             if read == -1 {
@@ -338,8 +338,8 @@ fn get_optional_attribute(file: &File, namespace: libc::c_int, name: &[u8]) -> R
             }
         },
         |value| {
-            // SAFETY: `value` is writable for its full length and the descriptor
-            // and name remain live for this non-retaining call.
+            // SAFETY: `value` is writable for its full length and the
+            // descriptor and name remain live for this non-retaining call.
             let read = unsafe {
                 libc::extattr_get_fd(
                     file.as_raw_fd(),

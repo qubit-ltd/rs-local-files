@@ -11,13 +11,12 @@
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::AtomicUsize;
-use std::sync::atomic::Ordering;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Wake;
 use std::task::Waker;
 
+use qubit_atomic::atomic::primitive::AtomicUsize;
 use qubit_local_files::LocalExecutionConfig;
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::operation::LocalCreateFailure;
@@ -64,7 +63,7 @@ impl Wake for ThreadWake {
 fn block_on<F: Future>(future: F) -> F::Output {
     let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
     let mut context = Context::from_waker(&waker);
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     loop {
         match future.as_mut().poll(&mut context) {
             Poll::Ready(value) => return value,
@@ -408,7 +407,7 @@ struct RetryOwner {
 }
 impl Drop for RetryOwner {
     fn drop(&mut self) {
-        self.live.fetch_sub(1, Ordering::SeqCst);
+        self.live.seq_cst().fetch_sub(1);
     }
 }
 struct RetryOnceCleanup {
@@ -416,7 +415,7 @@ struct RetryOnceCleanup {
 }
 impl AsyncCleanup<RetryOwner> for RetryOnceCleanup {
     fn cleanup(self: Arc<Self>, owner: RetryOwner, _context: CleanupContext) -> CleanupFuture<RetryOwner> {
-        let attempt = self.attempts.fetch_add(1, Ordering::SeqCst);
+        let attempt = self.attempts.seq_cst().fetch_add(1);
         if attempt == 0 {
             let failure = CleanupFailure {
                 resource_id: owner
@@ -474,7 +473,7 @@ fn test_public_recovery_retry_and_store_transfer_preserve_the_same_owner() {
             }
         })
         .expect("operation completion");
-    assert_eq!(live.load(Ordering::SeqCst), 1);
+    assert_eq!(live.load_seq_cst(), 1);
     assert_eq!(completion.settlement.recoveries.len(), 1);
     let recovery = completion.settlement.recoveries[0].clone();
     let initial = recovery.snapshot();
@@ -495,7 +494,7 @@ fn test_public_recovery_retry_and_store_transfer_preserve_the_same_owner() {
         .wait()
         .expect("retry result");
     assert!(retried.failures.is_empty());
-    assert_eq!(live.load(Ordering::SeqCst), 0);
+    assert_eq!(live.load_seq_cst(), 0);
     assert_eq!(store.snapshot().resources, 0);
     store.request_shutdown().wait().expect("shutdown");
 }
@@ -565,7 +564,7 @@ fn test_stop_after_creation_before_commit_retains_the_original_owner() {
                 let reservation = scope.reserve_resource().map_err(LocalCreateFailure::Reservation)?;
                 started_tx.send(()).expect("test receiver");
                 gate.await;
-                live.fetch_add(1, Ordering::SeqCst);
+                live.seq_cst().fetch_add(1);
                 let owner = RetryOwner {
                     id: Arc::clone(&id_slot),
                     live: Arc::clone(&live),
@@ -595,7 +594,7 @@ fn test_stop_after_creation_before_commit_retains_the_original_owner() {
     open.open();
     let _outcome = block_on(operation.wait_outcome()).expect("outcome available");
     let settlement = block_on(operation.wait_settlement());
-    assert_eq!(live.load(Ordering::SeqCst), 1);
+    assert_eq!(live.load_seq_cst(), 1);
     assert_eq!(settlement.recoveries.len(), 1);
     assert_eq!(
         settlement.recoveries[0].snapshot().resources.as_ref(),
@@ -607,7 +606,7 @@ fn test_stop_after_creation_before_commit_retains_the_original_owner() {
         .wait()
         .expect("retry result");
     assert!(retry.failures.is_empty());
-    assert_eq!(live.load(Ordering::SeqCst), 0);
+    assert_eq!(live.load_seq_cst(), 0);
 }
 
 #[test]
@@ -626,7 +625,7 @@ fn test_exhausted_resource_capacity_skips_creation() {
                     Err(qubit_operation::ResourceCapacityError::CapacityExceeded) => Ok::<(), ()>(()),
                     Err(error) => panic!("unexpected reservation error: {error}"),
                     Ok(_reservation) => {
-                        creates.fetch_add(1, Ordering::SeqCst);
+                        creates.seq_cst().fetch_add(1);
                         Ok::<(), ()>(())
                     }
                 }
@@ -634,7 +633,7 @@ fn test_exhausted_resource_capacity_skips_creation() {
         })
         .expect("operation run");
     assert!(matches!(result, OperationOutcome::Succeeded(())));
-    assert_eq!(creates.load(Ordering::SeqCst), 0);
+    assert_eq!(creates.load_seq_cst(), 0);
 }
 
 #[test]

@@ -447,9 +447,10 @@ pub(crate) fn sync_parent_dir(path: &Path) -> Result<()> {
         path,
         |parent_dir| {
             let parent = wide_path(parent_dir)?;
-            // SAFETY: `parent` is a live NUL-terminated UTF-16 buffer without interior
-            // NULs; the remaining constants are documented CreateFileW access, share,
-            // disposition, and directory flags. Null optional pointers are permitted.
+            // SAFETY: `parent` is a live NUL-terminated UTF-16 buffer without
+            // interior NULs; the remaining constants are documented CreateFileW
+            // access, share, disposition, and directory flags. Null optional
+            // pointers are permitted.
             let handle = unsafe {
                 CreateFileW(
                     parent.as_ptr(),
@@ -464,9 +465,9 @@ pub(crate) fn sync_parent_dir(path: &Path) -> Result<()> {
             if handle == INVALID_HANDLE_VALUE {
                 return Err(std::io::Error::last_os_error());
             }
-            // SAFETY: the handle was checked against INVALID_HANDLE_VALUE and is a
-            // uniquely owned CreateFileW result. Transferring it to File ensures it is
-            // closed exactly once when `directory` is dropped.
+            // SAFETY: the handle was checked against INVALID_HANDLE_VALUE and
+            // is a uniquely owned CreateFileW result. Transferring it to File
+            // ensures it is closed exactly once when `directory` is dropped.
             Ok(unsafe { File::from_raw_handle(handle) })
         },
         |directory| directory.sync_all(),

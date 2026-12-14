@@ -6,7 +6,7 @@
 
 ## Purpose and Audience
 
-This guide covers `qubit-local-files` 0.6.0 on Rust 1.94 or newer. It is for
+This guide covers `qubit-local-files` 0.6.0 on Rust 1.100.1 or newer. It is for
 applications that operate on the host filesystem or need operations restricted
 to one opened directory. It is not a provider registry, a remote filesystem
 API, or a replacement for provider-level logical paths. The synchronous API

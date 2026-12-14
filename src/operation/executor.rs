@@ -596,11 +596,11 @@ mod tests {
     #[test]
     fn test_replacing_a_control_waker_wakes_only_the_latest_waiter() {
         use std::sync::Arc;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
         use std::task::Context;
         use std::task::Wake;
         use std::task::Waker;
+
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         struct CountWake(Arc<AtomicUsize>);
         impl Wake for CountWake {
@@ -609,7 +609,7 @@ mod tests {
             }
 
             fn wake_by_ref(self: &Arc<Self>) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
             }
         }
 
@@ -654,8 +654,8 @@ mod tests {
             parent.wait_outcome().unwrap(),
             OperationOutcome::Succeeded(())
         ));
-        assert_eq!(old_wakes.load(Ordering::SeqCst), 0);
-        assert_eq!(latest_wakes.load(Ordering::SeqCst), 1);
+        assert_eq!(old_wakes.load_seq_cst(), 0);
+        assert_eq!(latest_wakes.load_seq_cst(), 1);
     }
     /// Runs the test panicking waker does not unwind or corrupt control state
     /// behavior while preserving the operation lifecycle invariants.
@@ -1011,8 +1011,7 @@ mod tests {
 
     #[test]
     fn test_queued_stop_skips_worker_and_worker_panic_becomes_execution_failure() {
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(
@@ -1040,7 +1039,7 @@ mod tests {
         let executions = std::sync::Arc::new(AtomicUsize::new(0));
         let executions_for_job = std::sync::Arc::clone(&executions);
         let queued = make_job(&executor, move |_| {
-            executions_for_job.fetch_add(1, Ordering::SeqCst);
+            executions_for_job.seq_cst().fetch_add(1);
             OperationOutcome::Succeeded(())
         });
         let queued_for_control = std::sync::Arc::clone(&queued);
@@ -1059,7 +1058,7 @@ mod tests {
             queued_handle.wait_outcome().unwrap(),
             OperationOutcome::Stopped(_)
         ));
-        assert_eq!(executions.load(Ordering::SeqCst), 0);
+        assert_eq!(executions.load_seq_cst(), 0);
 
         let panicking = make_job(&executor, |_| -> OperationOutcome<(), ()> {
             panic!("injected worker task panic")
@@ -1075,11 +1074,11 @@ mod tests {
     /// behavior while preserving the operation lifecycle invariants.
     #[test]
     fn test_stop_after_bind_before_activate_prevents_task_from_running() {
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
         use std::task::Context;
         use std::task::Wake;
         use std::task::Waker;
+
+        use qubit_atomic::atomic::primitive::AtomicUsize;
         /// Represents notify within the local operation subsystem.
         struct Notify(std::sync::mpsc::Sender<()>);
         impl Wake for Notify {
@@ -1103,7 +1102,7 @@ mod tests {
             .try_submit(Default::default(), move |scope| {
                 let count = std::sync::Arc::clone(&executions_for_parent);
                 let prepared = make_job(&executor, move |_| {
-                    count.fetch_add(1, Ordering::SeqCst);
+                    count.seq_cst().fetch_add(1);
                     OperationOutcome::Succeeded(())
                 });
                 let id = scope.id();
@@ -1129,7 +1128,7 @@ mod tests {
             })
             .unwrap();
         let _ = parent.wait_outcome().unwrap();
-        assert_eq!(executions.load(Ordering::SeqCst), 0);
+        assert_eq!(executions.load_seq_cst(), 0);
     }
     /// Runs the test disk permits are finite and return when released behavior
     /// while preserving the operation lifecycle invariants.
@@ -1153,8 +1152,7 @@ mod tests {
     /// permit behavior while preserving the operation lifecycle invariants.
     #[test]
     fn test_cleanup_permit_quota_and_rejected_enqueue_preserve_job_and_permit() {
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(
@@ -1173,14 +1171,14 @@ mod tests {
         let calls_for_job = std::sync::Arc::clone(&calls);
         let result = executor.enqueue_cleanup(
             Box::new(move || {
-                calls_for_job.fetch_add(1, Ordering::SeqCst);
+                calls_for_job.seq_cst().fetch_add(1);
             }),
             permit,
         );
         let (job, permit) = result.expect_err("stopped queue must reject cleanup");
         assert_eq!(executor.inner.cleanup_slots.used(), 1);
         job();
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load_seq_cst(), 1);
         drop(permit);
         assert_eq!(executor.inner.cleanup_slots.used(), 0);
     }
@@ -1216,8 +1214,7 @@ mod tests {
     /// permit or execute after the worker queue has stopped.
     #[test]
     fn test_enqueue_task_rejection_returns_admission_capacity() {
-        use std::sync::atomic::AtomicBool;
-        use std::sync::atomic::Ordering;
+        use qubit_atomic::atomic::primitive::AtomicBool;
 
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(manager, LocalExecutionConfig::default()).unwrap();
@@ -1227,11 +1224,11 @@ mod tests {
         let executed_by_task = std::sync::Arc::clone(&executed);
         assert!(
             executor
-                .enqueue_task(move || executed_by_task.store(true, Ordering::SeqCst))
+                .enqueue_task(move || executed_by_task.store_seq_cst(true))
                 .is_err()
         );
         assert_eq!(executor.inner.queue_slots.used(), 0);
-        assert!(!executed.load(Ordering::SeqCst));
+        assert!(!executed.load_seq_cst());
         assert!(executor.reserve_slot().is_some());
     }
     /// Runs the test dropping executor drains queued work and stops queue

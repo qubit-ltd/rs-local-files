@@ -621,8 +621,9 @@ impl AsyncLocalFileSystem {
                 }
                 #[cfg(feature = "test-support")]
                 if crate::local::test_support_enabled_for_path("async-open-writer-post-open-failure", &execution_path) {
-                    // The registered owner now holds the native writer, so dropping its reference
-                    // exercises the same terminal cleanup path as a late stop request.
+                    // The registered owner now holds the native writer, so
+                    // dropping its reference exercises the same terminal
+                    // cleanup path as a late stop request.
                     drop(resource);
                     let error = crate::LocalFileError::from_io(
                         crate::LocalFileOperation::OpenWriter,
@@ -1614,22 +1615,22 @@ mod tests {
     #[test]
     fn test_constructor_worker_delivers_panicking_payload_error_and_continues() {
         use std::future::Future;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
         use std::task::Context;
         use std::task::Waker;
         use std::time::Duration;
 
+        use qubit_atomic::atomic::primitive::AtomicUsize;
+
         struct PanicOnDrop(Arc<AtomicUsize>);
         impl Drop for PanicOnDrop {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
                 panic!("async constructor panic payload destructor panicked");
             }
         }
 
         fn bounded_poll<F: Future>(future: F) -> Option<F::Output> {
-            let mut future = Box::pin(future);
+            let mut future = std::pin::pin!(future);
             let mut context = Context::from_waker(Waker::noop());
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             loop {
@@ -1654,7 +1655,7 @@ mod tests {
         .expect_err("constructor panic is delivered as an I/O error");
         assert_eq!(crate::LocalFileErrorKind::Io, error.kind());
         assert_eq!(crate::LocalFileOperation::Configure, error.operation());
-        assert_eq!(1, drops.load(Ordering::SeqCst));
+        assert_eq!(1, drops.load_seq_cst());
 
         let value = bounded_poll(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(29)))
             .expect("the same executor continues after the panicking task")
@@ -1803,7 +1804,7 @@ mod tests {
         let second_waker = Waker::from(Arc::new(ChannelWake(second_wake_tx)));
         let mut first_context = Context::from_waker(&first_waker);
         let mut second_context = Context::from_waker(&second_waker);
-        let mut future = Box::pin(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(23)));
+        let mut future = std::pin::pin!(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(23)));
 
         assert!(matches!(future.as_mut().poll(&mut first_context), Poll::Pending));
         assert!(matches!(future.as_mut().poll(&mut second_context), Poll::Pending));
@@ -1824,12 +1825,12 @@ mod tests {
 
     #[test]
     fn test_worker_constructor_contains_clone_drop_panic_after_completion_races_poll() {
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
         use std::sync::mpsc;
         use std::task::RawWaker;
         use std::task::RawWakerVTable;
         use std::time::Duration;
+
+        use qubit_atomic::atomic::primitive::AtomicUsize;
 
         struct CloneRaceProbe {
             release_worker: Mutex<Option<mpsc::Sender<()>>>,
@@ -1841,7 +1842,7 @@ mod tests {
         struct PanicPayload(Arc<AtomicUsize>);
         impl Drop for PanicPayload {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
             }
         }
 
@@ -1857,7 +1858,8 @@ mod tests {
         }
 
         unsafe fn clone_after_releasing_worker(data: *const ()) -> RawWaker {
-            // SAFETY: the probe outlives the future poll and all raw-waker callbacks.
+            // SAFETY: the probe outlives the future poll and all raw-waker
+            // callbacks.
             let probe = unsafe { &*(data.cast::<CloneRaceProbe>()) };
             probe
                 .release_worker
@@ -1883,9 +1885,10 @@ mod tests {
         unsafe fn no_op_raw_waker(_: *const ()) {}
 
         unsafe fn panic_on_cloned_waker_drop(data: *const ()) {
-            // SAFETY: the probe outlives the cloned waker dropped during this poll.
+            // SAFETY: the probe outlives the cloned waker dropped during this
+            // poll.
             let probe = unsafe { &*(data.cast::<CloneRaceProbe>()) };
-            probe.panicking_clone_drops.fetch_add(1, Ordering::SeqCst);
+            probe.panicking_clone_drops.seq_cst().fetch_add(1);
             std::panic::panic_any(PanicPayload(Arc::clone(&probe.panic_payload_drops)));
         }
 
@@ -1925,7 +1928,7 @@ mod tests {
         let (worker_wake_tx, worker_wake_rx) = mpsc::channel();
         let first_waker = Waker::from(Arc::new(ChannelWake(worker_wake_tx)));
         let mut first_context = Context::from_waker(&first_waker);
-        let mut future = Box::pin(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(37)));
+        let mut future = std::pin::pin!(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(37)));
         assert!(matches!(future.as_mut().poll(&mut first_context), Poll::Pending));
 
         let probe = CloneRaceProbe {
@@ -1934,8 +1937,8 @@ mod tests {
             panicking_clone_drops: Arc::new(AtomicUsize::new(0)),
             panic_payload_drops: Arc::new(AtomicUsize::new(0)),
         };
-        // SAFETY: the probe remains alive through the second poll and its cloned waker
-        // drop.
+        // SAFETY: the probe remains alive through the second poll and its
+        // cloned waker drop.
         let completion_race_waker = unsafe {
             Waker::from_raw(RawWaker::new(
                 (&probe as *const CloneRaceProbe).cast(),
@@ -1949,12 +1952,12 @@ mod tests {
             Poll::Ready(Ok(37))
         ));
         assert_eq!(
-            probe.panicking_clone_drops.load(Ordering::SeqCst),
+            probe.panicking_clone_drops.load_seq_cst(),
             1,
             "the unused cloned waker is dropped after worker completion races the poll"
         );
         assert_eq!(
-            probe.panic_payload_drops.load(Ordering::SeqCst),
+            probe.panic_payload_drops.load_seq_cst(),
             1,
             "the panic payload from the cloned waker drop is disposed"
         );
@@ -1964,23 +1967,23 @@ mod tests {
     #[test]
     fn test_constructor_completion_survives_panicking_waker_payload_destructors() {
         use std::future::Future;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::atomic::Ordering;
         use std::sync::mpsc;
         use std::task::RawWaker;
         use std::task::RawWakerVTable;
         use std::time::Duration;
 
+        use qubit_atomic::atomic::primitive::AtomicUsize;
+
         struct SecondaryPayload(Arc<AtomicUsize>);
         impl Drop for SecondaryPayload {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
             }
         }
         struct PanicPayload(Arc<AtomicUsize>);
         impl Drop for PanicPayload {
             fn drop(&mut self) {
-                self.0.fetch_add(1, Ordering::SeqCst);
+                self.0.seq_cst().fetch_add(1);
                 std::panic::panic_any(SecondaryPayload(Arc::clone(&self.0)));
             }
         }
@@ -1997,7 +2000,8 @@ mod tests {
             }
         }
         unsafe fn clone_waker(data: *const ()) -> RawWaker {
-            // SAFETY: every data pointer is a live Box<RawWake> owned by its RawWaker.
+            // SAFETY: every data pointer is a live Box<RawWake> owned by its
+            // RawWaker.
             let state = unsafe { &*(data.cast::<RawWake>()) };
             let clone = Box::new(RawWake {
                 sender: state.sender.clone(),
@@ -2007,18 +2011,21 @@ mod tests {
             RawWaker::new(Box::into_raw(clone).cast(), &RAW_WAKER_VTABLE)
         }
         unsafe fn wake(data: *const ()) {
-            // SAFETY: wake consumes the Box<RawWake> represented by this RawWaker.
+            // SAFETY: wake consumes the Box<RawWake> represented by this
+            // RawWaker.
             let state = unsafe { Box::from_raw(data.cast_mut().cast::<RawWake>()) };
             let _ = state.sender.send(());
             drop(state);
         }
         unsafe fn wake_by_ref(data: *const ()) {
-            // SAFETY: the borrowed RawWaker keeps its Box<RawWake> alive for this call.
+            // SAFETY: the borrowed RawWaker keeps its Box<RawWake> alive for
+            // this call.
             let state = unsafe { &*(data.cast::<RawWake>()) };
             let _ = state.sender.send(());
         }
         unsafe fn drop_waker(data: *const ()) {
-            // SAFETY: drop_waker consumes the Box<RawWake> represented by this RawWaker.
+            // SAFETY: drop_waker consumes the Box<RawWake> represented by this
+            // RawWaker.
             drop(unsafe { Box::from_raw(data.cast_mut().cast::<RawWake>()) });
         }
         static RAW_WAKER_VTABLE: RawWakerVTable = RawWakerVTable::new(clone_waker, wake, wake_by_ref, drop_waker);
@@ -2029,7 +2036,8 @@ mod tests {
                 drops,
                 panic_on_drop: false,
             });
-            // SAFETY: the vtable owns and releases exactly one Box<RawWake> per RawWaker.
+            // SAFETY: the vtable owns and releases exactly one Box<RawWake> per
+            // RawWaker.
             unsafe { Waker::from_raw(RawWaker::new(Box::into_raw(state).cast(), &RAW_WAKER_VTABLE)) }
         }
 
@@ -2059,28 +2067,25 @@ mod tests {
         let second_waker = make_waker(wake_tx, Arc::clone(&drops));
         let mut first_context = Context::from_waker(&first_waker);
         let mut second_context = Context::from_waker(&second_waker);
-        let mut future = Box::pin(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(31)));
+        let mut future = std::pin::pin!(super::run_on_worker(&executor, || Ok::<_, crate::LocalFileError>(31)));
 
         assert!(matches!(future.as_mut().poll(&mut first_context), Poll::Pending));
         assert!(matches!(future.as_mut().poll(&mut second_context), Poll::Pending));
-        assert!(
-            drops.load(Ordering::SeqCst) >= 2,
-            "replaced and unused wakers were disposed"
-        );
+        assert!(drops.load_seq_cst() >= 2, "replaced and unused wakers were disposed");
         release_tx.send(()).unwrap();
         wake_rx
             .recv_timeout(Duration::from_secs(5))
             .expect("worker notified the current waiter");
         assert!(matches!(future.as_mut().poll(&mut second_context), Poll::Ready(Ok(31))));
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while drops.load(Ordering::SeqCst) < 3 {
+        while drops.load_seq_cst() < 3 {
             assert!(
                 std::time::Instant::now() < deadline,
                 "worker wake payload was not disposed"
             );
             std::thread::yield_now();
         }
-        assert!(drops.load(Ordering::SeqCst) >= 3, "worker wake payload was disposed");
+        assert!(drops.load_seq_cst() >= 3, "worker wake payload was disposed");
 
         let (error_started_tx, error_started_rx) = mpsc::channel();
         let (error_release_tx, error_release_rx) = mpsc::channel();
@@ -2095,7 +2100,7 @@ mod tests {
         let (error_wake_tx, error_wake_rx) = mpsc::channel();
         let error_waker = make_waker(error_wake_tx, Arc::clone(&drops));
         let mut error_context = Context::from_waker(&error_waker);
-        let mut error_future = Box::pin(super::run_on_worker(&executor, || {
+        let mut error_future = std::pin::pin!(super::run_on_worker(&executor, || {
             Err::<(), _>(crate::LocalFileError::new(
                 crate::LocalFileErrorKind::Io,
                 crate::LocalFileOperation::Configure,
