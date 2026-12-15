@@ -627,6 +627,8 @@ mod tests {
     use std::fs::File;
 
     use super::LocalTempRecovery;
+    #[cfg(feature = "async")]
+    use super::RetainedHandleQuota;
     use crate::policy::LocalSymlinkPolicy;
     use crate::temp::LocalTempFile;
 
@@ -689,6 +691,7 @@ mod tests {
         let live = LocalTempFile::host(path.clone(), sandbox.clone(), file, LocalSymlinkPolicy::Reject)
             .expect("capture the live file identity");
         let mut recovery = LocalTempRecovery::from_file(live);
+        recovery.arm_cleanup_on_drop();
         assert_eq!(path.as_path(), recovery.path());
         assert!(
             recovery.identity().is_some(),
@@ -708,5 +711,14 @@ mod tests {
         assert_eq!(used.load(), 0, "cleanup refunds the released handles");
         assert!(!path.exists());
         assert!(!sandbox.exists());
+    }
+
+    #[cfg(feature = "async")]
+    #[test]
+    fn test_retained_handle_quota_debug_does_not_expose_owner() {
+        let quota = RetainedHandleQuota {
+            _quota: std::sync::Arc::new(()),
+        };
+        assert_eq!("RetainedHandleQuota", format!("{quota:?}"));
     }
 }
