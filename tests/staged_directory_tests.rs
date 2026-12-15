@@ -23,9 +23,22 @@ use qubit_local_files::policy::LocalOwnerAccessPolicy;
 use qubit_local_files::policy::LocalPrivacyRequirement;
 use qubit_local_files::policy::LocalTreeFinalAccess;
 
+fn fixture_tempdir() -> std::io::Result<tempfile::TempDir> {
+    let fixture = tempfile::tempdir()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::metadata(fixture.path())?;
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(permissions.mode() & !0o7000);
+        std::fs::set_permissions(fixture.path(), permissions)?;
+    }
+    Ok(fixture)
+}
+
 #[test]
 fn test_staged_directory_observes_validates_and_applies_access_policy() {
-    let fixture = tempfile::tempdir().expect("fixture should be created");
+    let fixture = fixture_tempdir().expect("fixture should be created");
     let filesystem = LocalFileSystem::host().expect("host filesystem should open");
     let parent = filesystem
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -69,7 +82,7 @@ fn test_staged_directory_observes_validates_and_applies_access_policy() {
 #[cfg(target_os = "linux")]
 #[test]
 fn test_staged_owner_policy_applies_to_nested_files_and_directories() {
-    let fixture = tempfile::tempdir().expect("fixture should be created");
+    let fixture = fixture_tempdir().expect("fixture should be created");
     let filesystem = LocalFileSystem::host().expect("host filesystem should open");
     let parent = filesystem
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -99,7 +112,7 @@ fn test_staged_owner_policy_applies_to_nested_files_and_directories() {
 fn test_staged_owner_policy_requires_traversal_only_for_nonempty_stages() {
     use std::os::unix::fs::PermissionsExt;
 
-    let fixture = tempfile::tempdir().expect("fixture should be created");
+    let fixture = fixture_tempdir().expect("fixture should be created");
     let filesystem = LocalFileSystem::host().expect("host filesystem should open");
     let parent = filesystem
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -165,7 +178,7 @@ fn test_staged_owner_policy_requires_traversal_only_for_nonempty_stages() {
 fn test_macos_staged_owner_policy_fails_closed_after_preserving_traversal_contract() {
     use std::os::unix::fs::PermissionsExt;
 
-    let fixture = tempfile::tempdir().expect("fixture should be created");
+    let fixture = fixture_tempdir().expect("fixture should be created");
     let filesystem = LocalFileSystem::host().expect("host filesystem should open");
     let parent = filesystem
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -227,7 +240,7 @@ fn test_macos_staged_owner_policy_fails_closed_after_preserving_traversal_contra
 #[cfg(unix)]
 #[test]
 fn test_private_staged_directory_writes_files_through_its_retained_parent_authority() {
-    let fixture = tempfile::tempdir().expect("fixture should be created");
+    let fixture = fixture_tempdir().expect("fixture should be created");
     let filesystem = LocalFileSystem::host().expect("host filesystem should open");
     let parent = filesystem
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
