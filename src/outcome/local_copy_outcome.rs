@@ -173,12 +173,17 @@ mod tests {
             false,
             LocalMetadataPreservePolicy::None,
         );
+        let outcome = std::hint::black_box(outcome);
         assert_eq!(LocalCopyStats::default(), outcome.stats());
         assert_eq!(LocalCopyMethod::StagedFile, outcome.method());
         assert!(!outcome.atomic());
         assert!(!outcome.durable());
         assert!(!outcome.destination_changed());
         assert_eq!(LocalMetadataPreservePolicy::None, outcome.metadata_preservation());
-        assert!(outcome.with_destination_changed().destination_changed());
+        assert!(
+            std::hint::black_box(outcome)
+                .with_destination_changed()
+                .destination_changed()
+        );
     }
 }
