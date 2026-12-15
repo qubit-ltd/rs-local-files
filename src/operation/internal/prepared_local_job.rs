@@ -578,6 +578,11 @@ where
                 Ok(outcome) => outcome,
                 Err(payload) => {
                     dispose_panic_payload(payload);
+                    if let Some(permit) = this._owned_permit.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        let mut permit = permit.lock().unwrap_or_else(|e| e.into_inner());
+                        let amount = permit.amount();
+                        permit.shrink(amount);
+                    }
                     OperationOutcome::ExecutionFailed(ExecutionFailure {
                         operation_id: id,
                         summary: DiagnosticSummary::new("local worker job panicked"),
@@ -1668,6 +1673,39 @@ mod tests {
             panic_handle.wait_outcome().unwrap(),
             OperationOutcome::ExecutionFailed(_)
         ));
+    }
+
+    #[test]
+    fn test_panicked_job_releases_owned_bytes_before_handle_drop() {
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            LocalExecutionConfig {
+                max_owned_bytes: 8,
+                ..LocalExecutionConfig::default()
+            },
+        )
+        .unwrap();
+        let job = PreparedLocalJob::new(
+            Arc::clone(&executor.inner),
+            (),
+            executor.reserve_slot().unwrap(),
+            Arc::new(Mutex::new(executor.reserve_bytes(8).unwrap())),
+            executor.reserve_handle().unwrap(),
+            LocalFactObserver::new(),
+            |_| -> OperationOutcome<(), ()> { panic!("worker panic") },
+        );
+        let mut handle = manager.try_submit_external(Default::default(), job).unwrap();
+        assert!(matches!(
+            handle.wait_outcome().unwrap(),
+            OperationOutcome::ExecutionFailed(_)
+        ));
+        handle.wait_settlement().unwrap();
+
+        assert!(
+            executor.reserve_bytes(8).is_some(),
+            "panic settlement returns the full byte budget"
+        );
     }
 
     #[test]

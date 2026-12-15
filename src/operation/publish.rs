@@ -29,6 +29,7 @@ use crate::LocalWriteOutcome;
 
 #[path = "publish/local_writer_command_error.rs"]
 mod local_writer_command_error;
+pub(crate) mod release_owned_byte_budget;
 pub use local_writer_command_error::LocalWriterCommandError;
 
 #[path = "publish/local_writer_commit_request.rs"]

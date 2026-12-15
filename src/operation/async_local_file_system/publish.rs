@@ -6,7 +6,6 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-use std::io::IoSlice;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -47,6 +46,7 @@ use super::super::publish::LocalTempLifecycleOperation;
 use super::super::publish::LocalTempLifecycleRequest;
 use super::super::publish::LocalWriterCommandError;
 use super::super::publish::LocalWriterCommitRequest;
+use super::super::publish::release_owned_byte_budget::ReleaseOwnedByteBudget;
 use super::AsyncLocalFileSystem;
 use super::OwnedSubmission;
 use crate::LocalFileError;
@@ -70,6 +70,11 @@ use crate::operation::publish::record_writer_parent_creation;
 use crate::operation::publish::stop_report;
 use crate::operation::publish::transition_temp_native;
 use crate::operation::publish::update_writer_effect_observer;
+
+#[path = "write_all_retrying_interrupted.rs"]
+mod write_all_retrying_interrupted;
+use write_all_retrying_interrupted::WriteRetryError;
+use write_all_retrying_interrupted::write_all_retrying_interrupted;
 
 /// Locks publication state while recovering its value after a prior panic.
 ///
@@ -102,6 +107,58 @@ fn shrink_staged_handle_quota(quota: &Mutex<Permit>, retained_handles: usize) {
     let mut permit = quota.lock().unwrap_or_else(|error| error.into_inner());
     let release = permit.amount().saturating_sub(retained_handles);
     permit.shrink(release);
+}
+
+/// Computes the peak owned-memory reservation for one staged-tree request.
+///
+/// # Parameters
+///
+/// * `request` — staged-tree request whose retained allocations are measured.
+/// * `parent_path` — resolved parent path retained during submission.
+fn staged_tree_owned_bytes(request: &LocalStagedTreePublishRequest, parent_path: &std::path::PathBuf) -> Option<usize> {
+    let mut owned_bytes = request
+        .files
+        .capacity()
+        .checked_mul(std::mem::size_of::<LocalStagedTreeFile>())
+        .and_then(|bytes| bytes.checked_add(parent_path.capacity()))
+        .and_then(|bytes| bytes.checked_add(request.parent.capacity()))
+        .and_then(|bytes| bytes.checked_add(request.name.capacity()))
+        .and_then(|bytes| bytes.checked_add(request.stage_options.owned_path_bytes()?));
+    for file in &request.files {
+        owned_bytes = owned_bytes
+            .and_then(|bytes| bytes.checked_add(file.bytes.capacity()))
+            .and_then(|bytes| bytes.checked_add(file.path.capacity()));
+    }
+    let generated_manifest_bytes = request
+        .files
+        .len()
+        .checked_mul(std::mem::size_of::<crate::directory::LocalTreeEntry>())
+        .and_then(|bytes| {
+            request.files.iter().try_fold(bytes, |total, file| {
+                total.checked_add(file.path.capacity().checked_mul(2)?)
+            })
+        });
+    owned_bytes = owned_bytes.and_then(|bytes| bytes.checked_add(generated_manifest_bytes?));
+    if let Some(exact_entries) = request
+        .publish_options
+        .validation()
+        .and_then(crate::directory::LocalTreeValidationOptions::exact_entries)
+    {
+        let exact_capacity = request
+            .publish_options
+            .validation()
+            .and_then(crate::directory::LocalTreeValidationOptions::exact_entries_capacity)
+            .unwrap_or_default();
+        let exact_bytes = exact_capacity
+            .checked_mul(std::mem::size_of::<crate::directory::LocalTreeEntry>())
+            .and_then(|bytes| {
+                exact_entries
+                    .iter()
+                    .try_fold(bytes, |total, entry| total.checked_add(entry.relative_path_capacity()))
+            });
+        owned_bytes = owned_bytes.and_then(|bytes| bytes.checked_add(exact_bytes?));
+    }
+    owned_bytes
 }
 
 /// Maps writer failure certainty to publication and durability facts.
@@ -189,7 +246,8 @@ impl AsyncLocalFileSystem {
 
                 initial_owned_bytes: owned_capacity,
             },
-            move |request, scope, observer, _budget, _maximum| {
+            move |request, scope, observer, budget, _maximum| {
+                let _release_budget = ReleaseOwnedByteBudget(Arc::clone(&budget));
                 if let Some(stop) = stop_report(scope) {
                     return OperationOutcome::Stopped(stop);
                 }
@@ -254,8 +312,24 @@ impl AsyncLocalFileSystem {
                 let append_mode = request.options.mode() == crate::LocalWriteMode::Append;
                 let mut append_effect_recorded = false;
                 let mut offset = 0;
-                while offset < request.bytes.len() {
-                    if let Some(stop) = stop_report(scope) {
+                let write_result = write_all_retrying_interrupted(
+                    &request.bytes,
+                    |remaining| {
+                        let mut native = lock_publication_state(&writer_resource.native);
+                        Output::write(native.as_mut().expect("managed writer is available"), remaining)
+                    },
+                    || stop_report(scope).is_some(),
+                    |written| {
+                        offset += written;
+                        if append_mode {
+                            record_append_writer_bytes(scope, &observer, written as u64, &mut append_effect_recorded);
+                        }
+                    },
+                );
+                match write_result {
+                    Ok(()) => {}
+                    Err(WriteRetryError::Stopped) => {
+                        let stop = stop_report(scope).expect("write stopped after cooperative checkpoint");
                         return abort_managed_writer_after_stop(
                             &writer_resource,
                             stop,
@@ -265,62 +339,40 @@ impl AsyncLocalFileSystem {
                             append_effect_recorded || parent_effect_recorded,
                         );
                     }
-                    let slices = [IoSlice::new(&request.bytes[offset..])];
-                    let write_result = {
-                        let mut native = lock_publication_state(&writer_resource.native);
-                        native
-                            .as_mut()
-                            .expect("managed writer is available")
-                            .write_vectored(&slices)
-                    };
-                    match write_result {
-                        Ok(0) => {
-                            let error = LocalFileError::new(
-                                crate::LocalFileErrorKind::DataCorruption,
-                                crate::LocalFileOperation::Commit,
-                            )
-                            .with_path(destination.clone());
-                            return OperationOutcome::Failed(abort_managed_writer_after_error(
-                                &writer_resource,
-                                error,
-                                offset as u64,
-                                scope,
-                                &observer,
-                                append_effect_recorded || parent_effect_recorded,
-                            ));
-                        }
-                        Ok(written) => {
-                            offset += written;
-                            if append_mode {
-                                record_append_writer_bytes(
+                    Err(WriteRetryError::Io(error)) => {
+                        let error = LocalFileError::from_io(
+                            crate::LocalFileOperation::Commit,
+                            Some(destination.clone()),
+                            None,
+                            error,
+                        );
+                        return OperationOutcome::Failed(abort_managed_writer_after_error(
+                            &writer_resource,
+                            error,
+                            offset as u64,
+                            scope,
+                            &observer,
+                            append_effect_recorded || parent_effect_recorded,
+                        ));
+                    }
+                }
+                let flush_result = loop {
+                    let mut native = lock_publication_state(&writer_resource.native);
+                    match Output::flush(native.as_mut().expect("managed writer is available")) {
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                            if let Some(stop) = stop_report(scope) {
+                                return abort_managed_writer_after_stop(
+                                    &writer_resource,
+                                    stop,
+                                    offset as u64,
                                     scope,
                                     &observer,
-                                    written as u64,
-                                    &mut append_effect_recorded,
+                                    append_effect_recorded || parent_effect_recorded,
                                 );
                             }
                         }
-                        Err(source) => {
-                            let error = LocalFileError::from_io(
-                                crate::LocalFileOperation::Commit,
-                                Some(destination.clone()),
-                                None,
-                                source,
-                            );
-                            return OperationOutcome::Failed(abort_managed_writer_after_error(
-                                &writer_resource,
-                                error,
-                                offset as u64,
-                                scope,
-                                &observer,
-                                append_effect_recorded || parent_effect_recorded,
-                            ));
-                        }
+                        result => break result,
                     }
-                }
-                let flush_result = {
-                    let mut native = lock_publication_state(&writer_resource.native);
-                    Output::flush(native.as_mut().expect("managed writer is available"))
                 };
                 if let Err(source) = flush_result {
                     let error = LocalFileError::from_io(
@@ -487,52 +539,7 @@ impl AsyncLocalFileSystem {
             (Some(base), true) => base.join(&request.parent),
             _ => request.parent.clone(),
         };
-        let mut owned_bytes = request
-            .files
-            .capacity()
-            .checked_mul(std::mem::size_of::<LocalStagedTreeFile>())
-            .and_then(|bytes| bytes.checked_add(parent_path.capacity()))
-            .and_then(|bytes| bytes.checked_add(request.parent.capacity()))
-            .and_then(|bytes| bytes.checked_add(request.name.capacity()))
-            .and_then(|bytes| bytes.checked_add(request.stage_options.owned_path_bytes()?));
-        for file in &request.files {
-            owned_bytes = owned_bytes
-                .and_then(|bytes| bytes.checked_add(file.bytes.capacity()))
-                .and_then(|bytes| bytes.checked_add(file.path.capacity()));
-        }
-        // The generated manifest is allocated while the request and caller's
-        // exact manifest are still alive. Account for its entry backing and
-        // path copies before admission, as well as copies made while building
-        // the validation options.
-        let generated_manifest_bytes = request
-            .files
-            .len()
-            .checked_mul(std::mem::size_of::<crate::directory::LocalTreeEntry>())
-            .and_then(|bytes| {
-                request.files.iter().try_fold(bytes, |total, file| {
-                    total.checked_add(file.path.capacity().checked_mul(2)?)
-                })
-            });
-        owned_bytes = owned_bytes.and_then(|bytes| bytes.checked_add(generated_manifest_bytes?));
-        if let Some(exact_entries) = request
-            .publish_options
-            .validation()
-            .and_then(crate::directory::LocalTreeValidationOptions::exact_entries)
-        {
-            let exact_capacity = request
-                .publish_options
-                .validation()
-                .and_then(crate::directory::LocalTreeValidationOptions::exact_entries_capacity)
-                .unwrap_or_default();
-            let exact_bytes = exact_capacity
-                .checked_mul(std::mem::size_of::<crate::directory::LocalTreeEntry>())
-                .and_then(|bytes| {
-                    exact_entries
-                        .iter()
-                        .try_fold(bytes, |total, entry| total.checked_add(entry.relative_path_capacity()))
-                });
-            owned_bytes = owned_bytes.and_then(|bytes| bytes.checked_add(exact_bytes?));
-        }
+        let owned_bytes = staged_tree_owned_bytes(&request, &parent_path);
         let Some(owned_bytes) = owned_bytes else {
             return Err(LocalSubmitError::new(
                 request,
@@ -610,7 +617,8 @@ impl AsyncLocalFileSystem {
 
                 initial_owned_bytes: owned_bytes,
             },
-            move |request, scope, observer, _budget, _maximum| {
+            move |request, scope, observer, budget, _maximum| {
+                let _release_budget = ReleaseOwnedByteBudget(Arc::clone(&budget));
                 if let Some(stop) = stop_report(scope) {
                     return OperationOutcome::Stopped(stop);
                 }
@@ -861,7 +869,8 @@ impl AsyncLocalFileSystem {
 
                 initial_owned_bytes: owned_capacity,
             },
-            move |request, scope, observer, _budget, _maximum| {
+            move |request, scope, observer, budget, _maximum| {
+                let _release_budget = ReleaseOwnedByteBudget(Arc::clone(&budget));
                 if let Some(stop) = stop_report(scope) {
                     return OperationOutcome::Stopped(stop);
                 }
@@ -926,47 +935,47 @@ impl AsyncLocalFileSystem {
                 }
                 *lock_publication_state(&writer_resource.native) = Some(writer);
                 let mut offset = 0;
-                while offset < request.bytes.len() {
-                    if let Some(stop) = stop_report(scope) {
-                        return abort_managed_conditional_after_stop(&writer_resource, stop);
-                    }
-                    let write_result = {
+                let write_result = write_all_retrying_interrupted(
+                    &request.bytes,
+                    |remaining| {
                         let mut native = lock_publication_state(&writer_resource.native);
                         Output::write(
                             native.as_mut().expect("managed conditional writer is available"),
-                            &request.bytes[offset..],
+                            remaining,
                         )
-                    };
-                    match write_result {
-                        Ok(0) => {
-                            let error = LocalFileError::new(
-                                crate::LocalFileErrorKind::DataCorruption,
-                                crate::LocalFileOperation::Commit,
-                            )
-                            .with_path(destination.clone());
-                            return OperationOutcome::Failed(abort_managed_conditional_after_error(
-                                &writer_resource,
-                                error,
-                            ));
-                        }
-                        Ok(written) => offset += written,
-                        Err(source) => {
-                            let error = LocalFileError::from_io(
-                                crate::LocalFileOperation::Commit,
-                                Some(destination.clone()),
-                                None,
-                                source,
-                            );
-                            return OperationOutcome::Failed(abort_managed_conditional_after_error(
-                                &writer_resource,
-                                error,
-                            ));
-                        }
+                    },
+                    || stop_report(scope).is_some(),
+                    |written| offset += written,
+                );
+                match write_result {
+                    Ok(()) => {}
+                    Err(WriteRetryError::Stopped) => {
+                        let stop = stop_report(scope).expect("write stopped after cooperative checkpoint");
+                        return abort_managed_conditional_after_stop(&writer_resource, stop);
+                    }
+                    Err(WriteRetryError::Io(error)) => {
+                        let error = LocalFileError::from_io(
+                            crate::LocalFileOperation::Commit,
+                            Some(destination.clone()),
+                            None,
+                            error,
+                        );
+                        return OperationOutcome::Failed(abort_managed_conditional_after_error(
+                            &writer_resource,
+                            error,
+                        ));
                     }
                 }
-                let flush_result = {
+                let flush_result = loop {
                     let mut native = lock_publication_state(&writer_resource.native);
-                    Output::flush(native.as_mut().expect("managed conditional writer is available"))
+                    match Output::flush(native.as_mut().expect("managed conditional writer is available")) {
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                            if let Some(stop) = stop_report(scope) {
+                                return abort_managed_conditional_after_stop(&writer_resource, stop);
+                            }
+                        }
+                        result => break result,
+                    }
                 };
                 if let Err(source) = flush_result {
                     let error = LocalFileError::from_io(
@@ -1238,6 +1247,163 @@ mod relative_host_publish_tests {
             ),
             writer_failure_facts(crate::LocalWriteFailureState::Published),
         );
+    }
+
+    #[test]
+    fn test_writer_commit_releases_owned_budget_at_settlement() {
+        let directory = tempfile::tempdir().unwrap();
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            LocalExecutionConfig {
+                max_owned_bytes: 4,
+                ..LocalExecutionConfig::default()
+            },
+        )
+        .unwrap();
+        let filesystem = AsyncLocalFileSystem::new(
+            crate::LocalFileSystem::host().unwrap(),
+            executor,
+            Some(directory.path().to_path_buf()),
+        )
+        .with_symlink_policy(crate::policy::LocalSymlinkPolicy::Reject)
+        .unwrap();
+        let request = |name: &str| {
+            let mut bytes = Vec::with_capacity(4);
+            bytes.extend_from_slice(b"data");
+            LocalWriterCommitRequest {
+                path: PathBuf::from(name),
+                options: LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
+                bytes,
+            }
+        };
+
+        let (mut first, _) = filesystem
+            .submit_writer_commit(
+                &manager,
+                Default::default(),
+                request("one"),
+                LocalOperationOptions::default(),
+            )
+            .unwrap();
+        assert!(matches!(first.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        first.wait_settlement().unwrap();
+
+        let (mut second, _) = filesystem
+            .submit_writer_commit(
+                &manager,
+                Default::default(),
+                request("two"),
+                LocalOperationOptions::default(),
+            )
+            .expect("settlement releases bytes while first result handle remains alive");
+        assert!(matches!(second.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        second.wait_settlement().unwrap();
+    }
+
+    #[test]
+    fn test_staged_tree_publish_releases_owned_budget_at_settlement() {
+        let directory = tempfile::tempdir().unwrap();
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let request = |name: &str| LocalStagedTreePublishRequest {
+            parent: directory.path().to_path_buf(),
+            name: name.into(),
+            stage_options: LocalTempDirectoryOptions::new(),
+            files: vec![LocalStagedTreeFile {
+                path: PathBuf::from("entry"),
+                bytes: vec![1, 2, 3, 4],
+            }],
+            publish_options: LocalTreePublishOptions::new(),
+        };
+        let first_request = request("treeA");
+        let amount = super::staged_tree_owned_bytes(&first_request, &first_request.parent).unwrap();
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            LocalExecutionConfig {
+                max_owned_bytes: amount,
+                ..LocalExecutionConfig::default()
+            },
+        )
+        .unwrap();
+        let filesystem = AsyncLocalFileSystem::new(crate::LocalFileSystem::host().unwrap(), executor, None);
+
+        let (mut first, _) = filesystem
+            .submit_staged_tree_publish(
+                &manager,
+                Default::default(),
+                first_request,
+                LocalOperationOptions::default(),
+            )
+            .unwrap();
+        assert!(matches!(first.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        first.wait_settlement().unwrap();
+
+        let (mut second, _) = filesystem
+            .submit_staged_tree_publish(
+                &manager,
+                Default::default(),
+                request("treeB"),
+                LocalOperationOptions::default(),
+            )
+            .expect("settlement releases bytes while first result handle remains alive");
+        assert!(matches!(second.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        second.wait_settlement().unwrap();
+    }
+
+    #[cfg(feature = "digest")]
+    #[test]
+    fn test_conditional_writer_releases_owned_budget_at_settlement() {
+        use sha2::Sha256;
+
+        let directory = tempfile::tempdir().unwrap();
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            LocalExecutionConfig {
+                max_owned_bytes: 4,
+                ..LocalExecutionConfig::default()
+            },
+        )
+        .unwrap();
+        let filesystem = AsyncLocalFileSystem::new(
+            crate::LocalFileSystem::host().unwrap(),
+            executor,
+            Some(directory.path().to_path_buf()),
+        )
+        .with_symlink_policy(crate::policy::LocalSymlinkPolicy::Reject)
+        .unwrap();
+        let request = |name: &str| {
+            let mut bytes = Vec::with_capacity(4);
+            bytes.extend_from_slice(b"data");
+            LocalConditionalWriterCommitRequest::<Sha256> {
+                path: PathBuf::from(name),
+                precondition: LocalWritePrecondition::Absent,
+                options: LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
+                bytes,
+            }
+        };
+
+        let (mut first, _) = filesystem
+            .submit_conditional_writer_commit(
+                &manager,
+                Default::default(),
+                request("one"),
+                LocalOperationOptions::default(),
+            )
+            .unwrap();
+        assert!(matches!(first.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        first.wait_settlement().unwrap();
+
+        let (mut second, _) = filesystem
+            .submit_conditional_writer_commit(
+                &manager,
+                Default::default(),
+                request("two"),
+                LocalOperationOptions::default(),
+            )
+            .expect("settlement releases bytes while first result handle remains alive");
+        assert!(matches!(second.wait_outcome().unwrap(), OperationOutcome::Succeeded(_)));
+        second.wait_settlement().unwrap();
     }
 
     #[test]
