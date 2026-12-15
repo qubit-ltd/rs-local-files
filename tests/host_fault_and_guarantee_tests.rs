@@ -937,8 +937,7 @@ fn test_host_recursive_copy_preserves_context_when_raced_destination_disappears(
     let target = directory.path().join("target");
     fs::write(&source, b"source").expect("source file should be created");
     fs::create_dir(&target).expect("initial destination directory should be created");
-    let _fault = install_test_fault("copy-file-target-disappears-after-inspection")
-        .expect("race selector installs");
+    let _fault = install_test_fault("copy-file-target-disappears-after-inspection").expect("race selector installs");
 
     let outcome = LocalFileSystem::host()
         .unwrap()
@@ -955,7 +954,10 @@ fn test_host_recursive_copy_preserves_context_when_raced_destination_disappears(
     assert_eq!(1, outcome.stats().files());
     assert_eq!(1, outcome.stats().overwritten());
     assert!(source.exists());
-    assert_eq!(b"source", fs::read(&target).expect("source should be published").as_slice());
+    assert_eq!(
+        b"source",
+        fs::read(&target).expect("source should be published").as_slice()
+    );
 }
 
 #[cfg(feature = "test-support")]

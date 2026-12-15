@@ -110,29 +110,31 @@ impl LocalDirectoryHandle {
 #[cfg(test)]
 mod tests {
     use super::LocalDirectoryHandle;
-    use crate::capability::LocalCapabilitySupport;
     use crate::LocalDurabilityRequirement;
     use crate::LocalFileSystem;
     use crate::LocalSymlinkPolicy;
-    use crate::LocalWriteOptions;
-    use crate::capability::LocalConditionalKind;
     use crate::LocalWriteMode;
+    use crate::LocalWriteOptions;
+    use crate::capability::LocalCapabilitySupport;
+    use crate::capability::LocalConditionalKind;
     use crate::options::LocalDirectoryOpenOptions;
 
-    fn directory_handle(symlink_policy: LocalSymlinkPolicy) -> LocalDirectoryHandle {
+    fn directory_handle(symlink_policy: LocalSymlinkPolicy) -> (tempfile::TempDir, LocalDirectoryHandle) {
         let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let path = std::fs::canonicalize(directory.path()).expect("temporary directory should canonicalize");
         let filesystem = LocalFileSystem::host().expect("host filesystem should be available");
-        filesystem
+        let handle = filesystem
             .open_directory_with_options(
-                directory.path(),
+                &path,
                 &LocalDirectoryOpenOptions::new().with_symlink_policy(symlink_policy),
             )
-            .expect("directory handle should open")
+            .expect("directory handle should open");
+        (directory, handle)
     }
 
     #[test]
     fn test_conditional_support_rejects_follow_within_scope() {
-        let handle = directory_handle(LocalSymlinkPolicy::FollowWithinScope);
+        let (_directory, handle) = directory_handle(LocalSymlinkPolicy::FollowWithinScope);
         assert_eq!(
             LocalCapabilitySupport::Unsupported,
             handle.conditional_support(
@@ -144,7 +146,7 @@ mod tests {
 
     #[test]
     fn test_conditional_support_rejects_required_durability() {
-        let handle = directory_handle(LocalSymlinkPolicy::Reject);
+        let (_directory, handle) = directory_handle(LocalSymlinkPolicy::Reject);
         let options = LocalWriteOptions::new(LocalWriteMode::CreateOrReplace)
             .with_durability(LocalDurabilityRequirement::Required);
         let support = handle.conditional_support(LocalConditionalKind::Absent, &options);
@@ -158,7 +160,7 @@ mod tests {
 
     #[test]
     fn test_conditional_support_for_legal_reject_handle() {
-        let handle = directory_handle(LocalSymlinkPolicy::Reject);
+        let (_directory, handle) = directory_handle(LocalSymlinkPolicy::Reject);
         let support = handle.conditional_support(
             LocalConditionalKind::Absent,
             &LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),

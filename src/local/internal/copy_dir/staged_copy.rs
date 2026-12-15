@@ -216,7 +216,14 @@ pub(crate) fn copy_file_with_options(
             std::fs::remove_file(dst)
         };
         removal.map_err(|source| {
-            copy_dir_error_with_staging(LocalCopyDirStage::PrepareDestination, src, dst, stats, source, &mut staged_file)
+            copy_dir_error_with_staging(
+                LocalCopyDirStage::PrepareDestination,
+                src,
+                dst,
+                stats,
+                source,
+                &mut staged_file,
+            )
         })?;
     }
     if !commit_staged_copy_file(

@@ -1262,13 +1262,9 @@ mod relative_host_publish_tests {
         )
         .unwrap();
         let root = std::fs::canonicalize(directory.path()).unwrap();
-        let filesystem = AsyncLocalFileSystem::new(
-            crate::LocalFileSystem::host().unwrap(),
-            executor,
-            Some(root),
-        )
-        .with_symlink_policy(crate::policy::LocalSymlinkPolicy::Reject)
-        .unwrap();
+        let filesystem = AsyncLocalFileSystem::new(crate::LocalFileSystem::host().unwrap(), executor, Some(root))
+            .with_symlink_policy(crate::policy::LocalSymlinkPolicy::Reject)
+            .unwrap();
         let request = |name: &str| {
             let mut bytes = Vec::with_capacity(4);
             bytes.extend_from_slice(b"data");
@@ -1367,13 +1363,9 @@ mod relative_host_publish_tests {
         )
         .unwrap();
         let root = std::fs::canonicalize(directory.path()).unwrap();
-        let filesystem = AsyncLocalFileSystem::new(
-            crate::LocalFileSystem::host().unwrap(),
-            executor,
-            Some(root),
-        )
-        .with_symlink_policy(crate::policy::LocalSymlinkPolicy::Reject)
-        .unwrap();
+        let filesystem = AsyncLocalFileSystem::new(crate::LocalFileSystem::host().unwrap(), executor, Some(root))
+            .with_symlink_policy(crate::policy::LocalSymlinkPolicy::Reject)
+            .unwrap();
         let request = |name: &str| {
             let mut bytes = Vec::with_capacity(4);
             bytes.extend_from_slice(b"data");
