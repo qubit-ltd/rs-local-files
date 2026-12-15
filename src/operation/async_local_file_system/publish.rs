@@ -47,6 +47,7 @@ use super::super::publish::LocalTempLifecycleOperation;
 use super::super::publish::LocalTempLifecycleRequest;
 use super::super::publish::LocalWriterCommandError;
 use super::super::publish::LocalWriterCommitRequest;
+use super::super::publish::release_owned_byte_budget::ReleaseOwnedByteBudget;
 use super::AsyncLocalFileSystem;
 use super::OwnedSubmission;
 use crate::LocalFileError;
@@ -189,7 +190,8 @@ impl AsyncLocalFileSystem {
 
                 initial_owned_bytes: owned_capacity,
             },
-            move |request, scope, observer, _budget, _maximum| {
+            move |request, scope, observer, budget, _maximum| {
+                let _release_budget = ReleaseOwnedByteBudget(Arc::clone(&budget));
                 if let Some(stop) = stop_report(scope) {
                     return OperationOutcome::Stopped(stop);
                 }
@@ -300,6 +302,18 @@ impl AsyncLocalFileSystem {
                                 );
                             }
                         }
+                        Err(source) if source.kind() == std::io::ErrorKind::Interrupted => {
+                            if let Some(stop) = stop_report(scope) {
+                                return abort_managed_writer_after_stop(
+                                    &writer_resource,
+                                    stop,
+                                    offset as u64,
+                                    scope,
+                                    &observer,
+                                    append_effect_recorded || parent_effect_recorded,
+                                );
+                            }
+                        }
                         Err(source) => {
                             let error = LocalFileError::from_io(
                                 crate::LocalFileOperation::Commit,
@@ -318,9 +332,23 @@ impl AsyncLocalFileSystem {
                         }
                     }
                 }
-                let flush_result = {
+                let flush_result = loop {
                     let mut native = lock_publication_state(&writer_resource.native);
-                    Output::flush(native.as_mut().expect("managed writer is available"))
+                    match Output::flush(native.as_mut().expect("managed writer is available")) {
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                            if let Some(stop) = stop_report(scope) {
+                                return abort_managed_writer_after_stop(
+                                    &writer_resource,
+                                    stop,
+                                    offset as u64,
+                                    scope,
+                                    &observer,
+                                    append_effect_recorded || parent_effect_recorded,
+                                );
+                            }
+                        }
+                        result => break result,
+                    }
                 };
                 if let Err(source) = flush_result {
                     let error = LocalFileError::from_io(
@@ -610,7 +638,8 @@ impl AsyncLocalFileSystem {
 
                 initial_owned_bytes: owned_bytes,
             },
-            move |request, scope, observer, _budget, _maximum| {
+            move |request, scope, observer, budget, _maximum| {
+                let _release_budget = ReleaseOwnedByteBudget(Arc::clone(&budget));
                 if let Some(stop) = stop_report(scope) {
                     return OperationOutcome::Stopped(stop);
                 }
@@ -861,7 +890,8 @@ impl AsyncLocalFileSystem {
 
                 initial_owned_bytes: owned_capacity,
             },
-            move |request, scope, observer, _budget, _maximum| {
+            move |request, scope, observer, budget, _maximum| {
+                let _release_budget = ReleaseOwnedByteBudget(Arc::clone(&budget));
                 if let Some(stop) = stop_report(scope) {
                     return OperationOutcome::Stopped(stop);
                 }
@@ -950,6 +980,11 @@ impl AsyncLocalFileSystem {
                             ));
                         }
                         Ok(written) => offset += written,
+                        Err(source) if source.kind() == std::io::ErrorKind::Interrupted => {
+                            if let Some(stop) = stop_report(scope) {
+                                return abort_managed_conditional_after_stop(&writer_resource, stop);
+                            }
+                        }
                         Err(source) => {
                             let error = LocalFileError::from_io(
                                 crate::LocalFileOperation::Commit,
@@ -964,9 +999,16 @@ impl AsyncLocalFileSystem {
                         }
                     }
                 }
-                let flush_result = {
+                let flush_result = loop {
                     let mut native = lock_publication_state(&writer_resource.native);
-                    Output::flush(native.as_mut().expect("managed conditional writer is available"))
+                    match Output::flush(native.as_mut().expect("managed conditional writer is available")) {
+                        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                            if let Some(stop) = stop_report(scope) {
+                                return abort_managed_conditional_after_stop(&writer_resource, stop);
+                            }
+                        }
+                        result => break result,
+                    }
                 };
                 if let Err(source) = flush_result {
                     let error = LocalFileError::from_io(

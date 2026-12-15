@@ -202,7 +202,7 @@ impl AsyncLocalFileWriter {
                 return Err(commit_stream_error(error, state, bytes));
             }
             self.request = Some(LocalStreamRequest {
-                id: 0x8000_0000_0000_0001,
+                id: self.state.next_request_id(),
                 command: LocalStreamCommand::Commit,
             });
         }

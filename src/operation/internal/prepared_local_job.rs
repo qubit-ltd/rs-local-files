@@ -578,6 +578,11 @@ where
                 Ok(outcome) => outcome,
                 Err(payload) => {
                     dispose_panic_payload(payload);
+                    if let Some(permit) = this._owned_permit.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                        let mut permit = permit.lock().unwrap_or_else(|e| e.into_inner());
+                        let amount = permit.amount();
+                        permit.shrink(amount);
+                    }
                     OperationOutcome::ExecutionFailed(ExecutionFailure {
                         operation_id: id,
                         summary: DiagnosticSummary::new("local worker job panicked"),

@@ -2241,6 +2241,22 @@ fn test_cancelled_close_can_be_observed_by_a_later_close_call() {
 }
 
 #[test]
+fn test_seek_after_cancelled_close_fails_without_worker_seek() {
+    let worker = Arc::new(FakeWorker::with_bytes(b"seek"));
+    worker.hold_next();
+    let mut reader = reader(&worker);
+    let mut close = Box::pin(reader.close());
+    assert!(poll(|cx| close.as_mut().poll(cx)).is_pending());
+    drop(close);
+
+    let Poll::Ready(Err(error)) = poll(|cx| std::pin::pin!(reader.seek(SeekFrom::Start(0))).poll(cx)) else {
+        panic!("seek after close should fail immediately");
+    };
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    assert!(!worker.command_kinds().contains(&"seek"));
+}
+
+#[test]
 fn test_cloned_resource_reference_cannot_create_a_second_mutable_stream() {
     let worker = Arc::new(FakeWorker::default());
     let resource = resource(Arc::clone(&worker));

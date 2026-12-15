@@ -9,6 +9,7 @@
 //! Owned staging and read-only handoff for managed local temporary files.
 
 use std::future::poll_fn;
+use std::io;
 use std::io::Write;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -91,6 +92,25 @@ pub fn stage_bytes(
         Some(value) => value,
         None => return Err(LocalStageSubmitError::Budget { bytes }),
     };
+    let mut temp_options = filesystem
+        .default_temp_file_options()
+        .clone()
+        .with_privacy(stage.privacy);
+    if filesystem.scope() == crate::LocalFileSystemScope::Host
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        let parent = temp_options.parent().map_or_else(
+            || cwd.clone(),
+            |parent| {
+                if parent.is_absolute() {
+                    parent.to_path_buf()
+                } else {
+                    cwd.join(parent)
+                }
+            },
+        );
+        temp_options = temp_options.with_parent(&parent);
+    }
     let payload = Arc::new(Mutex::new(Some(bytes)));
     let body_payload = Arc::clone(&payload);
     let child_operation = operation.clone();
@@ -100,7 +120,6 @@ pub fn stage_bytes(
             .unwrap_or_else(|e| e.into_inner())
             .take()
             .expect("accepted stage retains its owned payload");
-        let temp_options = crate::options::LocalTempFileOptions::new().with_privacy(stage.privacy);
         stage_bytes_in_scope(
             filesystem,
             executor,
@@ -362,6 +381,25 @@ where
     let body_input = Arc::clone(&input_owner);
     let authority_identity = Arc::as_ptr(&filesystem.core) as usize;
     let task_executor = executor.clone();
+    let mut temp_options = filesystem
+        .default_temp_file_options()
+        .clone()
+        .with_privacy(stage.privacy);
+    if filesystem.scope() == crate::LocalFileSystemScope::Host
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        let parent = temp_options.parent().map_or_else(
+            || cwd.clone(),
+            |parent| {
+                if parent.is_absolute() {
+                    parent.to_path_buf()
+                } else {
+                    cwd.join(parent)
+                }
+            },
+        );
+        temp_options = temp_options.with_parent(&parent);
+    }
     let child_operation = operation.clone();
     let submit = manager.try_submit(operation, move |scope| async move {
         let input = body_input
@@ -373,7 +411,6 @@ where
         let max_chunk = LOCAL_STAGE_STREAM_CHUNK_SIZE
             .min(stage.max_content_bytes.max(1))
             .min(task_executor.config().max_owned_bytes);
-        let temp_options = crate::options::LocalTempFileOptions::new().with_privacy(stage.privacy);
         let access = create_temp_access(
             filesystem,
             task_executor.clone(),
@@ -403,6 +440,14 @@ where
                 }
                 match input.as_mut().poll_read(cx, &mut chunk) {
                     Poll::Ready(Ok(count)) => Poll::Ready(Ok(count)),
+                    Poll::Ready(Err(error)) if error.kind() == io::ErrorKind::Interrupted => {
+                        if context.stop_reason().is_some() {
+                            Poll::Ready(Err(LocalStageFailure::Stopped))
+                        } else {
+                            cx.waker().wake_by_ref();
+                            Poll::Pending
+                        }
+                    }
                     Poll::Ready(Err(error)) => Poll::Ready(Err(LocalStageFailure::Io(error))),
                     Poll::Pending => Poll::Pending,
                 }
@@ -602,6 +647,58 @@ mod tests {
         let settlement = block_on(operation.wait_settlement());
         assert_eq!(settlement.recovery_count, 0);
         assert!(settlement.cleanup_failures.is_empty());
+    }
+
+    #[test]
+    fn test_stage_bytes_uses_filesystem_temp_file_defaults() {
+        let manager =
+            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).expect("manager");
+        let executor = LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default())
+            .expect("local executor");
+        let directory = tempfile::tempdir().expect("temp directory");
+        let mut filesystem = crate::LocalFileSystem::host().expect("filesystem");
+        filesystem
+            .set_default_temp_file_options(
+                crate::options::LocalTempFileOptions::new()
+                    .with_parent(directory.path())
+                    .with_prefix("handoff-")
+                    .with_suffix(".stage"),
+            )
+            .expect("defaults");
+        let mut operation = stage_bytes(
+            filesystem,
+            executor,
+            &manager.as_async(),
+            OperationOptions::default(),
+            b"staged".to_vec(),
+            LocalStageOptions::default(),
+        )
+        .expect("stage accepted");
+        let OperationOutcome::Succeeded(lease) = block_on(operation.wait_outcome()).expect("stage outcome") else {
+            panic!("stage should produce a lease");
+        };
+        let entries = std::fs::read_dir(directory.path())
+            .expect("configured parent")
+            .collect::<Result<Vec<_>, _>>()
+            .expect("directory entries");
+        assert_eq!(entries.len(), 1);
+        let name = std::fs::read_dir(entries[0].path())
+            .expect("staging sandbox")
+            .next()
+            .expect("staged file")
+            .expect("staged entry")
+            .file_name();
+        assert!(
+            name.to_string_lossy().starts_with("handoff-"),
+            "unexpected staged filename: {name:?}"
+        );
+        assert!(
+            name.to_string_lossy().ends_with(".stage"),
+            "unexpected staged filename: {name:?}"
+        );
+        drop(lease);
+        let settlement = block_on(operation.wait_settlement());
+        assert_eq!(settlement.recovery_count, 0);
     }
 
     #[test]

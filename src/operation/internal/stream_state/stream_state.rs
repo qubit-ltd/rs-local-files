@@ -100,9 +100,17 @@ impl StreamState {
     ///
     /// * `self` — state machine that owns the pending request and buffers .
     fn request(&mut self, command: LocalStreamCommand) -> LocalStreamRequest {
-        let id = self.next_id;
-        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let id = self.next_request_id();
         LocalStreamRequest { id, command }
+    }
+
+    /// Allocates an identifier in the low-bit request namespace. Worker-owned
+    /// commands use the disjoint high-bit namespace.
+    pub(in crate::operation::stream) fn next_request_id(&mut self) -> u64 {
+        const MAX: u64 = 0x8000_0000_0000_0000;
+        let id = self.next_id;
+        self.next_id = if id + 1 >= MAX { 1 } else { id + 1 };
+        id
     }
 
     /// Operates on the stream state while preserving pending request ownership.
@@ -447,6 +455,9 @@ impl StreamState {
                 io::ErrorKind::InvalidInput,
                 "seek is supported only by readers",
             )));
+        }
+        if self.closed || self.close_request.is_some() {
+            return Poll::Ready(Err(Self::error_closed()));
         }
         if let Some(error) = &self.write_error {
             return Poll::Ready(Err(error.make()));
@@ -807,6 +818,7 @@ impl StreamState {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::io::SeekFrom;
     use std::sync::Mutex;
     use std::task::Context;
     use std::task::Poll;
@@ -887,6 +899,32 @@ mod tests {
         assert_eq!(*calls.lock().unwrap(), 2);
         resource.request_close(17);
         assert_eq!(*close_requests.lock().unwrap(), [17]);
+    }
+
+    #[test]
+    fn test_request_ids_remain_below_worker_namespace() {
+        let mut state = StreamState::new(Direction::Write);
+        state.next_id = 0x7fff_ffff_ffff_ffff;
+        assert_eq!(state.next_request_id(), 0x7fff_ffff_ffff_ffff);
+        assert_eq!(state.next_request_id(), 1);
+    }
+
+    #[test]
+    fn test_poll_seek_rejects_closed_state_without_worker_command() {
+        let calls = std::sync::Arc::new(Mutex::new(0));
+        let resource = LocalStreamResource::new(ReadOnce {
+            bytes: Mutex::new(None),
+            calls: std::sync::Arc::clone(&calls),
+            close_requests: std::sync::Arc::new(Mutex::new(Vec::new())),
+        });
+        let mut state = StreamState::new(Direction::Read);
+        state.closed = true;
+        let mut cx = Context::from_waker(std::task::Waker::noop());
+        let Poll::Ready(Err(error)) = state.poll_seek(&resource, &mut cx, SeekFrom::Start(0), 1) else {
+            panic!("closed seek should fail immediately");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(*calls.lock().unwrap(), 0);
     }
 
     #[test]
