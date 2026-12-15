@@ -49,6 +49,10 @@ mod unix {
     }
 
     fn parent_authority(scratch: &TempDir) -> LocalDirectoryHandle {
+        let metadata = fs::metadata(scratch.path()).expect("scratch metadata");
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(permissions.mode() & !0o7000);
+        fs::set_permissions(scratch.path(), permissions).expect("scratch mode should be normalized");
         LocalFileSystem::host()
             .expect("host filesystem")
             .open_directory_with_options(scratch.path(), &LocalDirectoryOpenOptions::new())
