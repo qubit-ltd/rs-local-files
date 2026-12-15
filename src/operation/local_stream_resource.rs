@@ -232,6 +232,40 @@ mod tests {
         assert_eq!(read_facts(&resource), None);
     }
 
+    #[test]
+    fn test_custom_driver_poll_and_close_request() {
+        use std::sync::atomic::AtomicU64;
+        use std::sync::atomic::Ordering;
+
+        struct RecordingDriver(Arc<AtomicU64>);
+
+        impl LocalStreamDriver for RecordingDriver {
+            fn poll_command(
+                &self,
+                _: &mut Context<'_>,
+                _: &LocalStreamRequest,
+            ) -> Poll<io::Result<LocalStreamCompletion>> {
+                Poll::Pending
+            }
+
+            fn request_close(&self, request_id: u64) {
+                self.0.store(request_id, Ordering::SeqCst);
+            }
+        }
+
+        let close_request = Arc::new(AtomicU64::new(0));
+        let resource = LocalStreamResource::new(RecordingDriver(Arc::clone(&close_request)));
+        let request = LocalStreamRequest {
+            id: 7,
+            command: super::super::LocalStreamCommand::Close,
+        };
+        let mut context = Context::from_waker(std::task::Waker::noop());
+
+        assert!(matches!(resource.poll_command(&mut context, &request), Poll::Pending));
+        resource.request_close(42);
+        assert_eq!(42, close_request.load(Ordering::SeqCst));
+    }
+
     #[cfg(panic = "unwind")]
     #[test]
     fn test_custom_driver_panic_payloads_are_disposed_inside_capture_boundary() {
