@@ -94,6 +94,10 @@ fn test_lf3_temp_required_privacy_is_applied_at_creation() {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = tempdir().expect("fixture");
+    let metadata = fs::metadata(fixture.path()).expect("fixture metadata");
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(permissions.mode() & !0o7000);
+    fs::set_permissions(fixture.path(), permissions).expect("fixture mode should be normalized");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let file = filesystem
         .create_temp_file_with_options(
@@ -134,6 +138,10 @@ fn test_lf3_temp_required_privacy_is_applied_under_rooted_authority() {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = tempdir().expect("fixture");
+    let metadata = fs::metadata(fixture.path()).expect("fixture metadata");
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(permissions.mode() & !0o7000);
+    fs::set_permissions(fixture.path(), permissions).expect("fixture mode should be normalized");
     let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
     let file = filesystem
         .create_temp_file_with_options(&LocalTempFileOptions::new().with_privacy(LocalPrivacyRequirement::Required))
