@@ -25,3 +25,23 @@ impl Drop for ReleaseOwnedByteBudget {
         permit.shrink(amount);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::Mutex;
+
+    use super::ReleaseOwnedByteBudget;
+    use crate::operation::internal::permits::PermitPool;
+
+    #[test]
+    fn test_release_owned_byte_budget_returns_all_reserved_capacity() {
+        let pool = PermitPool::new(5);
+        let permit = pool.try_acquire(5).expect("full reservation should succeed");
+        assert_eq!(5, pool.used());
+
+        drop(ReleaseOwnedByteBudget(Arc::new(Mutex::new(permit))));
+
+        assert_eq!(0, pool.used());
+    }
+}
