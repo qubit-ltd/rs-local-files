@@ -114,6 +114,11 @@ fn test_lf3_contract_configuration_edit_uses_utf8_snapshot_and_fixed_writer() {
 #[test]
 fn test_lf3_contract_shared_cache_uses_private_sealed_native_file() {
     let fixture = tempfile::tempdir().expect("fixture");
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = std::fs::metadata(fixture.path()).expect("fixture metadata");
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(permissions.mode() & !0o7000);
+    std::fs::set_permissions(fixture.path(), permissions).expect("fixture mode should be normalized");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let mut cache = filesystem
         .create_temp_file_with_options(
