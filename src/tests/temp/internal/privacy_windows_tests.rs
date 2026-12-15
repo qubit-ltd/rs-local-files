@@ -69,7 +69,7 @@ fn test_owner_policy_windows_directory_create_apply_verify_uses_exact_dacl_mask(
 fn test_owner_policy_windows_apply_without_write_dac_fails_without_acl_expansion() {
     let fixture = tempdir().unwrap();
     let parent = open_directory(fixture.path());
-    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0012_0189, 0x0012_0089);
+    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0013_0189, 0x0013_0089);
     let file = privacy_windows::create_owner_entry_at(&parent, OsStr::new("owner-policy-read-control"), false, &policy)
         .expect("create owner file with read-control access");
 
@@ -79,18 +79,21 @@ fn test_owner_policy_windows_apply_without_write_dac_fails_without_acl_expansion
 
 #[cfg(windows)]
 #[test]
-fn test_owner_policy_windows_missing_read_control_retains_created_resource() {
+fn test_owner_policy_windows_missing_creation_rights_fail_before_mutation() {
     let fixture = tempdir().unwrap();
     let parent = open_directory(fixture.path());
-    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0010_0189, 0x0010_0089);
-
-    let error =
-        privacy_windows::create_owner_entry_at(&parent, OsStr::new("owner-policy-no-read-control"), false, &policy)
-            .expect_err("readback without READ_CONTROL must fail");
-    assert!(
-        error.retained.is_some(),
-        "created object must retain its recovery owner"
-    );
+    for (name, missing) in [
+        ("owner-policy-no-read-control", 0x0002_0000),
+        ("owner-policy-no-read-attributes", 0x0000_0080),
+        ("owner-policy-no-delete", 0x0001_0000),
+    ] {
+        let mask = 0x0013_0189 & !missing;
+        let policy = LocalOwnerAccessPolicy::new().with_windows_masks(mask, mask);
+        let error = privacy_windows::create_owner_entry_at(&parent, OsStr::new(name), false, &policy)
+            .expect_err("missing creation rights must fail before mutation");
+        assert!(error.retained.is_none(), "no entry was created");
+        assert!(fixture.path().join(name).symlink_metadata().is_err());
+    }
 }
 
 #[cfg(windows)]

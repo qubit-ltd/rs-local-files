@@ -681,6 +681,15 @@ pub(crate) fn create_owner_entry_at(
             return Err(NativePrivateCreateError { source, retained: None });
         }
     };
+    if mask & (READ_CONTROL | FILE_READ_ATTRIBUTES | DELETE) != (READ_CONTROL | FILE_READ_ATTRIBUTES | DELETE) {
+        return Err(NativePrivateCreateError {
+            source: io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "owner access mask lacks creation recovery rights",
+            ),
+            retained: None,
+        });
+    }
     let retained_parent = parent
         .try_clone()
         .map_err(|source| NativePrivateCreateError { source, retained: None })?;

@@ -188,6 +188,48 @@ fn test_custom_read_only_policy_reopens_with_required_privacy() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn test_reopening_stage_with_special_mode_bits_fails_required_privacy() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let parent = parent(&scratch);
+    let stage = parent
+        .create_staged_directory(&LocalTempDirectoryOptions::new())
+        .expect("stage");
+    let name = stage.relative_name().to_os_string();
+    let identity = stage.identity().expect("stage identity").clone();
+    let path = scratch.path().join(&name);
+    drop(stage.retain_in_place());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o2700)).expect("set special mode bit");
+
+    let error = parent
+        .open_staged_directory(
+            Path::new(&name),
+            &identity,
+            &LocalTreeValidationOptions::new().with_privacy(LocalPrivacyRequirement::Required),
+        )
+        .expect_err("required privacy rejects special mode bits");
+    assert_eq!(LocalFileErrorKind::RequirementNotMet, error.kind());
+    fs::remove_dir(&path).expect("remove retained stage after reopen rejection");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_owner_policy_rejects_unreadable_modes_before_stage_creation() {
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let parent = parent(&scratch);
+    for mode in [0o000, 0o100, 0o200, 0o300] {
+        let policy = LocalOwnerAccessPolicy::new().with_unix_modes(mode, 0o600);
+        let error = parent
+            .create_staged_directory(&LocalTempDirectoryOptions::new().with_owner_access_policy(policy))
+            .expect_err("stage policy must permit post-creation verification");
+        assert_eq!(LocalFileErrorKind::InvalidOptions, error.cause().kind());
+        assert_eq!(0, fs::read_dir(scratch.path()).expect("parent contents").count());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn test_owner_policy_transition_reports_policy_and_exact_modes() {
     let scratch = tempfile::tempdir().expect("scratch directory");
     let parent = parent(&scratch);
