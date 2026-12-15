@@ -908,7 +908,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_exact_tree_validation_accepts_expected_entries_and_rejects_set_mismatches() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -941,7 +941,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_tree_validation_rejects_repeated_observed_paths() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -973,7 +973,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_tree_validation_enforces_limits_on_observer_results() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1007,7 +1007,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_tree_validation_enforces_expected_and_observed_resource_limits() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1035,7 +1035,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_tree_validation_enforces_observed_entry_limit_after_first_entry() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("first"), &mut &b"1"[..], 1)
@@ -1057,7 +1057,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_tree_validation_skips_walk_when_no_entry_check_is_requested() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1072,7 +1072,7 @@ mod missing_path_tests {
     #[test]
     #[cfg(feature = "test-support")]
     fn test_default_tree_validation_does_not_enter_entry_traversal() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = rooted_staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1092,7 +1092,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_tree_validation_reports_unexpected_entries_and_kind_mismatches() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1142,7 +1142,7 @@ mod missing_path_tests {
     #[test]
     fn test_tree_validation_fails_instead_of_truncating_at_depth_limit() {
         crate::directory::reset_test_observation_count();
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1163,7 +1163,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_tree_validation_checks_deadline_before_walking() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let stage = staged_directory(fixture.path());
         let options =
             LocalTreeValidationOptions::new().with_limits(LocalListOptions::new().with_deadline(Duration::ZERO));
@@ -1177,7 +1177,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_tree_validation_checks_privacy_for_a_private_staged_tree() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host filesystem")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -1205,7 +1205,7 @@ mod missing_path_tests {
 
         use crate::policy::LocalOwnerAccessPolicy;
 
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1238,7 +1238,7 @@ mod missing_path_tests {
     fn test_tree_validation_fails_closed_when_exact_owner_acl_is_unsupported() {
         use crate::policy::LocalOwnerAccessPolicy;
 
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1274,7 +1274,7 @@ mod missing_path_tests {
     fn test_tree_validation_rejects_a_symlink_when_symlinks_are_forbidden() {
         use std::os::unix::fs::symlink;
 
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let stage = staged_directory(fixture.path());
         let link_path = stage.directory().diagnostic_path().join("link");
         symlink("target", &link_path).expect("create a symlink entry");
@@ -1290,7 +1290,7 @@ mod missing_path_tests {
     #[cfg(unix)]
     #[test]
     fn test_tree_validation_distinguishes_internal_and_external_hardlinks() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1316,7 +1316,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_tree_validation_charges_observed_names_during_traversal() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = staged_directory(fixture.path());
         stage
             .write_file_new(Path::new("payload"), &mut &b"payload"[..], 7)
@@ -1341,7 +1341,7 @@ mod missing_path_tests {
     #[test]
     #[cfg(feature = "test-support")]
     fn test_tree_validation_name_budget_precedes_rooted_entry_resolution() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let mut stage = rooted_staged_directory(fixture.path());
         let _created = stage
             .directory()
@@ -1398,7 +1398,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_missing_entry_identity_is_reported_before_privacy_reopen() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let filesystem = LocalFileSystem::host().expect("host filesystem");
         let parent = filesystem
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -1425,7 +1425,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_explicit_resource_overflow_retains_limit_kind_and_path() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let filesystem = LocalFileSystem::host().expect("host filesystem");
         let parent = filesystem
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -1450,7 +1450,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_required_privacy_rejects_symlink_entries_before_reopen() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let filesystem = LocalFileSystem::host().expect("host filesystem");
         let parent = filesystem
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -1483,7 +1483,7 @@ mod missing_path_tests {
 
     #[test]
     fn test_privacy_reopen_failure_keeps_the_entry_path_context() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let filesystem = LocalFileSystem::host().expect("host filesystem");
         let parent = filesystem
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())

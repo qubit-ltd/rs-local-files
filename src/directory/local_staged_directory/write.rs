@@ -668,7 +668,7 @@ mod native_write_failure_tests {
 
     #[test]
     fn test_private_write_initial_observation_failure_preserves_unknown_identity_owner() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -711,7 +711,7 @@ mod native_write_failure_tests {
 
     #[test]
     fn test_private_write_final_observation_failure_keeps_stage_cleanup_responsibility() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -741,7 +741,7 @@ mod native_write_failure_tests {
 
     #[test]
     fn test_private_write_parent_clone_failure_precedes_file_creation() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -765,7 +765,7 @@ mod native_write_failure_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn test_owner_parent_clone_failure_does_not_create_intermediate_directories() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -792,7 +792,7 @@ mod native_write_failure_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn test_existing_owner_directory_open_failure_preserves_existing_directory() {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -829,7 +829,7 @@ mod native_write_failure_tests {
     #[test]
     fn test_stage_write_native_failure_cleans_candidates_and_keeps_stage_retryable() {
         for private in [false, true] {
-            let fixture = tempfile::tempdir().expect("fixture");
+            let fixture = crate::test_fixture_tempdir().expect("fixture");
             let parent = LocalFileSystem::host()
                 .expect("host")
                 .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())

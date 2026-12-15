@@ -106,7 +106,7 @@ fn test_lf3_contract_configuration_edit_uses_utf8_snapshot_and_fixed_writer() {
     use crate::options::LocalSnapshotOptions;
     use crate::options::LocalWriteOptions;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     std::fs::write(fixture.path().join("settings.toml"), "title = \"原始\"\n").expect("initial config");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let text = filesystem
@@ -149,7 +149,7 @@ fn test_lf3_contract_shared_cache_uses_private_sealed_native_file() {
     use crate::options::LocalTempFileOptions;
     use crate::policy::LocalPrivacyRequirement;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let mut cache = filesystem
         .create_temp_file_with_options(
@@ -191,7 +191,7 @@ fn test_lf3_contract_directory_backup_preserves_links_until_strictly_rejected() 
     use crate::options::LocalTempDirectoryOptions;
     use crate::options::LocalTreeValidationOptions;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let parent = filesystem
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -254,7 +254,7 @@ fn test_lf3_contract_component_policy_does_not_isolate_copy_from_ancestor_replac
     use crate::options::LocalDirectoryOpenOptions;
     use crate::policy::LocalSymlinkPolicy;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let allowed = fixture.path().join("allowed");
     let blocked = fixture.path().join("blocked");
     std::fs::create_dir(&allowed).expect("allowed directory");

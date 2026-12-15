@@ -666,7 +666,7 @@ mod tests {
         const CHILD_ENV: &str = "QUBIT_STAGE_STREAM_CWD_ISOLATION_CHILD";
         if std::env::var_os(CHILD_ENV).is_none() {
             let original = std::env::current_dir().expect("original cwd");
-            let marker_dir = tempfile::tempdir().expect("child marker directory");
+            let marker_dir = crate::test_fixture_tempdir().expect("child marker directory");
             let marker = marker_dir.path().join("child-complete");
             let status = std::process::Command::new(std::env::current_exe().expect("test executable"))
                 .args([
@@ -693,8 +693,8 @@ mod tests {
 
         let original = std::env::current_dir().expect("original cwd");
         let _restore = RestoreCwd(original);
-        let dir_a = tempfile::tempdir().expect("first cwd");
-        let dir_b = tempfile::tempdir().expect("second cwd");
+        let dir_a = crate::test_fixture_tempdir().expect("first cwd");
+        let dir_b = crate::test_fixture_tempdir().expect("second cwd");
         std::env::set_current_dir(dir_a.path()).expect("select first cwd");
 
         let manager =
@@ -842,7 +842,7 @@ mod tests {
             qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).expect("manager");
         let executor = LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default())
             .expect("local executor");
-        let directory = tempfile::tempdir().expect("temp directory");
+        let directory = crate::test_fixture_tempdir().expect("temp directory");
         let mut filesystem = crate::LocalFileSystem::host().expect("filesystem");
         filesystem
             .set_default_temp_file_options(

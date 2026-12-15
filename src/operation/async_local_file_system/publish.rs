@@ -1251,7 +1251,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_writer_commit_releases_owned_budget_at_settlement() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(
             manager.clone(),
@@ -1303,7 +1303,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_staged_tree_publish_releases_owned_budget_at_settlement() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let request = |name: &str| LocalStagedTreePublishRequest {
             parent: directory.path().to_path_buf(),
@@ -1355,7 +1355,7 @@ mod relative_host_publish_tests {
     fn test_conditional_writer_releases_owned_budget_at_settlement() {
         use sha2::Sha256;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(
             manager.clone(),
@@ -1500,7 +1500,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_temp_lifecycle_persist_failure_retains_resource_for_keep() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let target = directory.path().join("occupied");
         std::fs::write(&target, b"keep existing target").unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -1555,7 +1555,7 @@ mod relative_host_publish_tests {
     fn test_temp_persist_after_install_failure_keeps_published_facts() {
         use crate::test_support::install_test_fault_shared_for_path;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let requested_parent = directory.path().join("private-parent");
         std::fs::create_dir(&requested_parent).unwrap();
         let resolved_parent = requested_parent.canonicalize().unwrap();
@@ -1666,7 +1666,7 @@ mod relative_host_publish_tests {
         use crate::operation::publish::LocalTempPersistFailure;
         use crate::test_support::install_test_fault_shared_for_path;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let target = directory.path().join("indeterminate-install");
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let temporary = crate::LocalFileSystem::host()
@@ -1735,7 +1735,7 @@ mod relative_host_publish_tests {
         ];
 
         for (fault_name, expected_access, expected_fact) in cases {
-            let directory = tempfile::tempdir().unwrap();
+            let directory = crate::test_fixture_tempdir().unwrap();
             let resolved_parent = directory.path().canonicalize().unwrap();
             #[cfg(target_os = "linux")]
             let requested_parent = {
@@ -1762,7 +1762,7 @@ mod relative_host_publish_tests {
                 }
                 None
             }
-            let unrelated_directory = tempfile::tempdir().unwrap();
+            let unrelated_directory = crate::test_fixture_tempdir().unwrap();
             let unrelated_resolved_parent = unrelated_directory.path().canonicalize().unwrap();
             #[cfg(target_os = "linux")]
             let unrelated_requested_parent = {
@@ -1876,7 +1876,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_temp_lifecycle_seal_preserves_resource_identity_for_read_lease() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let (access, executor) = create_temp_file_access(&manager, directory.path());
         let resource_id = access.resource_id();
@@ -1934,7 +1934,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_temp_lifecycle_closed_executor_returns_original_resource_request() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let (access, executor) = create_temp_file_access(&manager, directory.path());
         let resource_id = access.resource_id();
@@ -1976,7 +1976,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_temp_lifecycle_manager_capacity_rejection_returns_original_request() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let mut manager_options = ManagerOptions::default();
         manager_options.limits.active_operations = 1;
         manager_options.limits.queued_operations = 1;
@@ -2035,7 +2035,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_relative_writer_commit_publishes_under_captured_host_base() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
         let (mut operation, observer) = filesystem
@@ -2064,7 +2064,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_writer_commit_with_empty_payload_still_publishes_empty_file() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
         let (mut operation, observer) = filesystem
@@ -2090,7 +2090,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_writer_commit_appends_to_existing_file() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let destination = directory.path().join("append");
         std::fs::write(&destination, b"before:").unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -2118,7 +2118,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_writer_commit_reports_missing_parent_without_publishing() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
         let (mut operation, observer) = filesystem
@@ -2141,7 +2141,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_relative_staged_tree_publish_uses_captured_host_base_as_parent() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
         let (mut operation, observer) = filesystem
@@ -2175,7 +2175,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_staged_tree_publish_accepts_an_empty_tree() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
         let (mut operation, observer) = filesystem
@@ -2210,7 +2210,7 @@ mod relative_host_publish_tests {
         use super::ASYNC_NATIVE_STAGE_OBSERVATION_FAULT;
         use crate::operation::publish::LocalStagedTreePublishError;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
         ASYNC_NATIVE_STAGE_OBSERVATION_FAULT.store_seq_cst(true);
@@ -2257,7 +2257,7 @@ mod relative_host_publish_tests {
         use crate::operation::publish::LocalStagedTreePublishError;
         use crate::test_support::install_test_fault_shared_for_path;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
         let filesystem = AsyncLocalFileSystem::new(
@@ -2304,7 +2304,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_staged_tree_publish_preserves_existing_destination() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let destination = directory.path().join("existing-tree");
         std::fs::create_dir(&destination).unwrap();
         std::fs::write(destination.join("original"), b"keep me").unwrap();
@@ -2336,7 +2336,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_staged_tree_publish_rejects_parent_traversal_entry() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
         let (mut operation, observer) = filesystem
@@ -2365,7 +2365,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_staged_tree_publish_reports_missing_parent_without_publishing() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let missing_parent = directory.path().join("missing-parent");
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
@@ -2394,7 +2394,7 @@ mod relative_host_publish_tests {
 
     #[test]
     fn test_staged_tree_publish_rejects_disk_limit_before_submission() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, directory.path());
         let request = LocalStagedTreePublishRequest {
@@ -2434,7 +2434,7 @@ mod relative_host_publish_tests {
     fn test_relative_conditional_writer_commit_publishes_under_captured_host_base() {
         use sha2::Sha256;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let host_base = std::fs::canonicalize(directory.path()).unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
         let filesystem = filesystem(&manager, &host_base)
@@ -2470,7 +2470,7 @@ mod relative_host_publish_tests {
     fn test_conditional_writer_rejects_absent_precondition_when_destination_exists() {
         use sha2::Sha512;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let destination = directory.path().join("already-present");
         std::fs::write(&destination, b"original").unwrap();
         let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -2505,7 +2505,7 @@ mod relative_host_publish_tests {
         use crate::test_support::TestConditionalHooks;
         use crate::test_support::TestConditionalPoint;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let host_base = std::fs::canonicalize(directory.path()).unwrap();
         let destination = host_base.join("conditional-indeterminate");
         let external = host_base.join("conditional-external");
@@ -2563,7 +2563,7 @@ mod relative_host_publish_tests {
         use crate::test_support::TestConditionalHooks;
         use crate::test_support::TestConditionalPoint;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::test_fixture_tempdir().unwrap();
         let host_base = std::fs::canonicalize(directory.path()).unwrap();
         let destination = host_base.join("conditional-write-error");
         std::fs::write(&destination, b"original").unwrap();

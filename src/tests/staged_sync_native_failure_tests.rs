@@ -22,7 +22,7 @@ use crate::tests::native_io_fault_tests::NativeIoPoint;
 #[test]
 fn test_sync_observation_failures_are_never_downgraded_to_preferred_sync() {
     for requirement in [LocalFileSyncRequirement::Preferred, LocalFileSyncRequirement::Required] {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -60,7 +60,7 @@ fn test_sync_observation_failures_are_never_downgraded_to_preferred_sync() {
 #[test]
 fn test_tree_sync_native_observation_failures_preserve_source_and_allow_retry() {
     for occurrence in [1, 2, 3] {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -99,7 +99,7 @@ fn test_tree_sync_native_observation_failures_preserve_source_and_allow_retry() 
 #[test]
 fn test_tree_native_sync_failures_preserve_exact_failed_path_and_allow_cleanup() {
     for occurrence in 1..=4 {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -144,7 +144,7 @@ fn test_tree_native_sync_failures_preserve_exact_failed_path_and_allow_cleanup()
 
 #[test]
 fn test_preferred_native_file_sync_failure_reports_unsynced_without_losing_owner() {
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let parent = LocalFileSystem::host()
         .expect("host")
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -177,7 +177,7 @@ fn test_tree_validation_propagates_native_privacy_observation_failure() {
     use crate::directory::LocalTreeValidationOptions;
     use crate::policy::LocalPrivacyRequirement;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let parent = LocalFileSystem::host()
         .expect("host")
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -213,7 +213,7 @@ fn test_tree_verification_propagates_hardlink_metadata_errors() {
     use crate::directory::LocalTreeEntry;
     use crate::directory::LocalTreeValidationOptions;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let parent = LocalFileSystem::host()
         .expect("host")
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())

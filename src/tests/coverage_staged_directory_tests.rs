@@ -22,7 +22,7 @@ use crate::policy::LocalPrivacyRequirement;
 #[test]
 #[cfg(unix)]
 fn test_staged_owner_policy_limits_fail_before_mutation_and_keep_the_stage() {
-    let fixture = tempfile::tempdir().expect("fixture should be created");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should be created");
     let filesystem = LocalFileSystem::host().expect("host filesystem should open");
     let parent = filesystem
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -47,7 +47,7 @@ fn test_staged_owner_policy_limits_fail_before_mutation_and_keep_the_stage() {
 
 #[test]
 fn test_private_staged_directory_creation_and_reopen_by_identity() {
-    let fixture = tempfile::tempdir().expect("fixture should be created");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should be created");
     let filesystem = LocalFileSystem::host().expect("host filesystem should open");
     let parent = filesystem
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())

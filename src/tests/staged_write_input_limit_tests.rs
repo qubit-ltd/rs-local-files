@@ -74,7 +74,7 @@ impl qubit_io::Input for RecordingInput {
 fn stage_with_options(
     options: LocalTempDirectoryOptions,
 ) -> (tempfile::TempDir, crate::directory::LocalStagedDirectory) {
-    let fixture = tempfile::tempdir().expect("fixture should be created");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should be created");
     let parent = LocalFileSystem::host()
         .expect("host filesystem should open")
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())

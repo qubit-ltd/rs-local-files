@@ -221,6 +221,21 @@ mod test_support;
 pub mod test_support;
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) fn test_fixture_tempdir() -> std::io::Result<tempfile::TempDir> {
+    let fixture = tempfile::tempdir()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let metadata = std::fs::metadata(fixture.path())?;
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(permissions.mode() & !0o7000);
+        std::fs::set_permissions(fixture.path(), permissions)?;
+    }
+    Ok(fixture)
+}
 mod vectored;
 mod walk;
 mod write;

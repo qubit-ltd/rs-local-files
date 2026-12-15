@@ -10,7 +10,6 @@ use std::path::Path;
 
 #[cfg(unix)]
 use libc::mkfifo;
-use tempfile::tempdir;
 
 use crate::LocalFileKind;
 use crate::LocalFileSystem;
@@ -27,7 +26,7 @@ use crate::policy::LocalPrivacyRequirement;
 fn test_lf_review_tree_directory_links_are_entries() {
     use std::os::unix::fs::symlink;
 
-    let fixture = tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let fs = LocalFileSystem::host().expect("Host");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -68,7 +67,7 @@ fn test_lf_review_tree_directory_links_are_entries() {
 fn test_lf_review_tree_dangling_and_loop_links_are_entries() {
     use std::os::unix::fs::symlink;
 
-    let fixture = tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let fs = LocalFileSystem::host().expect("Host");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -93,7 +92,7 @@ fn test_lf_review_tree_dangling_and_loop_links_are_entries() {
 
 #[test]
 fn test_lf_review_tree_expected_path_budget_is_checked_before_matching() {
-    let fixture = tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let fs = LocalFileSystem::host().expect("Host");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -113,7 +112,7 @@ fn test_lf_review_tree_expected_path_budget_is_checked_before_matching() {
 
 #[test]
 fn test_lf3_tree_observer_defers_entry_reads_until_next() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -157,7 +156,7 @@ fn test_lf3_tree_entry_rejects_escaping_paths_and_special_kinds() {
 
 #[test]
 fn test_lf3_tree_validation_checks_exact_entries_and_rejects_symlink_opt_in() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -180,7 +179,7 @@ fn test_lf3_tree_validation_checks_exact_entries_and_rejects_symlink_opt_in() {
 
 #[test]
 fn test_lf3_tree_write_new_enforces_no_replace_and_stream_limit() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -219,7 +218,7 @@ fn test_lf3_tree_write_new_enforces_no_replace_and_stream_limit() {
 
 #[test]
 fn test_lf3_tree_cleanup_refuses_replaced_stage_name() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -242,7 +241,7 @@ fn test_lf3_tree_cleanup_refuses_replaced_stage_name() {
 
 #[test]
 fn test_lf3_tree_cleanup_refuses_replaced_owned_child() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -272,7 +271,7 @@ fn test_lf3_tree_cleanup_refuses_replaced_owned_child() {
 #[test]
 fn test_lf_revision_cleanup_index_scales_with_real_cleanup_entries() {
     for count in [64, 128] {
-        let fixture = tempdir().expect("fixture should exist");
+        let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
         let fs = LocalFileSystem::host().expect("host filesystem should open");
         let parent = fs
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -302,7 +301,7 @@ fn test_lf_revision_cleanup_index_scales_with_real_cleanup_entries() {
 
 #[test]
 fn test_lf_revision_cleanup_index_refuses_replaced_owned_file() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -338,7 +337,7 @@ fn test_lf_revision_cleanup_index_refuses_replaced_owned_file() {
 
 #[test]
 fn test_lf_revision_cleanup_index_keeps_original_identity_on_duplicate_record() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -389,7 +388,7 @@ fn test_lf_revision_cleanup_index_keeps_original_identity_on_duplicate_record() 
 fn test_lf3_tree_staged_directory_can_require_private_creation() {
     use std::os::unix::fs::PermissionsExt;
 
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -423,7 +422,7 @@ fn test_lf3_tree_staged_directory_can_require_private_creation() {
 fn test_lf3_tree_hardlink_validation_counts_links_inside_the_checked_tree() {
     use std::fs::hard_link;
 
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -460,7 +459,7 @@ fn test_lf3_tree_hardlink_validation_counts_links_inside_the_checked_tree() {
 
 #[test]
 fn test_lf3_tree_validation_rejects_a_truncated_walk() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -482,7 +481,7 @@ fn test_lf3_tree_validation_rejects_a_truncated_walk() {
 fn test_lf3_tree_validation_enforces_name_entry_and_deadline_budgets() {
     use std::time::Duration;
 
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -520,7 +519,7 @@ fn test_lf3_tree_validation_enforces_name_entry_and_deadline_budgets() {
 
 #[test]
 fn test_lf3_tree_observer_respects_open_directory_limit() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -559,7 +558,7 @@ fn test_lf3_tree_observer_respects_open_directory_limit() {
 
 #[test]
 fn test_lf3_tree_create_error_retains_structured_failure() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -577,7 +576,7 @@ fn test_lf3_tree_create_error_retains_structured_failure() {
 
 #[test]
 fn test_lf_n04_stage_name_affixes_and_invalid_names_follow_options() {
-    let fixture = tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let fs = LocalFileSystem::host().expect("host filesystem");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -616,7 +615,7 @@ fn test_lf_n04_unbounded_attempts_survive_more_than_sixty_four_collisions() {
         LocalPrivacyRequirement::PlatformDefault,
         LocalPrivacyRequirement::Required,
     ] {
-        let fixture = tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let fs = LocalFileSystem::host().expect("host filesystem");
         let parent = fs
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -641,7 +640,7 @@ fn test_lf_n04_finite_attempts_and_zero_attempts_are_exact() {
         LocalPrivacyRequirement::Required,
     ] {
         for (maximum, collisions) in [(64, 64), (1, 1)] {
-            let fixture = tempdir().expect("fixture");
+            let fixture = crate::test_fixture_tempdir().expect("fixture");
             let fs = LocalFileSystem::host().expect("host filesystem");
             let parent = fs
                 .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -665,7 +664,7 @@ fn test_lf_n04_finite_attempts_and_zero_attempts_are_exact() {
             assert_eq!(0, fs::read_dir(fixture.path()).expect("parent listing").count());
         }
 
-        let fixture = tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let fs = LocalFileSystem::host().expect("host filesystem");
         let parent = fs
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -689,7 +688,7 @@ fn test_lf_n04_finite_attempts_and_zero_attempts_are_exact() {
 #[cfg(feature = "test-support")]
 #[test]
 fn test_lf3_tree_private_stage_retries_name_collisions_without_deleting_conflicts() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -713,7 +712,7 @@ fn test_lf3_tree_private_stage_does_not_claim_or_cleanup_replaced_name() {
     use std::sync::Arc;
     use std::sync::Mutex;
 
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -779,7 +778,7 @@ fn test_review_stage_creation_identity_rejects_replaced_name_for_all_policies() 
     };
 
     for (label, options) in cases {
-        let fixture = tempdir().expect("fixture should exist");
+        let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
         let fs = LocalFileSystem::host().expect("host filesystem should open");
         let parent = fs
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -862,7 +861,7 @@ fn test_review_stage_creation_identity_rejects_replaced_name_for_all_policies() 
 #[cfg(feature = "test-support")]
 #[test]
 fn test_lf3_tree_partial_private_stage_retains_identity_and_cleanup_owner() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -904,7 +903,7 @@ fn test_lf3_tree_partial_private_stage_retains_identity_and_cleanup_owner() {
 
 #[test]
 fn test_lf3_tree_recovery_location_survives_drop_and_reopens_by_identity() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -938,7 +937,7 @@ fn test_lf3_tree_recovery_location_survives_drop_and_reopens_by_identity() {
 fn test_lf3_tree_cleanup_limit_failure_retains_retryable_owner() {
     use std::time::Duration;
 
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -966,7 +965,7 @@ fn test_lf3_tree_cleanup_limit_failure_retains_retryable_owner() {
 fn test_lf3_tree_observer_observes_symlink_entry_without_following_it() {
     use std::os::unix::fs::symlink;
 
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -1006,7 +1005,7 @@ fn test_lf3_tree_observer_observes_symlink_entry_without_following_it() {
 #[cfg(unix)]
 #[test]
 fn test_lf3_tree_special_file_rejection_is_independent() {
-    let fixture = tempdir().expect("fixture should exist");
+    let fixture = crate::test_fixture_tempdir().expect("fixture should exist");
     let fs = LocalFileSystem::host().expect("host filesystem should open");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())

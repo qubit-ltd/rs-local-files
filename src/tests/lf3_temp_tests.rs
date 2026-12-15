@@ -31,7 +31,7 @@ fn test_lf_revision_private_attempt_budget_is_optional_and_bounded() {
                     "temp-private-file-collision"
                 },
             ] {
-                let fixture = tempfile::tempdir().expect("fixture");
+                let fixture = crate::test_fixture_tempdir().expect("fixture");
                 let host = LocalFileSystem::host().expect("Host");
                 let rooted_fs = LocalFileSystem::rooted(fixture.path()).expect("Rooted");
                 for limit in [None, Some(128)] {
@@ -169,7 +169,7 @@ fn test_lf_review_stage_cleanup_creation_failure_retains_creation_limit() {
     use crate::error::LocalFileErrorKind;
     use crate::options::LocalDirectoryOpenOptions;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let fs = LocalFileSystem::host().expect("Host");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -252,7 +252,7 @@ fn test_lf3_temp_private_guard_handle_reservations_precede_child_mutation() {
                 ("temp-private-parent-clone", false),
                 ("temp-private-sandbox-clone", true),
             ] {
-                let fixture = tempfile::tempdir().expect("fixture");
+                let fixture = crate::test_fixture_tempdir().expect("fixture");
                 let filesystem = if rooted {
                     LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem")
                 } else {
@@ -285,7 +285,7 @@ fn test_lf3_temp_seal_faults_retain_owner_and_access_state() {
     use std::io::SeekFrom;
 
     use qubit_io::Output;
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     for (fault, expected_state) in [
         (
@@ -329,7 +329,7 @@ fn test_lf3_temp_seal_faults_retain_owner_and_access_state() {
 #[cfg(feature = "test-support")]
 #[test]
 fn test_lf3_temp_created_file_identity_failure_returns_recovery_owner() {
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let guard = crate::local::install_test_fault("temp-identity-file").expect("fault controller");
     let error = filesystem
@@ -353,7 +353,7 @@ fn test_lf3_temp_created_file_identity_failure_returns_recovery_owner() {
 #[cfg(feature = "test-support")]
 #[test]
 fn test_lf3_temp_private_creation_retries_collisions_and_cleans_own_sandbox() {
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let fault = crate::local::install_test_fault("temp-private-file-collision").expect("fault controller");
     let file = filesystem
@@ -408,7 +408,7 @@ fn test_lf3_temp_recovery_unknown_or_replaced_entries_are_not_removed() {
     use crate::observation::query;
     use crate::temp::types::NativePrivateEntry;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let parent = File::open(fixture.path()).expect("parent handle");
     let path = fixture.path().join("entry");
     fs::write(&path, b"original").expect("original entry");
@@ -478,7 +478,7 @@ fn test_lf_revision_recovery_fifo_original_cleanup_and_symlink_are_safe() {
     use std::fs::File;
     use std::os::unix::fs::symlink;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let parent = File::open(fixture.path()).expect("parent handle");
     let original_path = fixture.path().join("original");
     fs::write(&original_path, b"original").expect("original");
@@ -559,7 +559,7 @@ fn test_lf_revision_recovery_fifo_explicit_cleanup_does_not_block() {
         return;
     }
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let sentinel = fixture.path().join("returned");
     let mut child = Command::new(std::env::current_exe().expect("test executable"))
         .args([
@@ -617,7 +617,7 @@ fn test_lf_revision_recovery_fifo_drop_does_not_block() {
         return;
     }
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let sentinel = fixture.path().join("returned");
     let mut child = Command::new(std::env::current_exe().expect("test executable"))
         .args([
@@ -723,7 +723,7 @@ fn recovery_fifo_child(child_env: &str, mode_env: &str, sentinel_env: &str, expe
 fn test_lf3_temp_windows_partial_acl_failure_retains_cleanup_owner() {
     use crate::temp::internal::privacy_windows;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     privacy_windows::fail_once_at(privacy_windows::FailurePoint::AclReadback);
     let error = filesystem
@@ -755,7 +755,7 @@ fn test_lf3_temp_default_seal_sync_policy_controls_native_sync_and_failure_diagn
         LocalFileSyncRequirement::Required,
         LocalFileSyncRequirement::NotRequired,
     ] {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let temporary = LocalFileSystem::host()
             .expect("host")
             .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(fixture.path()))
@@ -815,7 +815,7 @@ fn test_lf3_temp_tree_publish_durability_options_control_namespace_sync_outcome(
         LocalDurabilityRequirement::NotRequired,
         LocalDurabilityRequirement::Required,
     ] {
-        let fixture = tempfile::tempdir().expect("fixture");
+        let fixture = crate::test_fixture_tempdir().expect("fixture");
         let parent = LocalFileSystem::host()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -847,7 +847,7 @@ fn test_lf3_temp_tree_publish_durability_options_control_namespace_sync_outcome(
 #[cfg(unix)]
 #[test]
 fn test_lf3_temp_host_directory_persist_reports_real_residual_sandbox() {
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let temporary = filesystem
         .create_temp_directory_with_options(&LocalTempDirectoryOptions::new().with_parent(fixture.path()))
@@ -897,7 +897,7 @@ fn test_lf3_temp_recovery_survives_error_source_and_io_conversion() {
     use crate::error::LocalFileErrorSource;
     use crate::error::LocalFileOperation;
     use crate::temp::LocalTempRecovery;
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let resource = filesystem
         .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(fixture.path()))
@@ -932,7 +932,7 @@ fn test_lf_review_stage_cleanup_drop_retains_zero_entry_budget() {
 
     use crate::options::LocalDirectoryOpenOptions;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let fs = LocalFileSystem::host().expect("Host");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -958,7 +958,7 @@ fn test_lf_review_stage_cleanup_retains_creation_limit() {
     use crate::error::LocalFileErrorKind;
     use crate::options::LocalDirectoryOpenOptions;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let fs = LocalFileSystem::host().expect("Host");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -991,7 +991,7 @@ fn test_lf_review_stage_cleanup_retains_zero_deadline() {
     use crate::error::LocalFileErrorKind;
     use crate::options::LocalDirectoryOpenOptions;
 
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let fs = LocalFileSystem::host().expect("Host");
     let parent = fs
         .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
@@ -1018,7 +1018,7 @@ fn test_lf_review_stage_cleanup_retains_zero_deadline() {
 
 #[test]
 fn test_lf3_temp_sealed_observation_after_cleanup_reports_closed_handle() {
-    let fixture = tempfile::tempdir().expect("fixture");
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
     let filesystem = LocalFileSystem::host().expect("host filesystem");
     let temporary = filesystem
         .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(fixture.path()))

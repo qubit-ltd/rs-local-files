@@ -31,7 +31,7 @@ use crate::tests::native_io_fault_tests::NativeIoFaultGuard;
 use crate::tests::native_io_fault_tests::NativeIoPoint;
 
 fn fixture() -> (tempfile::TempDir, PathBuf, LocalDirectoryHandle) {
-    let scratch = tempfile::tempdir().expect("fixture should exist");
+    let scratch = crate::test_fixture_tempdir().expect("fixture should exist");
     let native = fs::canonicalize(scratch.path()).expect("fixture should have a native path");
     fs::create_dir_all(native.join("nested/deeper")).expect("nested fixture should exist");
     fs::write(native.join("nested/payload"), b"protected payload").expect("payload should exist");
