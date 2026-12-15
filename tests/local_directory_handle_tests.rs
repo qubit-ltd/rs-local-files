@@ -76,6 +76,20 @@ fn test_child_directory_retains_parent_denied_names() {
 }
 
 #[test]
+fn test_open_directory_rejects_follow_across_scope_before_path_io() {
+    let fixture = tempdir().expect("fixture directory");
+    let handle = rooted_handle(fixture.path(), LocalComponentPolicy::default());
+    let error = handle
+        .open_directory(
+            Path::new("does-not-exist"),
+            &LocalDirectoryOpenOptions::new()
+                .with_symlink_policy(qubit_local_files::policy::LocalSymlinkPolicy::FollowAcrossScope),
+        )
+        .expect_err("cross-scope following is invalid before resolving the missing path");
+    assert_eq!(LocalFileErrorKind::InvalidOptions, error.kind());
+}
+
+#[test]
 fn test_opening_dot_cannot_clear_parent_denied_names() {
     let fixture = tempdir().expect("fixture directory should exist");
     fs::create_dir(fixture.path().join("blocked")).expect("blocked directory should exist");

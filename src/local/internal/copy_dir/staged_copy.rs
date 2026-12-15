@@ -82,13 +82,13 @@ pub(crate) fn copy_file_with_options(
     if target_recreated_as_file || crate::local::take_test_support("copy-file-target-becomes-directory") {
         std::fs::remove_file(dst)
             .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
-        #[cfg(feature = "test-support")]
         if target_recreated_as_file {
             std::fs::write(dst, b"competing entry")
                 .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
+        } else {
+            std::fs::create_dir(dst)
+                .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
         }
-        std::fs::create_dir(dst)
-            .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
     }
     let destination_metadata_result = destination_metadata_if_exists(dst, budget);
     #[cfg(test)]

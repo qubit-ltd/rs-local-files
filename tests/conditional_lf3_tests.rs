@@ -31,6 +31,45 @@ fn fixture_root(fixture: &tempfile::TempDir) -> PathBuf {
 }
 
 #[test]
+fn test_lf3_conditional_support_rejects_static_open_validation_failures() {
+    let fixture = tempfile::tempdir().expect("fixture directory");
+    let parent = LocalFileSystem::host()
+        .expect("host filesystem")
+        .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
+        .expect("fixed directory handle");
+
+    for kind in [LocalConditionalKind::Absent, LocalConditionalKind::Content] {
+        assert_eq!(
+            parent.conditional_support(kind, &LocalWriteOptions::new(LocalWriteMode::CreateOrReplace)),
+            LocalCapabilitySupport::Unsupported,
+            "default FollowWithinScope policy is statically rejected",
+        );
+    }
+
+    let mut rejecting = LocalFileSystem::host().expect("host filesystem");
+    rejecting
+        .set_symlink_policy(LocalSymlinkPolicy::Reject)
+        .expect("set non-following policy");
+    let parent = rejecting
+        .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
+        .expect("fixed directory handle");
+    assert_eq!(
+        parent.conditional_support(
+            LocalConditionalKind::Absent,
+            &LocalWriteOptions::new(LocalWriteMode::Append),
+        ),
+        LocalCapabilitySupport::Unsupported,
+    );
+    assert_eq!(
+        parent.conditional_support(
+            LocalConditionalKind::Content,
+            &LocalWriteOptions::new(LocalWriteMode::CreateNew),
+        ),
+        LocalCapabilitySupport::Unsupported,
+    );
+}
+
+#[test]
 fn test_lf3_conditional_absent_fixed_parent() {
     let fixture = tempfile::tempdir().expect("fixture directory");
     let root = fixture_root(&fixture);

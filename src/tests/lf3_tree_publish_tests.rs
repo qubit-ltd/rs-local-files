@@ -752,7 +752,7 @@ fn test_readonly_publish_collision_restores_stage_access() {
     );
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[test]
 fn test_readonly_publish_collision_and_restore_failure_preserve_both_errors() {
     let fixture = tempfile::tempdir().expect("fixture should be created");
@@ -789,7 +789,7 @@ fn test_readonly_publish_collision_and_restore_failure_preserve_both_errors() {
     );
 }
 
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 #[test]
 fn test_readonly_publish_final_access_failure_reports_published() {
     let fixture = tempfile::tempdir().expect("fixture should be created");

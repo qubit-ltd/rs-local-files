@@ -18,12 +18,24 @@ fn test_host_capabilities_report_operation_support() {
 
     assert_eq!(cfg!(any(unix, windows)), capabilities.supports_rooted_operations(),);
     assert_eq!(
-        cfg!(any(target_os = "linux", target_os = "macos", windows)),
+        cfg!(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "ios",
+            windows
+        )),
         capabilities.supports_atomic_rename(),
     );
     assert_eq!(cfg!(any(unix, windows)), capabilities.supports_atomic_replace(),);
     assert_eq!(
-        cfg!(any(target_os = "linux", target_os = "macos", windows)),
+        cfg!(any(
+            target_os = "linux",
+            target_os = "android",
+            target_os = "macos",
+            target_os = "ios",
+            windows
+        )),
         capabilities.can_attempt_atomic_temp_persist(),
     );
     assert_eq!(cfg!(unix), capabilities.supports_durable_rename());

@@ -360,6 +360,10 @@ fn test_cleanup_directory_sync_error_keeps_success_even_after_copy_removal() {
     assert_eq!(outcome.digest(), &Sha256::digest(b"B"));
     assert_eq!(outcome.retained_files().len(), 0);
     assert!(!outcome.cleanup_errors().is_empty());
+    assert_eq!(
+        qubit_local_files::error::LocalFileOperation::Cleanup,
+        outcome.cleanup_errors()[0].operation(),
+    );
 }
 
 #[test]

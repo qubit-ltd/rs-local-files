@@ -1273,6 +1273,10 @@ mod conditional_state_tests {
             outcome.cleanup_errors()[0].kind(),
             crate::LocalFileErrorKind::PermissionDenied
         );
+        assert_eq!(
+            outcome.cleanup_errors()[0].operation(),
+            crate::LocalFileOperation::Cleanup
+        );
     }
 
     #[test]
