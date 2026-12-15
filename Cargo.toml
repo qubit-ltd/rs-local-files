@@ -7,7 +7,6 @@ authors = ["Haixing Hu <starfish.hu@gmail.com>"]
 license = "Apache-2.0"
 repository = "https://github.com/qubit-ltd/rs-local-files"
 description = "Local filesystem utilities for Rust"
-homepage = "https://github.com/qubit-ltd/rs-local-files"
 documentation = "https://docs.rs/qubit-local-files"
 readme = "README.md"
 keywords = ["filesystem", "file", "path", "temp", "qubit"]
