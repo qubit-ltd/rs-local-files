@@ -284,6 +284,57 @@ mod tests {
         assert_eq!(io::ErrorKind::AlreadyExists, error.kind());
     }
 
+    #[test]
+    fn test_native_driver_accepts_owned_handle_installation() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::atomic::Ordering;
+
+        use super::NativeStreamWriter;
+
+        struct InstallingDriver(Arc<AtomicBool>);
+
+        impl LocalStreamDriver for InstallingDriver {
+            fn poll_command(
+                &self,
+                _: &mut Context<'_>,
+                _: &LocalStreamRequest,
+            ) -> Poll<io::Result<LocalStreamCompletion>> {
+                Poll::Pending
+            }
+
+            fn request_close(&self, _: u64) {}
+        }
+
+        impl NativeStreamWriter for InstallingDriver {
+            fn install_native(&self, _: super::super::LocalNativeStream) -> io::Result<()> {
+                self.0.store(true, Ordering::SeqCst);
+                Ok(())
+            }
+
+            fn poll_native_write(
+                &self,
+                _: &mut Context<'_>,
+                _: &LocalStreamRequest,
+                _: usize,
+            ) -> Poll<io::Result<LocalStreamCompletion>> {
+                Poll::Pending
+            }
+        }
+
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("reader");
+        std::fs::write(&path, b"reader").expect("reader fixture should be created");
+        let filesystem = crate::LocalFileSystem::host().expect("host filesystem should be available");
+        let reader = filesystem.open_reader(&path).expect("reader should open");
+        let installed = Arc::new(AtomicBool::new(false));
+        let resource = LocalStreamResource::new_native(InstallingDriver(Arc::clone(&installed)));
+
+        resource
+            .install_native(super::super::LocalNativeStream::Reader(reader))
+            .expect("native driver should accept the handle");
+        assert!(installed.load(Ordering::SeqCst));
+    }
+
     #[cfg(panic = "unwind")]
     #[test]
     fn test_custom_driver_panic_payloads_are_disposed_inside_capture_boundary() {
