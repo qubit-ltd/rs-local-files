@@ -43,6 +43,19 @@ def validate(manifest_source: str, lock_source: str, workflow: str) -> None:
 
     if "../rs-operation" in freebsd_job:
         raise PinError("FreeBSD workflow still prepares the obsolete rs-operation sibling checkout")
+    required_freebsd_setup = (
+        "pkg install -y bash ca_root_nss coreutils git python311 rustup-init",
+        "RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.100.1",
+        "chmod -R a+rX /usr/local/rustup /usr/local/cargo",
+        "export RUSTUP_HOME=/usr/local/rustup",
+        'export PATH="/usr/local/cargo/bin:$PATH"',
+        "export HOME=/tmp/ci-home CARGO_HOME=/tmp/ci-cargo RUSTUP_HOME=/usr/local/rustup PATH=\"/usr/local/cargo/bin:$PATH\" CARGO_TARGET_DIR=/tmp/ci-target",
+    )
+    for requirement in required_freebsd_setup:
+        if requirement not in freebsd_job:
+            raise PinError(f"FreeBSD workflow is missing required Rust toolchain setup: {requirement}")
+    if freebsd_job.index("rustup-init -y") > freebsd_job.index("chmod -R a+rX"):
+        raise PinError("FreeBSD rustup toolchain must be installed before permissions are opened")
     path_dependencies = _path_dependencies(manifest)
     preparation = "./.infra/bin/prepare-local-path-dependencies.sh"
     cargo_fetch = "cargo fetch --locked"

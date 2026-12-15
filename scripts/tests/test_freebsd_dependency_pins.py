@@ -24,9 +24,19 @@ class FreeBsdDependencyPinsTests(unittest.TestCase):
         preparation = "./.infra/bin/prepare-local-path-dependencies.sh"
         self.assertIn(preparation, freebsd_job)
         self.assertLess(freebsd_job.index(preparation), freebsd_job.index("cargo fetch --locked"))
-        python_install = "pkg install -y bash ca_root_nss coreutils git python311"
+        python_install = "pkg install -y bash ca_root_nss coreutils git python311 rustup-init"
         python_selection = "export RS_INFRA_PYTHON=/usr/local/bin/python3.11"
         self.assertIn(python_install, freebsd_job)
+        self.assertIn(
+            "RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.100.1",
+            freebsd_job,
+        )
+        self.assertIn("chmod -R a+rX /usr/local/rustup /usr/local/cargo", freebsd_job)
+        self.assertIn("test \"$(command -v rustup)\" = /usr/local/cargo/bin/rustup", freebsd_job)
+        self.assertIn("rustc --version | grep -F '1.100.1'", freebsd_job)
+        self.assertIn("cargo --version | grep -F '1.100.1'", freebsd_job)
+        self.assertIn("export CARGO_HOME=/tmp/ci-cargo", freebsd_job)
+        self.assertIn("export HOME=/tmp/ci-home CARGO_HOME=/tmp/ci-cargo", freebsd_job)
         self.assertIn(python_selection, freebsd_job)
         self.assertLess(freebsd_job.index(python_install), freebsd_job.index(python_selection))
         self.assertLess(freebsd_job.index(python_selection), freebsd_job.index(preparation))
