@@ -172,6 +172,11 @@ fn test_directory_resource_failure_child() {
         return;
     };
     let scratch = tempfile::tempdir().expect("fixture should exist before exhausting descriptors");
+    use std::os::unix::fs::PermissionsExt;
+    let metadata = fs::metadata(scratch.path()).expect("fixture metadata should be readable");
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(permissions.mode() & !0o7000);
+    fs::set_permissions(scratch.path(), permissions).expect("fixture mode should be normalized");
     let native_root = fs::canonicalize(scratch.path()).expect("fixture root should resolve before exhaustion");
     let parent_path = native_root.join("parent");
     fs::create_dir_all(parent_path.join("child")).expect("child fixture should exist");
