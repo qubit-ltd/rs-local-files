@@ -704,6 +704,14 @@ fn test_stream_uses_one_sentinel_read_for_exact_eof_and_rejects_over_limit() {
 #[test]
 fn test_rooted_export_is_denied_by_default_and_allowed_only_by_explicit_option() {
     let root = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::metadata(root.path()).unwrap();
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(permissions.mode() & !0o7000);
+        std::fs::set_permissions(root.path(), permissions).unwrap();
+    }
     let filesystem = LocalFileSystem::rooted(root.path()).unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
