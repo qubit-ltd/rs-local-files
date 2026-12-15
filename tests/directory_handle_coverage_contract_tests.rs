@@ -53,7 +53,7 @@ fn test_ancestor_collection_requires_binding_and_enforces_each_budget() {
     assert_eq!(error.kind(), LocalFileErrorKind::InvalidState);
     assert_eq!(error.operation(), LocalFileOperation::Metadata);
 
-    let (_scratch, bound) = fixture(true);
+    let (scratch, bound) = fixture(true);
     let observations = bound
         .ancestor_observations(&LocalListOptions::new())
         .expect("bound observations should be available");
@@ -73,7 +73,6 @@ fn test_ancestor_collection_requires_binding_and_enforces_each_budget() {
         LocalListOptions::new().with_max_entries(1),
         LocalListOptions::new().with_max_seen_name_bytes(0),
         LocalListOptions::new().with_max_open_directories(1),
-        LocalListOptions::new().with_deadline(Duration::ZERO),
     ] {
         let error = bound
             .ancestor_observations(&options)
@@ -81,6 +80,12 @@ fn test_ancestor_collection_requires_binding_and_enforces_each_budget() {
         assert_eq!(error.kind(), LocalFileErrorKind::ResourceLimit, "{options:?}");
         assert_eq!(error.operation(), LocalFileOperation::Metadata);
     }
+    let error = bound
+        .ancestor_observations(&LocalListOptions::new().with_deadline(Duration::ZERO))
+        .expect_err("an expired ancestor collection deadline must be reported");
+    assert_eq!(std::io::ErrorKind::TimedOut, error.io_error_kind());
+    assert_eq!(LocalFileOperation::Metadata, error.operation());
+    assert_eq!(Some(scratch.path().join("parent").as_path()), error.path());
     assert_eq!(
         bound
             .ancestor_observations(&LocalListOptions::new().with_max_entries(2))
