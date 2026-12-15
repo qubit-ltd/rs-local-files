@@ -20,12 +20,32 @@ use std::time::Duration;
 use std::time::SystemTime;
 
 use qubit_local_files::LocalFileSystem;
+use qubit_local_files::capability::LocalFileSystemLimits;
+use qubit_local_files::capability::LocalFileSystemSpace;
 use qubit_local_files::capability::LocalPathLengthUnit;
 use qubit_local_files::capability::SizeLimit;
 #[cfg(unix)]
 use qubit_local_files::outcome::LocalFileKind;
 use qubit_local_files::path::LocalFileNames;
 use tempfile::tempdir;
+
+/// Verifies independent optional filesystem observations preserve their values.
+#[test]
+fn test_capability_observations_preserve_independent_values() {
+    let space = LocalFileSystemSpace::new(Some(1024), Some(768), None);
+    assert_eq!(Some(1024), space.capacity_bytes());
+    assert_eq!(Some(768), space.free_bytes());
+    assert_eq!(None, space.available_bytes());
+
+    let limits = LocalFileSystemLimits::new(
+        SizeLimit::Maximum(4096),
+        SizeLimit::VariesByPath,
+        LocalPathLengthUnit::Bytes,
+    );
+    assert_eq!(SizeLimit::Maximum(4096), limits.max_path_length());
+    assert_eq!(SizeLimit::VariesByPath, limits.max_component_length());
+    assert_eq!(LocalPathLengthUnit::Bytes, limits.length_unit());
+}
 
 #[cfg(unix)]
 struct ProbeChild {
