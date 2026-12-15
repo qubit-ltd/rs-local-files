@@ -26,6 +26,41 @@ use qubit_local_files::policy::LocalFileSyncRequirement;
 use tempfile::tempdir;
 
 #[test]
+fn test_default_copy_rename_and_temporary_persistence_routes() {
+    let current_directory = std::env::current_dir().expect("current directory");
+    let fixture = tempfile::tempdir_in(current_directory).expect("fixture on the working filesystem");
+    let filesystem = LocalFileSystem::host().expect("host filesystem");
+
+    let source = fixture.path().join("source");
+    let copied = fixture.path().join("copied");
+    let renamed = fixture.path().join("renamed");
+    std::fs::write(&source, b"payload").expect("source fixture");
+    let _copied = filesystem.copy(&source, &copied).expect("default copy");
+    let _renamed = filesystem.rename(&copied, &renamed).expect("default rename");
+    assert_eq!(b"payload"[..], std::fs::read(&renamed).expect("renamed copy"));
+
+    let file_target = fixture.path().join("persisted-file");
+    let mut temporary_file = filesystem.create_temp_file().expect("temporary file");
+    let written = temporary_file
+        .write_vectored(&[IoSlice::new(b"temporary"), IoSlice::new(b"-payload")])
+        .expect("temporary write");
+    assert!((1..=17).contains(&written));
+    let _file_outcome = temporary_file.persist(&file_target).expect("persist temporary file");
+    assert_eq!(
+        b"temporary-payload"[..written],
+        std::fs::read(&file_target).expect("persisted bytes"),
+    );
+
+    let directory_target = fixture.path().join("persisted-directory");
+    let _directory_outcome = filesystem
+        .create_temp_directory()
+        .expect("temporary directory")
+        .persist(&directory_target)
+        .expect("persist temporary directory");
+    assert!(directory_target.is_dir());
+}
+
+#[test]
 fn test_local_file_writer_vectored_write_publishes_ordered_buffers() {
     let fixture = tempdir().expect("fixture");
     let target = fixture.path().join("vectored");
