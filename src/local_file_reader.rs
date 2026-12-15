@@ -266,3 +266,23 @@ impl Seek for LocalFileReader {
         self.file.seek(position)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs::File;
+
+    use super::LocalFileReader;
+
+    #[test]
+    fn test_reader_debug_reports_metadata_without_native_handle_details() {
+        let fixture = tempfile::tempdir().expect("reader fixture");
+        let path = fixture.path().join("reader");
+        std::fs::write(&path, b"payload").expect("fixture payload");
+        let reader = LocalFileReader::from_file(File::open(&path).expect("open fixture reader"))
+            .expect("capture reader metadata");
+        let debug = format!("{reader:?}");
+        assert!(debug.contains("LocalFileReader"));
+        assert!(debug.contains("metadata"));
+        assert!(!debug.contains(path.to_str().expect("fixture path is UTF-8")));
+    }
+}
