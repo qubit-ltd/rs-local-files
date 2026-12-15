@@ -528,8 +528,9 @@ fn command_error(error: LocalTempCommandError) -> LocalStageFailure {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::pin::Pin;
     use std::sync::Arc;
-    #[cfg(feature = "test-support")]
     use std::sync::Mutex;
     use std::task::Context;
     use std::task::Poll;
@@ -538,6 +539,7 @@ mod tests {
 
     #[cfg(feature = "test-support")]
     use qubit_atomic::atomic::primitive::AtomicUsize;
+    use qubit_io::AsyncInput;
     use qubit_operation::OperationOptions;
     use qubit_operation::OperationOutcome;
 
@@ -547,6 +549,7 @@ mod tests {
     use super::LocalTempCommandError;
     use super::command_error;
     use super::stage_bytes;
+    use super::stage_stream;
     use crate::operation::executor::LocalIoExecutor;
     use crate::operation::temp::submit_temp_file;
 
@@ -554,6 +557,190 @@ mod tests {
     pub(super) static SEAL_ATTEMPTS: AtomicUsize = AtomicUsize::const_new(0);
     #[cfg(feature = "test-support")]
     static SEAL_TEST_LOCK: Mutex<()> = Mutex::new(());
+    static PROCESS_CWD_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    struct InterruptedInput {
+        interrupted: bool,
+        emitted: bool,
+    }
+
+    impl AsyncInput for InterruptedInput {
+        type Item = u8;
+
+        unsafe fn poll_read_unchecked(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            output: &mut [u8],
+            index: usize,
+            count: usize,
+        ) -> Poll<io::Result<usize>> {
+            self.poll_read(cx, &mut output[index..index + count])
+        }
+
+        fn poll_read(self: Pin<&mut Self>, _: &mut Context<'_>, output: &mut [u8]) -> Poll<io::Result<usize>> {
+            let this = self.get_mut();
+            if !this.interrupted {
+                this.interrupted = true;
+                return Poll::Ready(Err(io::ErrorKind::Interrupted.into()));
+            }
+            if this.emitted {
+                return Poll::Ready(Ok(0));
+            }
+            let bytes = b"interrupt-retried";
+            let count = output.len().min(bytes.len());
+            output[..count].copy_from_slice(&bytes[..count]);
+            this.emitted = true;
+            Poll::Ready(Ok(count))
+        }
+    }
+
+    #[test]
+    fn test_stage_stream_retries_interrupted_input() {
+        use std::io::Read;
+
+        let manager =
+            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).expect("manager");
+        let executor =
+            LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default()).expect("executor");
+        let mut operation = stage_stream(
+            crate::LocalFileSystem::host().expect("filesystem"),
+            executor.clone(),
+            &manager.as_async(),
+            OperationOptions::default(),
+            InterruptedInput {
+                interrupted: false,
+                emitted: false,
+            },
+            LocalStageOptions::default(),
+        )
+        .expect("stage accepted");
+        let lease = match block_on(operation.wait_outcome()).expect("stage outcome") {
+            OperationOutcome::Succeeded(lease) => lease,
+            OperationOutcome::Failed(error) => panic!("interrupted input failed: {error:?}"),
+            _ => panic!("interrupted input did not produce a successful stage"),
+        };
+        let mut exported = block_on(lease.export_read_handle(&executor)).expect("export");
+        let mut contents = Vec::new();
+        exported.file.read_to_end(&mut contents).expect("read staged bytes");
+        assert_eq!(contents, b"interrupt-retried");
+        drop(exported);
+        drop(lease);
+        assert_eq!(block_on(operation.wait_settlement()).recovery_count, 0);
+    }
+
+    struct CwdBarrierInput {
+        started: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+        emitted: bool,
+    }
+
+    impl AsyncInput for CwdBarrierInput {
+        type Item = u8;
+
+        unsafe fn poll_read_unchecked(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            output: &mut [u8],
+            index: usize,
+            count: usize,
+        ) -> Poll<io::Result<usize>> {
+            self.poll_read(cx, &mut output[index..index + count])
+        }
+
+        fn poll_read(self: Pin<&mut Self>, _: &mut Context<'_>, output: &mut [u8]) -> Poll<io::Result<usize>> {
+            let this = self.get_mut();
+            if this.emitted {
+                return Poll::Ready(Ok(0));
+            }
+            this.started.send(()).expect("test waits for input poll");
+            this.release.recv().expect("test releases input barrier");
+            let bytes = b"cwd";
+            output[..bytes.len()].copy_from_slice(bytes);
+            this.emitted = true;
+            Poll::Ready(Ok(bytes.len()))
+        }
+    }
+
+    #[test]
+    fn test_stage_stream_binds_host_temp_parent_before_concurrent_cwd_change() {
+        const CHILD_ENV: &str = "QUBIT_STAGE_STREAM_CWD_ISOLATION_CHILD";
+        if std::env::var_os(CHILD_ENV).is_none() {
+            let original = std::env::current_dir().expect("original cwd");
+            let marker_dir = tempfile::tempdir().expect("child marker directory");
+            let marker = marker_dir.path().join("child-complete");
+            let status = std::process::Command::new(std::env::current_exe().expect("test executable"))
+                .args([
+                    "--exact",
+                    "operation::handoff::tests::test_stage_stream_binds_host_temp_parent_before_concurrent_cwd_change",
+                    "--nocapture",
+                ])
+                .env(CHILD_ENV, &marker)
+                .status()
+                .expect("child test process should start");
+            assert!(status.success(), "child CWD scenario failed with {status}");
+            assert_eq!(std::fs::read(marker).expect("child completion marker"), b"complete");
+            assert_eq!(original, std::env::current_dir().expect("parent cwd remains unchanged"));
+            return;
+        }
+
+        let _cwd_guard = PROCESS_CWD_TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        struct RestoreCwd(std::path::PathBuf);
+        impl Drop for RestoreCwd {
+            fn drop(&mut self) {
+                let _ = std::env::set_current_dir(&self.0);
+            }
+        }
+
+        let original = std::env::current_dir().expect("original cwd");
+        let _restore = RestoreCwd(original);
+        let dir_a = tempfile::tempdir().expect("first cwd");
+        let dir_b = tempfile::tempdir().expect("second cwd");
+        std::env::set_current_dir(dir_a.path()).expect("select first cwd");
+
+        let manager =
+            qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).expect("manager");
+        let executor =
+            LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default()).expect("executor");
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let mut operation = stage_stream(
+            crate::LocalFileSystem::host().expect("filesystem"),
+            executor,
+            &manager.as_async(),
+            OperationOptions::default(),
+            CwdBarrierInput {
+                started: started_tx,
+                release: release_rx,
+                emitted: false,
+            },
+            LocalStageOptions::default(),
+        )
+        .expect("stage accepted");
+        started_rx.recv().expect("input reaches barrier after dispatch");
+        std::env::set_current_dir(dir_b.path()).expect("select second cwd");
+        release_tx.send(()).expect("release input");
+
+        let OperationOutcome::Succeeded(lease) = block_on(operation.wait_outcome()).expect("stage outcome") else {
+            panic!("stage should complete after input resumes");
+        };
+        assert!(
+            std::fs::read_dir(dir_a.path())
+                .expect("first cwd contents")
+                .next()
+                .is_some()
+        );
+        assert!(
+            std::fs::read_dir(dir_b.path())
+                .expect("second cwd contents")
+                .next()
+                .is_none()
+        );
+        drop(lease);
+        assert_eq!(block_on(operation.wait_settlement()).recovery_count, 0);
+        drop(_restore);
+        let marker = std::env::var_os(CHILD_ENV).expect("child marker path");
+        std::fs::write(marker, b"complete").expect("write child completion marker");
+    }
 
     struct ThreadWake(std::thread::Thread);
     impl Wake for ThreadWake {

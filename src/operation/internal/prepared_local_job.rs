@@ -1676,6 +1676,39 @@ mod tests {
     }
 
     #[test]
+    fn test_panicked_job_releases_owned_bytes_before_handle_drop() {
+        let manager = OperationManager::new(ManagerOptions::default()).unwrap();
+        let executor = LocalIoExecutor::new(
+            manager.clone(),
+            LocalExecutionConfig {
+                max_owned_bytes: 8,
+                ..LocalExecutionConfig::default()
+            },
+        )
+        .unwrap();
+        let job = PreparedLocalJob::new(
+            Arc::clone(&executor.inner),
+            (),
+            executor.reserve_slot().unwrap(),
+            Arc::new(Mutex::new(executor.reserve_bytes(8).unwrap())),
+            executor.reserve_handle().unwrap(),
+            LocalFactObserver::new(),
+            |_| -> OperationOutcome<(), ()> { panic!("worker panic") },
+        );
+        let mut handle = manager.try_submit_external(Default::default(), job).unwrap();
+        assert!(matches!(
+            handle.wait_outcome().unwrap(),
+            OperationOutcome::ExecutionFailed(_)
+        ));
+        handle.wait_settlement().unwrap();
+
+        assert!(
+            executor.reserve_bytes(8).is_some(),
+            "panic settlement returns the full byte budget"
+        );
+    }
+
+    #[test]
     fn test_registered_lifecycle_polls_become_ready_after_completion() {
         use std::sync::mpsc;
 

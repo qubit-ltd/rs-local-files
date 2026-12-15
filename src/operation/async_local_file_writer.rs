@@ -285,6 +285,158 @@ impl AsyncLocalFileWriter {
     }
 }
 
+#[cfg(all(test, feature = "async"))]
+mod retry_request_id_tests {
+    use std::collections::HashSet;
+    use std::io;
+    use std::sync::Arc;
+    use std::sync::Mutex;
+    use std::task::Context;
+    use std::task::Poll;
+    use std::task::Wake;
+    use std::task::Waker;
+
+    use super::AsyncLocalFileWriter;
+    use crate::LocalFileError;
+    use crate::LocalFileErrorKind;
+    use crate::LocalFileOperation;
+    use crate::LocalWriteFailureState;
+    use crate::LocalWriteOutcome;
+    use crate::LocalWritePublicationMethod;
+    use crate::LocalWriterState;
+    use crate::operation::stream::LocalStreamCommand;
+    use crate::operation::stream::LocalStreamCompletion;
+    use crate::operation::stream::LocalStreamDriver;
+    use crate::operation::stream::LocalStreamRequest;
+    use crate::operation::stream::LocalStreamResource;
+
+    #[derive(Default)]
+    struct DeduplicatingDriver {
+        seen: Mutex<HashSet<u64>>,
+        commits: Mutex<Vec<u64>>,
+    }
+
+    impl LocalStreamDriver for DeduplicatingDriver {
+        fn poll_command(
+            &self,
+            _: &mut Context<'_>,
+            request: &LocalStreamRequest,
+        ) -> Poll<io::Result<LocalStreamCompletion>> {
+            if !self.seen.lock().unwrap().insert(request.id) {
+                return Poll::Ready(Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "duplicate request id",
+                )));
+            }
+            Poll::Ready(Ok(match &request.command {
+                LocalStreamCommand::Commit => {
+                    let mut commits = self.commits.lock().unwrap();
+                    commits.push(request.id);
+                    if commits.len() == 1 {
+                        LocalStreamCompletion::CommitFailed {
+                            error: crate::LocalFileCommitError::new(
+                                LocalFileError::new(LocalFileErrorKind::InvalidState, LocalFileOperation::Commit),
+                                LocalWriteFailureState::NotPublished,
+                                None,
+                            ),
+                            retryable: true,
+                        }
+                    } else {
+                        LocalStreamCompletion::Committed(LocalWriteOutcome::new(
+                            LocalWriterState::Committed,
+                            true,
+                            LocalWritePublicationMethod::AtomicRename,
+                            true,
+                            0,
+                            None,
+                        ))
+                    }
+                }
+                LocalStreamCommand::Flush => LocalStreamCompletion::Flushed,
+                LocalStreamCommand::Write { bytes } => LocalStreamCompletion::Written(bytes.len()),
+                _ => return Poll::Ready(Err(io::Error::other("unexpected stream command"))),
+            }))
+        }
+
+        fn request_close(&self, _: u64) {}
+    }
+
+    struct ThreadWake(std::thread::Thread);
+
+    impl Wake for ThreadWake {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
+        let mut context = Context::from_waker(&waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            match future.as_mut().poll(&mut context) {
+                Poll::Ready(value) => return value,
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
+
+    #[test]
+    fn test_retryable_commit_uses_unique_low_namespace_ids() {
+        let manager = qubit_operation::OperationManager::new(qubit_operation::ManagerOptions::default()).unwrap();
+        let driver = Arc::new(DeduplicatingDriver::default());
+        let driver_for_operation = Arc::clone(&driver);
+        let mut registration = manager
+            .try_submit(Default::default(), move |scope| {
+                let resources = scope
+                    .resource_scope(qubit_operation::ResourceScopeOptions { capacity: 1 })
+                    .expect("resource scope");
+                let resource = resources
+                    .manage(LocalStreamResource::new(DriverAdapter(driver_for_operation)))
+                    .expect("register driver");
+                Ok::<_, ()>(resource)
+            })
+            .unwrap();
+        let resource = match registration.wait_outcome().unwrap() {
+            qubit_operation::OperationOutcome::Succeeded(resource) => resource,
+            _ => panic!("resource registration failed"),
+        };
+        let mut writer = AsyncLocalFileWriter::new(resource).unwrap();
+
+        let first = block_on(writer.commit()).unwrap_err();
+        assert!(first.retryable());
+        let _outcome = block_on(writer.commit()).expect("second attempt succeeds");
+
+        let ids = driver.commits.lock().unwrap();
+        assert_eq!(ids.len(), 2);
+        assert_ne!(ids[0], ids[1]);
+        assert!(ids.iter().all(|id| (1..0x8000_0000_0000_0000).contains(id)));
+        drop(ids);
+        drop(writer);
+        registration.wait_settlement().unwrap();
+    }
+
+    struct DriverAdapter(Arc<DeduplicatingDriver>);
+
+    impl LocalStreamDriver for DriverAdapter {
+        fn poll_command(
+            &self,
+            cx: &mut Context<'_>,
+            request: &LocalStreamRequest,
+        ) -> Poll<io::Result<LocalStreamCompletion>> {
+            self.0.poll_command(cx, request)
+        }
+
+        fn request_close(&self, request_id: u64) {
+            self.0.request_close(request_id);
+        }
+    }
+}
+
 impl AsyncOutput for AsyncLocalFileWriter {
     /// Byte unit accepted by this writer.
     type Item = u8;
