@@ -223,6 +223,30 @@ fn test_local_temp_file_keep_retains_contents_after_guard_is_consumed() {
     .expect("empty temporary sandbox should be removable");
 }
 
+#[test]
+fn test_local_temp_file_output_unchecked_writes_the_requested_range() {
+    let parent = tempdir().expect("temporary parent should be created");
+    let filesystem = LocalFileSystem::host().expect("Host filesystem should open");
+    let mut temporary = filesystem
+        .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(parent.path()))
+        .expect("temporary file should be created");
+    // SAFETY: `6..13` is a valid range in the 13-byte input slice.
+    let written = unsafe { Output::write_unchecked(&mut temporary, b"prefixpayload", 6, 7) }
+        .expect("temporary output should accept the selected range");
+    assert_eq!(7, written);
+    let path = temporary
+        .keep()
+        .expect("temporary file should be retained")
+        .into_parts()
+        .0;
+
+    assert_eq!(
+        b"payload",
+        fs::read(&path).expect("kept file should be readable").as_slice()
+    );
+    fs::remove_file(path).expect("kept file should be removable");
+}
+
 /// Verifies a generated keep collision preserves the guard for a later retry.
 #[test]
 fn test_local_temp_file_keep_conflict_retains_resource_for_retry() {
