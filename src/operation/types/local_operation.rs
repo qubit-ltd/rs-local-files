@@ -328,6 +328,20 @@ mod tests {
             operation.wait_settlement_for(std::time::Duration::ZERO).unwrap(),
             qubit_operation::SettlementWait::Ready(_)
         ));
+
+        let inner = group
+            .try_submit(OperationOptions::default(), |_| Ok::<_, ()>(39_u8))
+            .expect("second submission");
+        let released_after_wait = Arc::new(AtomicBool::new(false));
+        let mut operation = LocalOperation {
+            inner: Some(inner),
+            budget: Some(budget(&released_after_wait)),
+        };
+        assert!(matches!(
+            operation.wait_outcome().unwrap(),
+            OperationOutcome::Succeeded(39) | OperationOutcome::Stopped(_)
+        ));
+        assert!(released_after_wait.load_seq_cst());
     }
 
     #[cfg(feature = "async")]

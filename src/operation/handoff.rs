@@ -304,7 +304,9 @@ async fn seal_access(
                 return Err((LocalTempNative::File(file), LocalStageFailure::Stopped));
             }
             #[cfg(all(test, feature = "test-support"))]
-            tests::SEAL_ATTEMPTS.seq_cst().fetch_add(1);
+            if tests::SEAL_AUTHORITY.load_seq_cst() == _authority_identity {
+                tests::SEAL_ATTEMPTS.seq_cst().fetch_add(1);
+            }
             let transition = match file
                 .seal_with_options(&crate::options::LocalSealOptions::new().with_file_sync(stage.file_sync))
             {
@@ -555,6 +557,8 @@ mod tests {
 
     #[cfg(feature = "test-support")]
     pub(super) static SEAL_ATTEMPTS: AtomicUsize = AtomicUsize::const_new(0);
+    #[cfg(feature = "test-support")]
+    pub(super) static SEAL_AUTHORITY: AtomicUsize = AtomicUsize::const_new(0);
     #[cfg(feature = "test-support")]
     static SEAL_TEST_LOCK: Mutex<()> = Mutex::new(());
     static PROCESS_CWD_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -922,6 +926,7 @@ mod tests {
         let executor = LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default())
             .expect("local executor");
         let filesystem = crate::LocalFileSystem::host().expect("filesystem");
+        SEAL_AUTHORITY.store_seq_cst(Arc::as_ptr(&filesystem.core) as usize);
         let gate = crate::test_support::install_test_gate_for_authority(
             "lf6-stage-bytes-after-write",
             Arc::as_ptr(&filesystem.core) as usize,
@@ -945,6 +950,7 @@ mod tests {
             OperationOutcome::Stopped(_) | OperationOutcome::Failed(LocalStageFailure::Stopped)
         ));
         assert_eq!(SEAL_ATTEMPTS.load_seq_cst(), 0);
+        SEAL_AUTHORITY.store_seq_cst(0);
         assert_eq!(block_on(operation.wait_settlement()).recovery_count, 0);
     }
 
@@ -957,6 +963,7 @@ mod tests {
         let executor = LocalIoExecutor::new(manager.clone(), crate::operation::LocalExecutionConfig::default())
             .expect("local executor");
         let filesystem = crate::LocalFileSystem::host().expect("filesystem");
+        SEAL_AUTHORITY.store_seq_cst(Arc::as_ptr(&filesystem.core) as usize);
         let gate = crate::test_support::install_test_gate_for_authority(
             "lf6-stage-bytes-after-native-seal",
             Arc::as_ptr(&filesystem.core) as usize,
@@ -983,5 +990,6 @@ mod tests {
         let settlement = block_on(operation.wait_settlement());
         assert_eq!(settlement.recovery_count, 0);
         assert!(settlement.cleanup_failures.is_empty());
+        SEAL_AUTHORITY.store_seq_cst(0);
     }
 }

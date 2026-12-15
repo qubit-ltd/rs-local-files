@@ -16,6 +16,11 @@ path = "src/local_file_reader.rs"
 reason = "Coverage instrumentation keeps inline behavior measurable without source exemptions."
 
 [[exceptions]]
+rule = "coverage-cfg"
+path = "src/temp/internal/temp_parent.rs"
+reason = "Coverage instrumentation attributes host and rooted parent preparation to their shared helpers."
+
+[[exceptions]]
 rule = "aggregation-files"
 path = "src/observation/security/mod.rs"
 reason = "The module root dispatches retained-handle security queries to the platform backend."

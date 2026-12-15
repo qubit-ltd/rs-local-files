@@ -210,8 +210,9 @@ impl ResolutionSession {
     ///
     /// Returns unit when the target fits its byte limit and policy.
     pub(crate) fn validate_target(&self, target: &Path) -> LocalResult<()> {
-        let bytes = native_bytes(target.as_os_str())
-            .ok_or_else(|| limit_error(LocalResourceKind::SymlinkTargetBytes, usize::MAX, true))?;
+        let Some(bytes) = native_bytes(target.as_os_str()) else {
+            return Err(limit_error(LocalResourceKind::SymlinkTargetBytes, usize::MAX, true));
+        };
         self.check(
             LocalResourceKind::SymlinkTargetBytes,
             bytes,
@@ -248,14 +249,37 @@ impl ResolutionSession {
 #[cfg(test)]
 mod overflow_contract_tests {
     use super::ResolutionSession;
+    use crate::directory::LocalResolutionOrigin;
     use crate::directory::LocalResolutionScope;
     use crate::error::LocalFileOperation;
     use crate::error::LocalResourceKind;
+    use crate::options::LocalResolutionLimits;
     use crate::resolution::ResolutionContract;
 
     #[test]
     fn test_hop_overflow_retains_counter_and_reports_unrepresentable_observation() {
         let mut session = ResolutionSession::new(&ResolutionContract::unrestricted(), LocalResolutionScope::Descendant);
+        assert!(session.check_pending(0, 0).is_ok());
+        assert!(session.check_resolved(0, 0).is_ok());
+        assert!(
+            session
+                .validate_component(std::ffi::OsStr::new("child"), LocalResolutionOrigin::Input)
+                .is_ok()
+        );
+        assert!(session.validate_target(std::path::Path::new("child")).is_ok());
+        let limited = ResolutionSession::new(
+            &ResolutionContract::unrestricted()
+                .tightened(LocalResolutionLimits::new().with_max_symlink_target_bytes(0)),
+            LocalResolutionScope::Descendant,
+        );
+        let error = limited
+            .validate_target(std::path::Path::new("child"))
+            .expect_err("target bytes above the configured cap must be rejected");
+        assert_eq!(
+            error.resource_limit_error().unwrap().resource(),
+            LocalResourceKind::SymlinkTargetBytes
+        );
+        assert!(session.before_follow_link().is_ok());
         session.hops = usize::MAX;
 
         let error = session

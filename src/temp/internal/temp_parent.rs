@@ -5,6 +5,7 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+// qubit-style: allow coverage-cfg
 //! Shared temporary-resource parent preparation.
 
 use std::fs;
@@ -26,7 +27,8 @@ use super::ParentPreparationError;
 ///
 /// - `target`: Host path whose parent is prepared.
 /// - `create_parent`: Whether missing ancestors may be created.
-#[inline]
+#[cfg_attr(coverage, inline(never))]
+#[cfg_attr(not(coverage), inline)]
 pub(crate) fn host(target: &Path, create_parent: bool) -> Result<Vec<PathBuf>, ParentPreparationError> {
     let parent = target.parent().ok_or_else(|| {
         ParentPreparationError::unchanged(io::Error::new(io::ErrorKind::InvalidInput, "target has no parent"))
@@ -110,7 +112,8 @@ pub(crate) fn host(target: &Path, create_parent: bool) -> Result<Vec<PathBuf>, P
 /// - `root`: Retained authority used to inspect or create parent directories.
 /// - `target`: Root-relative target whose parent is prepared.
 /// - `create_parent`: Whether missing ancestors may be created.
-#[inline]
+#[cfg_attr(coverage, inline(never))]
+#[cfg_attr(not(coverage), inline)]
 pub(crate) fn rooted(
     root: &crate::rooted::Root,
     target: &crate::local::LocalRelativePath,
@@ -234,6 +237,13 @@ mod tests {
             created
         );
         assert!(target.parent().expect("target parent").is_dir());
+
+        let _fault = crate::test_support::install_test_fault("temp-persist-parent-after-first-create")
+            .expect("host parent fault should install");
+        let faulted_target = fixture.path().join("faulted/parent/target");
+        let error = host(&faulted_target, true).expect_err("injected host parent failure should be reported");
+        assert!(error.created);
+        assert!(fixture.path().join("faulted").is_dir());
     }
 
     #[test]
@@ -279,5 +289,13 @@ mod tests {
             crate::LocalRelativePath::new(Path::new("created/parent/target")).expect("relative target is valid");
         assert!(rooted(&root, &nested, true).unwrap_or_else(|_| panic!("missing rooted parents should be created")));
         assert!(root_path.path().join("created/parent").is_dir());
+
+        let _fault = crate::test_support::install_test_fault("temp-persist-parent-after-first-create")
+            .expect("rooted parent fault should install");
+        let faulted =
+            crate::LocalRelativePath::new(Path::new("faulted/parent/target")).expect("relative target is valid");
+        let error = rooted(&root, &faulted, true).expect_err("injected rooted parent failure should be reported");
+        assert!(error.created);
+        assert!(root_path.path().join("faulted").is_dir());
     }
 }

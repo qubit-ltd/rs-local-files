@@ -185,3 +185,33 @@ impl fmt::Display for LocalResourceLimitError {
 }
 
 impl Error for LocalResourceLimitError {}
+
+#[cfg(test)]
+mod tests {
+    use super::LocalResourceKind;
+    use super::LocalResourceLimitError;
+
+    #[test]
+    fn test_resource_limit_error_facts_and_diagnostic() {
+        let error = LocalResourceLimitError::new(LocalResourceKind::Entry, 12, 5, 7);
+        assert_eq!(LocalResourceKind::Entry, error.resource());
+        assert_eq!(12, error.limit());
+        assert_eq!(5, error.remaining());
+        assert_eq!(7, error.requested());
+        assert_eq!(None, error.observed());
+        assert!(!error.overflowed());
+        assert_eq!(
+            "entry resource limit exhausted: limit=12, remaining=5, requested=7, observed=None, overflowed=false",
+            error.to_string()
+        );
+
+        let observed = error.with_observed(20);
+        assert_eq!(Some(20), observed.observed());
+        assert!(!observed.overflowed());
+
+        let overflowed = observed.with_overflow();
+        assert_eq!(None, overflowed.observed());
+        assert!(overflowed.overflowed());
+        assert!(overflowed.to_string().ends_with("observed=None, overflowed=true"));
+    }
+}

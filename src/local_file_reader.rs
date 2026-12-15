@@ -172,11 +172,18 @@ impl LocalFileReader {
         }
         #[cfg(unix)]
         {
-            buffers.iter().try_fold(0_usize, |total, buffer| {
-                total
-                    .checked_add(buffer.len())
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "vectored read length overflow"))
-            })?;
+            let mut total = 0_usize;
+            for buffer in buffers.iter() {
+                total = match total.checked_add(buffer.len()) {
+                    Some(total) => total,
+                    None => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            "vectored read length overflow",
+                        ));
+                    }
+                };
+            }
             #[cfg(test)]
             crate::tests::native_io_fault_tests::check(crate::tests::native_io_fault_tests::NativeIoPoint::Read)?;
             std::io::Read::read_vectored(&mut self.file, buffers)
@@ -270,6 +277,9 @@ impl Seek for LocalFileReader {
 #[cfg(test)]
 mod tests {
     use std::fs::File;
+    use std::io::IoSliceMut;
+    use std::io::Seek;
+    use std::io::SeekFrom;
 
     use super::LocalFileReader;
 
@@ -278,11 +288,31 @@ mod tests {
         let fixture = tempfile::tempdir().expect("reader fixture");
         let path = fixture.path().join("reader");
         std::fs::write(&path, b"payload").expect("fixture payload");
-        let reader = LocalFileReader::from_file(File::open(&path).expect("open fixture reader"))
+        let mut reader = LocalFileReader::from_file(File::open(&path).expect("open fixture reader"))
             .expect("capture reader metadata");
         let debug = format!("{reader:?}");
         assert!(debug.contains("LocalFileReader"));
         assert!(debug.contains("metadata"));
         assert!(!debug.contains(path.to_str().expect("fixture path is UTF-8")));
+        assert_eq!(7, reader.metadata().len());
+        assert!(reader.as_file().metadata().expect("native reader metadata").is_file());
+
+        let mut first = [0_u8; 3];
+        let mut second = [0_u8; 4];
+        let mut buffers = [IoSliceMut::new(&mut first), IoSliceMut::new(&mut second)];
+        assert_eq!(7, reader.read_vectored(&mut buffers).expect("vectored reader call"));
+        assert_eq!(b"pay", &first);
+        assert_eq!(b"load", &second);
+
+        reader.seek(SeekFrom::Start(0)).expect("rewind reader");
+        let mut first = [0_u8; 3];
+        let mut second = [0_u8; 4];
+        let mut buffers: [&mut [u8]; 2] = [&mut first, &mut second];
+        assert_eq!(
+            7,
+            qubit_io::Input::read_vectored(&mut reader, &mut buffers).expect("byte-slice vectored read")
+        );
+        assert_eq!(b"pay", &first);
+        assert_eq!(b"load", &second);
     }
 }

@@ -1175,5 +1175,24 @@ mod tests {
             );
         }
         assert_eq!(wake.0.load_relaxed(), 1);
+        crate::operation::poison_test_mutex(&inner._buffer_budget);
+        crate::operation::poison_test_mutex(&inner._handle_budget);
+        inner.release_buffer_budget();
+        inner.release_handle_budget();
+        assert_eq!(
+            0,
+            inner
+                ._buffer_budget
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .amount()
+        );
+        assert!(
+            inner
+                ._handle_budget
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_none()
+        );
     }
 }

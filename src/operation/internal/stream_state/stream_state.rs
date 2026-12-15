@@ -1265,5 +1265,10 @@ mod tests {
             assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
             assert_eq!(error.to_string(), "local stream is closed");
         }
+
+        let mut state = StreamState::new(Direction::Read);
+        assert!(!state.is_closed());
+        state.closed = true;
+        assert!(state.is_closed());
     }
 }
