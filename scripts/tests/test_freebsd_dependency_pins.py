@@ -24,7 +24,7 @@ class FreeBsdDependencyPinsTests(unittest.TestCase):
         preparation = "./.infra/bin/prepare-local-path-dependencies.sh"
         self.assertIn(preparation, freebsd_job)
         self.assertLess(freebsd_job.index(preparation), freebsd_job.index("cargo fetch --locked"))
-        python_install = "pkg install -y bash ca_root_nss git python311"
+        python_install = "pkg install -y bash ca_root_nss coreutils git python311"
         python_selection = "export RS_INFRA_PYTHON=/usr/local/bin/python3.11"
         self.assertIn(python_install, freebsd_job)
         self.assertIn(python_selection, freebsd_job)

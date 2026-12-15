@@ -83,16 +83,9 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
         self.assertIn("bash .infra/bin/ci-source-extra.sh", ordinary_ci)
         self.assertIn("verify-os: '[]'", ordinary_ci)
         self.assertIn("github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8", ordinary_ci)
-        self.assertIn("  advanced-verification-plan:", ordinary_ci)
-        self.assertIn("  advanced-verification:", ordinary_ci)
-        self.assertIn("name: rust-ci / Infrastructure suite (${{ matrix.suite }} on ${{ matrix.os }})", ordinary_ci)
-        self.assertIn("  coverage:\n    name: rust-ci / coverage\n    needs: [verify]", ordinary_ci)
-        self.assertIn("name: rust-ci / advanced-verification-plan", ordinary_ci)
-        self.assertIn("name: coverage-reports", ordinary_ci)
-        self.assertIn("  pages:", ordinary_ci)
-        self.assertIn("  pages-deploy:", ordinary_ci)
-        self.assertIn("name: rust-ci / pages", ordinary_ci)
-        self.assertIn("name: rust-ci / pages-deploy", ordinary_ci)
+        ordinary_jobs = ordinary_ci.split("jobs:\n", 1)[1]
+        for duplicate_job in ("advanced-verification-plan", "advanced-verification", "coverage", "pages", "pages-deploy"):
+            self.assertNotRegex(ordinary_jobs, rf"(?m)^  {duplicate_job}:")
         self.assertNotIn("scripts/check_release_package.sh", ordinary_ci)
         self.assertNotIn("--suite package", ordinary_ci)
         self.assertNotIn("cargo package", ordinary_ci)
@@ -100,9 +93,9 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
         source_extra = (ROOT / ".infra/bin/ci-source-extra.sh").read_text(encoding="utf-8")
         self.assertIn("cargo check --locked --manifest-path fuzz/Cargo.toml", source_extra)
         self.assertIn("RUNNER_OS", source_extra)
-        self.assertIn("enabled = {'audit'}", ordinary_ci)
-        self.assertIn("enabled.add('address-sanitizer')", ordinary_ci)
-        self.assertIn("enabled.add('fuzz')", ordinary_ci)
+        self.assertNotIn("nightly-2026-06-05", ordinary_ci)
+        self.assertIn("rust-toolchain.sh install --field clippy_toolchain", ordinary_ci)
+        self.assertIn("cargo +1.100.1 test --locked --all-features --doc --verbose", ordinary_ci)
 
         ci_tasks = (ROOT / ".infra/ci/ci.toml").read_text(encoding="utf-8")
         task_list = ci_tasks.splitlines()[0].partition("=")[2]

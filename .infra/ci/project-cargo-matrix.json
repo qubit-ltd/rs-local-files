@@ -20,6 +20,18 @@
       "features": ["digest"]
     },
     {
+      "name": "test-support-only",
+      "commands": ["check", "test", "doc"],
+      "defaultFeatures": false,
+      "features": ["test-support"]
+    },
+    {
+      "name": "async-digest",
+      "commands": ["check", "test", "doc"],
+      "defaultFeatures": false,
+      "features": ["async", "digest"]
+    },
+    {
       "name": "all",
       "commands": ["check", "test", "doc"],
       "defaultFeatures": false,
