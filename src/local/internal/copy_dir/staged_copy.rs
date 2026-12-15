@@ -142,6 +142,8 @@ pub(crate) fn copy_file_with_options(
         }
     }
     let destination_existed = destination_metadata.is_some();
+    #[cfg(feature = "test-support")]
+    let destination_was_directory = destination_metadata.as_ref().is_some_and(is_real_directory);
     let destination_directory_requires_removal = match destination_metadata {
         Some(metadata) if is_real_directory(&metadata) => {
             let action = decide_copy_destination(
@@ -204,6 +206,19 @@ pub(crate) fn copy_file_with_options(
     }
 
     let (staged_file, copied, file_durable) = stage_copy_file(src, dst, options, stats, budget)?;
+    #[cfg(feature = "test-support")]
+    let mut staged_file = staged_file;
+    #[cfg(feature = "test-support")]
+    if destination_existed && crate::local::take_test_support("copy-file-target-disappears-after-inspection") {
+        let removal = if destination_was_directory {
+            std::fs::remove_dir(dst)
+        } else {
+            std::fs::remove_file(dst)
+        };
+        removal.map_err(|source| {
+            copy_dir_error_with_staging(LocalCopyDirStage::PrepareDestination, src, dst, stats, source, &mut staged_file)
+        })?;
+    }
     if !commit_staged_copy_file(
         src,
         dst,

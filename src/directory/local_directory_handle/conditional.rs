@@ -14,8 +14,6 @@ use crate::LocalWriteOptions;
 use crate::capability::LocalCapabilitySupport;
 use crate::capability::LocalConditionalKind;
 use crate::directory::LocalDirectoryHandle;
-use crate::local_file_system_validation::conditional_protocol_compiled;
-#[cfg(feature = "digest")]
 use crate::local_file_system_validation::validate_conditional_open;
 
 impl LocalDirectoryHandle {
@@ -69,8 +67,10 @@ impl LocalDirectoryHandle {
     }
 
     /// Reports whether this fixed authority can attempt the requested
-    /// conditional publication protocol. This query performs no filesystem
-    /// mutation and does not guarantee runtime filesystem support.
+    /// conditional publication protocol. Conditional publication requires
+    /// the optional `digest` feature; builds without it always return
+    /// `Unsupported`. This query performs no filesystem mutation and does not
+    /// guarantee runtime filesystem support.
     ///
     /// # Parameters
     /// - `kind`: Conditional publication protocol to query.
@@ -78,13 +78,13 @@ impl LocalDirectoryHandle {
     ///
     /// # Returns
     /// `CanAttempt` when the compiled implementation supports an attempt, or
-    /// `Unsupported` when the request is incompatible or unavailable.
+    /// `Unsupported` when `digest` is disabled or the request is incompatible
+    /// or unavailable.
     pub fn conditional_support(
         &self,
         kind: LocalConditionalKind,
         options: &LocalWriteOptions,
     ) -> LocalCapabilitySupport {
-        #[cfg(feature = "digest")]
         if validate_conditional_open(
             self.filesystem().scope(),
             self.filesystem().capabilities(),
@@ -96,17 +96,76 @@ impl LocalDirectoryHandle {
         {
             return LocalCapabilitySupport::Unsupported;
         }
+        #[cfg(feature = "digest")]
+        {
+            LocalCapabilitySupport::CanAttempt
+        }
         #[cfg(not(feature = "digest"))]
-        let _ = (kind, options);
-        if options.mode() == crate::LocalWriteMode::Append {
-            return LocalCapabilitySupport::Unsupported;
+        {
+            LocalCapabilitySupport::Unsupported
         }
-        if kind == LocalConditionalKind::Content && options.mode() == crate::LocalWriteMode::CreateNew {
-            return LocalCapabilitySupport::Unsupported;
-        }
-        if !conditional_protocol_compiled(self.filesystem().scope(), kind, options) {
-            return LocalCapabilitySupport::Unsupported;
-        }
-        LocalCapabilitySupport::CanAttempt
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LocalDirectoryHandle;
+    use crate::capability::LocalCapabilitySupport;
+    use crate::LocalDurabilityRequirement;
+    use crate::LocalFileSystem;
+    use crate::LocalSymlinkPolicy;
+    use crate::LocalWriteOptions;
+    use crate::capability::LocalConditionalKind;
+    use crate::LocalWriteMode;
+    use crate::options::LocalDirectoryOpenOptions;
+
+    fn directory_handle(symlink_policy: LocalSymlinkPolicy) -> LocalDirectoryHandle {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let filesystem = LocalFileSystem::host().expect("host filesystem should be available");
+        filesystem
+            .open_directory_with_options(
+                directory.path(),
+                &LocalDirectoryOpenOptions::new().with_symlink_policy(symlink_policy),
+            )
+            .expect("directory handle should open")
+    }
+
+    #[test]
+    fn test_conditional_support_rejects_follow_within_scope() {
+        let handle = directory_handle(LocalSymlinkPolicy::FollowWithinScope);
+        assert_eq!(
+            LocalCapabilitySupport::Unsupported,
+            handle.conditional_support(
+                LocalConditionalKind::Absent,
+                &LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
+            ),
+        );
+    }
+
+    #[test]
+    fn test_conditional_support_rejects_required_durability() {
+        let handle = directory_handle(LocalSymlinkPolicy::Reject);
+        let options = LocalWriteOptions::new(LocalWriteMode::CreateOrReplace)
+            .with_durability(LocalDurabilityRequirement::Required);
+        let support = handle.conditional_support(LocalConditionalKind::Absent, &options);
+        #[cfg(not(feature = "digest"))]
+        assert_eq!(LocalCapabilitySupport::Unsupported, support);
+        #[cfg(all(feature = "digest", windows))]
+        assert_eq!(LocalCapabilitySupport::Unsupported, support);
+        #[cfg(all(feature = "digest", not(windows)))]
+        assert_eq!(LocalCapabilitySupport::CanAttempt, support);
+    }
+
+    #[test]
+    fn test_conditional_support_for_legal_reject_handle() {
+        let handle = directory_handle(LocalSymlinkPolicy::Reject);
+        let support = handle.conditional_support(
+            LocalConditionalKind::Absent,
+            &LocalWriteOptions::new(LocalWriteMode::CreateOrReplace),
+        );
+        #[cfg(feature = "digest")]
+        assert_eq!(LocalCapabilitySupport::CanAttempt, support);
+        #[cfg(not(feature = "digest"))]
+        assert_eq!(LocalCapabilitySupport::Unsupported, support);
     }
 }

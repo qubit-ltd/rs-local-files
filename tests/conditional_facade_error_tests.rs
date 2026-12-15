@@ -25,10 +25,12 @@ use sha2::Digest;
 use sha2::Sha256;
 use sha2::digest::Output;
 
+#[cfg(unix)]
 fn overlong_component() -> String {
     "x".repeat(256)
 }
 
+#[cfg(unix)]
 fn assert_native_name_too_long(error: &std::io::Error) {
     #[cfg(target_os = "linux")]
     assert_eq!(Some(36), error.raw_os_error(), "{error:?}");

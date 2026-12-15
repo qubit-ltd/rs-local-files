@@ -149,9 +149,17 @@ mod parser_tests {
 
     #[test]
     fn test_accepts_buffer_tails_of_sixty_four_and_sixty_six_bytes() {
-        for length in [65_536 - 64, 65_536 - 66] {
-            let bytes = record(length, 0, &[]);
-            assert_eq!(parse_directory_entry_utf16(&bytes, 0).unwrap().1, length);
-        }
+        let mut bytes = vec![0_u8; 65_536];
+        let empty_name_offset = 65_536 - 64;
+        bytes[empty_name_offset..].copy_from_slice(&record(64, 0, &[]));
+        let (empty_name, next) = parse_directory_entry_utf16(&bytes, empty_name_offset).unwrap();
+        assert!(empty_name.is_empty());
+        assert_eq!(65_536, next);
+
+        let one_unit_offset = 65_536 - 66;
+        bytes[one_unit_offset..].copy_from_slice(&record(66, 0, &[b'a', 0]));
+        let (one_unit_name, next) = parse_directory_entry_utf16(&bytes, one_unit_offset).unwrap();
+        assert_eq!(vec![b'a' as u16], one_unit_name);
+        assert_eq!(65_536, next);
     }
 }
