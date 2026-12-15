@@ -141,7 +141,7 @@ mod tests {
             .write_fully(b"published content")
             .expect("candidate should accept bytes");
         let outcome = writer.commit().expect("absent target should accept publication");
-        assert_eq!(18, outcome.write_outcome().bytes_written());
+        assert_eq!(17, outcome.write_outcome().bytes_written());
 
         let mut contents = Vec::new();
         std::fs::File::open(directory.path().join("published"))
