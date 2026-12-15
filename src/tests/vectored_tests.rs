@@ -59,6 +59,46 @@ fn test_host_atomic_writer_vectored_adapter_publishes_the_ordered_stream() {
         .commit_recoverable_with_durability()
         .expect("atomic stream should commit");
     assert_eq!(std::fs::read(target).expect("published stream should exist"), b"abcdef");
+
+    let rooted = crate::LocalFileSystem::rooted(fixture.path()).expect("root authority should open");
+    let mut temporary = rooted.create_temp_file().expect("temporary file should open");
+    assert_eq!(temporary.creation_parent(), std::path::Path::new("/"));
+    let written = temporary
+        .write_vectored(&[IoSlice::new(b"ab"), IoSlice::new(b"cdef")])
+        .expect("temporary file should accept vectored bytes");
+    assert!((1..=6).contains(&written));
+    qubit_io::Output::write_fully(&mut temporary, &b"abcdef"[written..])
+        .expect("remaining temporary bytes should write");
+    qubit_io::Output::flush(&mut temporary).expect("temporary bytes should flush");
+    std::io::Seek::seek(&mut temporary, std::io::SeekFrom::Start(0)).expect("temporary file should seek");
+    let temporary_path = fixture.path().join(
+        temporary
+            .path()
+            .strip_prefix("/")
+            .expect("rooted path should be absolute"),
+    );
+    assert_eq!(
+        b"abcdef"[..],
+        std::fs::read(&temporary_path).expect("flushed temporary bytes should be visible"),
+    );
+    let _persist_outcome = temporary
+        .persist(std::path::Path::new("/persisted-temp"))
+        .expect("temporary file should persist without replacement");
+    let persisted = fixture.path().join("persisted-temp");
+
+    let filesystem = crate::LocalFileSystem::host().expect("host filesystem should open");
+    let copied = fixture.path().join("copied-temp");
+    let renamed = fixture.path().join("renamed-temp");
+    let _copy_outcome = filesystem
+        .copy(&persisted, &copied)
+        .expect("default copy should succeed");
+    let _rename_outcome = filesystem
+        .rename(&copied, &renamed)
+        .expect("default rename should succeed");
+    assert_eq!(
+        b"abcdef"[..],
+        std::fs::read(renamed).expect("renamed temporary copy should preserve bytes"),
+    );
 }
 
 #[cfg(unix)]
