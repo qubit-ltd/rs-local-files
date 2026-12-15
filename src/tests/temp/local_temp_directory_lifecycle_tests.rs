@@ -100,6 +100,20 @@ fn test_host_constructor_without_sandbox_parent_uses_empty_creation_parent() {
     assert_eq!(temporary.creation_parent(), Path::new(""));
     temporary.disarm_cleanup_on_drop();
     drop(temporary);
+
+    let file_path = base.join("file-resource");
+    let file = fs::File::create(&file_path).expect("resource file");
+    let mut temporary_file = crate::temp::LocalTempFile::host(
+        file_path.clone(),
+        std::path::PathBuf::new(),
+        file,
+        LocalSymlinkPolicy::FollowWithinScope,
+    )
+    .expect("host temp file resource");
+    assert_eq!(temporary_file.creation_parent(), Path::new(""));
+    temporary_file.disarm_cleanup_on_drop();
+    drop(temporary_file);
+    fs::remove_file(file_path).expect("resource file should be removed");
 }
 
 #[test]
@@ -117,7 +131,7 @@ fn test_rooted_constructor_without_sandbox_parent_uses_empty_creation_parent() {
     let path = std::path::PathBuf::from("resource");
     fs::create_dir(fixture.path().join(&path)).expect("resource directory");
     let mut temporary = LocalTempDirectory::rooted(
-        root,
+        Arc::clone(&root),
         path,
         std::path::PathBuf::new(),
         LocalSymlinkPolicy::FollowWithinScope,
@@ -128,6 +142,22 @@ fn test_rooted_constructor_without_sandbox_parent_uses_empty_creation_parent() {
     assert_eq!(temporary.creation_parent(), Path::new(""));
     temporary.disarm_cleanup_on_drop();
     drop(temporary);
+
+    let file_path = std::path::PathBuf::from("file-resource");
+    let native_file_path = fixture.path().join(&file_path);
+    let file = fs::File::create(&native_file_path).expect("resource file");
+    let mut temporary_file = crate::temp::LocalTempFile::rooted(
+        root,
+        file_path,
+        std::path::PathBuf::new(),
+        file,
+        LocalSymlinkPolicy::FollowWithinScope,
+    )
+    .expect("rooted temp file resource");
+    assert_eq!(temporary_file.creation_parent(), Path::new(""));
+    temporary_file.disarm_cleanup_on_drop();
+    drop(temporary_file);
+    fs::remove_file(native_file_path).expect("resource file should be removed");
 }
 
 #[test]
