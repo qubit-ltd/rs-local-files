@@ -943,6 +943,7 @@ mod tests {
 
     #[test]
     fn test_reader_close_releases_unread_buffer() {
+        assert_eq!(io::ErrorKind::BrokenPipe, StreamState::closed_error().kind());
         struct CloseAfterRead {
             completion: Mutex<Option<io::Result<LocalStreamCompletion>>>,
         }

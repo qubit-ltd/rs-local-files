@@ -220,6 +220,12 @@ mod tests {
         let error = host(target, false).expect_err("filesystem root has no persistence parent");
         assert_eq!(io::ErrorKind::InvalidInput, error.error.kind());
         assert!(!error.created);
+
+        let fixture = tempfile::tempdir().expect("temporary root should be created");
+        let missing_parent = fixture.path().join("missing/target");
+        let error = host(&missing_parent, false).expect_err("missing parent must be reported");
+        assert_eq!(io::ErrorKind::NotFound, error.error.kind());
+        assert!(!error.created);
     }
 
     #[test]
@@ -254,5 +260,11 @@ mod tests {
             b"file component".as_slice(),
             fs::read(&blocked).expect("blocker remains").as_slice()
         );
+
+        let missing =
+            crate::LocalRelativePath::new(Path::new("missing/parent/target")).expect("relative target is valid");
+        let error = rooted(&root, &missing, false).expect_err("missing rooted parent must be reported");
+        assert_eq!(io::ErrorKind::NotFound, error.error.kind());
+        assert!(!error.created);
     }
 }
