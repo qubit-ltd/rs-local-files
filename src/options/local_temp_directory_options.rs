@@ -343,4 +343,18 @@ mod tests {
         assert_eq!(options.cleanup_limits(), cleanup);
         assert_eq!(options.without_max_attempts().max_attempts(), None);
     }
+
+    #[cfg(feature = "async")]
+    #[test]
+    fn test_owned_path_bytes_counts_owned_name_options() {
+        let options = LocalTempDirectoryOptions::new()
+            .with_parent(Path::new("cache/builds"))
+            .with_prefix("work-")
+            .with_suffix("-stage");
+        assert_eq!(
+            Some(Path::new("cache/builds").as_os_str().len() + "work-".len() + "-stage".len()),
+            options.owned_path_bytes()
+        );
+        assert_eq!(Some(0), LocalTempDirectoryOptions::new().owned_path_bytes());
+    }
 }

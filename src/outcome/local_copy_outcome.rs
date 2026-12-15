@@ -156,3 +156,29 @@ impl LocalCopyOutcome {
         self.metadata_preservation
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::LocalCopyMethod;
+    use super::LocalCopyOutcome;
+    use super::LocalCopyStats;
+    use crate::LocalMetadataPreservePolicy;
+
+    #[test]
+    fn test_copy_outcome_reports_empty_and_unrepresented_destination_changes() {
+        let outcome = LocalCopyOutcome::new(
+            LocalCopyStats::default(),
+            LocalCopyMethod::StagedFile,
+            false,
+            false,
+            LocalMetadataPreservePolicy::None,
+        );
+        assert_eq!(LocalCopyStats::default(), outcome.stats());
+        assert_eq!(LocalCopyMethod::StagedFile, outcome.method());
+        assert!(!outcome.atomic());
+        assert!(!outcome.durable());
+        assert!(!outcome.destination_changed());
+        assert_eq!(LocalMetadataPreservePolicy::None, outcome.metadata_preservation());
+        assert!(outcome.with_destination_changed().destination_changed());
+    }
+}
