@@ -662,7 +662,7 @@ The native vectored paths remain available as inherent `read_vectored` and
 `write_vectored` methods.
 
 `LocalFileSystem` is a stateful filesystem object. `host()` selects the
-process-visible namespace without reading the current directory. An absolute
+process-visible namespace without reading the current directory.
 Host absolute paths never require a PWD lookup. Host relative paths
 capture one process-PWD snapshot when each operation begins.
 `rooted(root)` opens one directory authority, gives it the virtual root `/`,
