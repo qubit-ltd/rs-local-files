@@ -207,7 +207,6 @@ fn assert_publication_matrix_completion<T, E>(
     }
 }
 
-#[cfg(all(feature = "digest", feature = "test-support"))]
 fn test_tempdir() -> std::io::Result<tempfile::TempDir> {
     let fixture = tempfile::tempdir()?;
     #[cfg(unix)]
@@ -221,6 +220,7 @@ fn test_tempdir() -> std::io::Result<tempfile::TempDir> {
     Ok(fixture)
 }
 
+#[cfg(all(feature = "digest", feature = "test-support"))]
 #[test]
 fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
     use qubit_local_files::test_support::install_test_fault_shared;
