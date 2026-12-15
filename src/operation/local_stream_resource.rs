@@ -266,6 +266,24 @@ mod tests {
         assert_eq!(42, close_request.load(Ordering::SeqCst));
     }
 
+    #[test]
+    fn test_custom_driver_rejects_native_install_and_duplicate_claim() {
+        let directory = tempfile::tempdir().expect("temporary directory should be created");
+        let path = directory.path().join("reader");
+        std::fs::write(&path, b"reader").expect("reader fixture should be created");
+        let filesystem = crate::LocalFileSystem::host().expect("host filesystem should be available");
+        let reader = filesystem.open_reader(&path).expect("reader should open");
+        let resource = LocalStreamResource::new(CustomDriver);
+
+        let error = resource
+            .install_native(super::super::LocalNativeStream::Reader(reader))
+            .expect_err("custom driver has no native installation route");
+        assert_eq!(io::ErrorKind::Other, error.kind());
+        resource.claim().expect("first exclusive claim should succeed");
+        let error = resource.claim().expect_err("a second exclusive claim should fail");
+        assert_eq!(io::ErrorKind::AlreadyExists, error.kind());
+    }
+
     #[cfg(panic = "unwind")]
     #[test]
     fn test_custom_driver_panic_payloads_are_disposed_inside_capture_boundary() {
