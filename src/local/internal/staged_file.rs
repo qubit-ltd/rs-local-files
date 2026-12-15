@@ -89,30 +89,38 @@ fn path_identity(path: &Path) -> std::io::Result<Option<StagedIdentity>> {
     }
 }
 
-/// Reads the volume and file index from a live Windows file handle.
+/// Reads the volume and full file identifier from a live Windows file handle.
 ///
 /// # Parameters
 /// - `file`: Live handle for the file whose Windows identity is read.
 ///
 /// # Returns
-/// The volume and file index, or `None` when the operating system cannot
-/// provide handle information.
+/// The volume and 128-bit file identifier, or `None` when the operating system
+/// cannot provide handle information.
 #[cfg(windows)]
 #[must_use]
-fn windows_file_identity(file: &File) -> Option<(u32, u64)> {
+fn windows_file_identity(file: &File) -> Option<(u64, [u8; 16])> {
     use std::os::windows::io::AsRawHandle;
 
-    use windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION;
-    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ID_INFO;
+    use windows_sys::Win32::Storage::FileSystem::FileIdInfo;
+    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandleEx;
 
-    let mut information = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: `file` owns a live handle and `information` is a writable buffer
-    // with the layout required by `GetFileInformationByHandle`.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) } == 0 {
+    let mut information = FILE_ID_INFO::default();
+    // SAFETY: `file` owns a live handle and `information` is a correctly sized
+    // writable output buffer for FileIdInfo.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut information).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    } == 0
+    {
         return None;
     }
-    let index = (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
-    Some((information.dwVolumeSerialNumber, index))
+    Some((information.VolumeSerialNumber, information.FileId.Identifier))
 }
 
 impl StagedFile {

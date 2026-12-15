@@ -345,3 +345,20 @@ fn test_rooted_paths_reject_windows_drive_relative_prefix() {
     assert!(paths.to_canonical_components(Path::new(r"C:escape")).is_err());
     assert!(paths.from_canonical_components(["C:escape"]).is_err());
 }
+
+/// Host canonical decoding preserves the exact native Windows drive-root
+/// spelling.
+#[cfg(windows)]
+#[test]
+fn test_windows_host_canonical_paths_preserve_raw_os_spelling() {
+    use qubit_local_files::path::LocalPaths;
+
+    let paths = LocalPaths::host();
+    for path in [Path::new(r"C:\"), Path::new(r"C:\work\file")] {
+        let canonical = paths.to_canonical_components(path).expect("canonicalize Windows path");
+        let decoded = paths
+            .from_canonical_components(canonical.iter().map(String::as_str))
+            .expect("decode Windows path");
+        assert_eq!(path.as_os_str(), decoded.as_os_str());
+    }
+}

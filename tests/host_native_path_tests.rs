@@ -419,3 +419,37 @@ fn test_host_windows_link_parent_reads_match_native() {
         }
     }
 }
+
+/// Direct conditional publication accepts ordinary Windows paths beyond
+/// MAX_PATH.
+#[cfg(all(windows, feature = "digest"))]
+#[test]
+fn test_host_windows_long_path_conditional_publication() {
+    use qubit_io::Output;
+    use qubit_local_files::options::LocalWriteMode;
+    use qubit_local_files::options::LocalWriteOptions;
+    use qubit_local_files::options::LocalWritePrecondition;
+    use sha2::Sha256;
+
+    let fixture = tempfile::tempdir().expect("long conditional fixture");
+    let mut parent = fixture.path().to_path_buf();
+    while parent.as_os_str().encode_wide().count() < 280 {
+        parent.push("long-native-directory-component");
+    }
+    fs::create_dir_all(&parent).expect("create long conditional parent");
+    let path = parent.join("conditional.bin");
+    let host = LocalFileSystem::host().expect("Host filesystem");
+    let mut writer = host
+        .open_conditional_writer::<Sha256>(
+            &path,
+            LocalWritePrecondition::Absent,
+            &LocalWriteOptions::new(LocalWriteMode::CreateNew),
+        )
+        .expect("open long conditional writer");
+    Output::write_fully(&mut writer, b"conditional payload").expect("write payload");
+    writer.commit().expect("publish long conditional target");
+    assert_eq!(
+        fs::read(path).expect("read long conditional target"),
+        b"conditional payload"
+    );
+}

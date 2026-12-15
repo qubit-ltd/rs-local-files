@@ -1043,3 +1043,29 @@ fn test_local_copy_preferred_durability_handles_permission_denial_when_enforced(
     assert!(!outcome.durable());
     assert_eq!(b"payload", fs::read(&target).expect("target should remain").as_slice());
 }
+
+/// Recursive copy accepts ordinary Windows paths beyond MAX_PATH.
+#[cfg(windows)]
+#[test]
+fn test_copy_directory_to_windows_long_path() {
+    use std::os::windows::ffi::OsStrExt;
+
+    let fixture = tempdir().expect("long recursive-copy fixture");
+    let source = fixture.path().join("source");
+    fs::create_dir(&source).expect("create source directory");
+    fs::write(source.join("entry.bin"), b"long-path copy").expect("write source entry");
+    let mut target_parent = fixture.path().to_path_buf();
+    while target_parent.as_os_str().encode_wide().count() < 280 {
+        target_parent.push("long-native-directory-component");
+    }
+    fs::create_dir_all(&target_parent).expect("create long target parent");
+    let target = target_parent.join("target");
+    LocalFileSystem::host()
+        .expect("Host filesystem")
+        .copy_with_options(&source, &target, &LocalCopyOptions::new().with_tree_source())
+        .expect("copy tree to long path");
+    assert_eq!(
+        fs::read(target.join("entry.bin")).expect("read copied entry"),
+        b"long-path copy"
+    );
+}

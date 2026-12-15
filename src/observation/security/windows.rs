@@ -21,9 +21,11 @@ use std::ptr;
 
 use windows_sys::Wdk::Storage::FileSystem::NtQuerySecurityObject;
 use windows_sys::Win32::Foundation::ERROR_CALL_NOT_IMPLEMENTED;
+use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 use windows_sys::Win32::Foundation::ERROR_INVALID_FUNCTION;
 use windows_sys::Win32::Foundation::ERROR_NO_TOKEN;
 use windows_sys::Win32::Foundation::ERROR_NOT_SUPPORTED;
+use windows_sys::Win32::Foundation::GetLastError;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
 use windows_sys::Win32::Security::GetTokenInformation;
@@ -336,8 +338,23 @@ fn current_user_sid() -> LocalResult<String> {
     // SAFETY: successful OpenProcessToken returned an owned HANDLE.
     let token = unsafe { OwnedHandle::from_raw_handle(token.cast()) };
     let mut needed = 0u32;
-    // SAFETY: this zero-length call only probes the required TOKEN_USER size.
-    unsafe { GetTokenInformation(token.as_raw_handle().cast(), TokenUser, ptr::null_mut(), 0, &mut needed) };
+    // SAFETY: this zero-length call probes the required TOKEN_USER size.
+    let result =
+        unsafe { GetTokenInformation(token.as_raw_handle().cast(), TokenUser, ptr::null_mut(), 0, &mut needed) };
+    // SAFETY: GetLastError reads the failure code from the preceding call on
+    // this thread.
+    let error = unsafe { GetLastError() };
+    if result != 0 {
+        return Err(data_corruption());
+    }
+    if error != ERROR_INSUFFICIENT_BUFFER {
+        return Err(LocalFileError::from_io(
+            LocalFileOperation::Metadata,
+            None,
+            None,
+            io::Error::from_raw_os_error(error as i32),
+        ));
+    }
     if needed == 0 || needed as usize > 4096 {
         return Err(data_corruption());
     }
@@ -709,7 +726,7 @@ fn resource_limit(resource: LocalResourceKind, limit: usize, requested: usize) -
     LocalFileError::from_resource_limit(
         LocalFileOperation::Metadata,
         None,
-        LocalResourceLimitError::new(resource, limit, 0, requested),
+        LocalResourceLimitError::new(resource, limit, limit, requested).with_observed(requested),
     )
 }
 
@@ -778,6 +795,15 @@ mod tests {
     use crate::error::LocalFileErrorKind;
     use crate::error::LocalResourceKind;
     use crate::observation::LocalSecurityObservationOptions;
+
+    #[test]
+    fn test_resource_limit_preserves_remaining_and_observed_dimensions() {
+        let error = super::resource_limit(LocalResourceKind::AclBytes, 8, 9);
+        let facts = error.resource_limit_error().expect("resource limit metadata");
+        assert_eq!(facts.limit(), 8);
+        assert_eq!(facts.remaining(), 8);
+        assert_eq!(facts.observed(), Some(9));
+    }
 
     #[test]
     fn test_sid_decode_validates_length_and_formats_authority() {

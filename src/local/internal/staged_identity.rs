@@ -23,8 +23,8 @@ pub(super) enum StagedIdentity {
     #[cfg(windows)]
     Windows(
         /// Serial number of the containing volume.
-        u32,
-        /// File index within the volume.
         u64,
+        /// Full 128-bit file identifier.
+        [u8; 16],
     ),
 }

@@ -43,6 +43,8 @@ use crate::local::internal::StagedFile;
 use crate::local::internal::file_move::move_file_without_replacing;
 use crate::local::internal::file_move::parent_dir_for;
 use crate::local::internal::file_move::replace_file;
+#[cfg(windows)]
+use crate::local::internal::file_move::wide_path;
 use crate::local::internal::temp_entry::create_temp_file_in_dir;
 
 /// Prefix used by recursive-copy staging files.
@@ -326,34 +328,27 @@ pub(super) fn same_native_entry(
 /// destination that disappeared after metadata inspection is treated as a
 /// distinct entry so normal race reconciliation can proceed.
 #[cfg(windows)]
-fn windows_entry_identity(path: &Path) -> std::io::Result<(u32, u64)> {
+fn windows_entry_identity(path: &Path) -> std::io::Result<(u64, [u8; 16])> {
     use std::fs::File;
-    use std::iter::once;
-    use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
     use std::os::windows::io::FromRawHandle;
     use std::ptr::null;
     use std::ptr::null_mut;
 
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    use windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION;
     use windows_sys::Win32::Storage::FileSystem::CreateFileW;
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
     use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ID_INFO;
     use windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES;
     use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE;
     use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
     use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_WRITE;
-    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+    use windows_sys::Win32::Storage::FileSystem::FileIdInfo;
+    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandleEx;
     use windows_sys::Win32::Storage::FileSystem::OPEN_EXISTING;
 
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(once(0)).collect();
-    if wide[..wide.len() - 1].contains(&0) {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "path contains an interior NUL",
-        ));
-    }
+    let wide = wide_path(path)?;
     // SAFETY: `wide` is a live, NUL-terminated path and optional pointers are
     // null. The returned handle is validated before ownership transfers.
     let handle = unsafe {
@@ -372,14 +367,21 @@ fn windows_entry_identity(path: &Path) -> std::io::Result<(u32, u64)> {
     }
     // SAFETY: CreateFileW returned a valid uniquely owned handle.
     let file = unsafe { File::from_raw_handle(handle) };
-    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+    let mut information = FILE_ID_INFO::default();
     // SAFETY: `file` owns a live handle and `information` is a correctly sized
-    // writable output buffer for GetFileInformationByHandle.
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) } == 0 {
+    // writable output buffer for FileIdInfo.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileIdInfo,
+            (&raw mut information).cast(),
+            std::mem::size_of::<FILE_ID_INFO>() as u32,
+        )
+    } == 0
+    {
         return Err(std::io::Error::last_os_error());
     }
-    let file_index = (u64::from(information.nFileIndexHigh) << 32) | u64::from(information.nFileIndexLow);
-    Ok((information.dwVolumeSerialNumber, file_index))
+    Ok((information.VolumeSerialNumber, information.FileId.Identifier))
 }
 
 /// Copies a symbolic-link entry without dereferencing its final target.

@@ -460,7 +460,7 @@ fn from_canonical_host_components<'a>(components: impl IntoIterator<Item = &'a s
     if !is_windows_drive_component(drive) || native_drive != drive {
         return Err(invalid_path_error());
     }
-    let mut path = PathBuf::from(format!("{drive}\\\\"));
+    let mut path = PathBuf::from(format!("{drive}\\"));
     for component in components {
         path.push(decode_normal_component(component)?);
     }

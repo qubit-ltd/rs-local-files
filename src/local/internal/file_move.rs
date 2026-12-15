@@ -583,7 +583,7 @@ mod tests {
 /// or a native error if an ordinary path cannot be made absolute.
 #[cfg(windows)]
 #[inline]
-pub(super) fn wide_path(path: &Path) -> Result<Vec<u16>> {
+pub(in crate::local::internal) fn wide_path(path: &Path) -> Result<Vec<u16>> {
     let units: Vec<u16> = path.as_os_str().encode_wide().collect();
     if units.contains(&0) {
         return Err(Error::new(

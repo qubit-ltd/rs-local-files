@@ -9,13 +9,13 @@
 
 use std::ffi::OsStr;
 use std::io;
-use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 
 use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
 use windows_sys::Win32::Storage::FileSystem::ReplaceFileW;
 
 use super::namespace::Namespace;
+use crate::local::internal::file_move::wide_path as encode_wide_path;
 
 /// Calls `ReplaceFileW` with a nonempty same-volume backup path.
 ///
@@ -30,9 +30,9 @@ use super::namespace::Namespace;
 /// Returns an error if a path contains an interior NUL or the Windows API
 /// fails.
 pub(super) fn replace_with_backup(target: &Path, replacement: &Path, backup: &Path) -> io::Result<()> {
-    let target = wide_path(target.as_os_str())?;
-    let replacement = wide_path(replacement.as_os_str())?;
-    let backup = wide_path(backup.as_os_str())?;
+    let target = encode_wide_path(target)?;
+    let replacement = encode_wide_path(replacement)?;
+    let backup = encode_wide_path(backup)?;
     // SAFETY: every path is a live, NUL-terminated UTF-16 buffer; all are
     // absolute paths in the same parent volume and remain live for the call.
     // Flags are zero: REPLACEFILE_WRITE_THROUGH is explicitly unsupported.
@@ -68,8 +68,8 @@ pub(super) fn install_absent(namespace: &Namespace, candidate: &OsStr) -> io::Re
     if namespace.is_rooted() {
         return namespace.rename(candidate, namespace.target_name(), false);
     }
-    let source = wide_path(namespace.private_file_path(candidate)?.as_os_str())?;
-    let destination = wide_path(namespace.target_path().as_os_str())?;
+    let source = encode_wide_path(&namespace.private_file_path(candidate)?)?;
+    let destination = encode_wide_path(namespace.target_path())?;
     // Omitting MOVEFILE_REPLACE_EXISTING makes the same-volume move an atomic
     // no-replace publication: a concurrently created target is left intact.
     // SAFETY: both paths are live, NUL-terminated UTF-16 buffers for the call.
@@ -79,27 +79,4 @@ pub(super) fn install_absent(namespace: &Namespace, candidate: &OsStr) -> io::Re
     } else {
         Ok(())
     }
-}
-
-/// Encodes an operating-system path as a NUL-terminated UTF-16 buffer.
-///
-/// Interior NUL code units are rejected because Windows path APIs treat NUL as
-/// the end of a path.
-///
-/// # Parameters
-///
-/// * `value` is the path to encode.
-///
-/// # Errors
-///
-/// Returns `InvalidInput` if the encoded path contains an interior NUL.
-fn wide_path(value: &OsStr) -> io::Result<Vec<u16>> {
-    let units: Vec<u16> = value.encode_wide().collect();
-    if units.contains(&0) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "path contains an interior NUL",
-        ));
-    }
-    Ok(units.into_iter().chain(Some(0)).collect())
 }
