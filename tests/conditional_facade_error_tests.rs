@@ -131,7 +131,8 @@ fn test_conditional_facades_share_static_errors_without_creating_resources() {
 #[test]
 fn test_host_conditional_open_error_preserves_native_name_limit_and_parent_effect() {
     let fixture = tempfile::tempdir().expect("fixture");
-    let outer = fixture.path().join("missing-outer");
+    let root = std::fs::canonicalize(fixture.path()).expect("canonicalize fixture");
+    let outer = root.join("missing-outer");
     let long_inner = overlong_component();
     let target = outer.join(&long_inner).join("target");
     let mut filesystem = LocalFileSystem::host().expect("Host filesystem");
@@ -154,7 +155,7 @@ fn test_host_conditional_open_error_preserves_native_name_limit_and_parent_effec
     assert_eq!(Some(target.as_path()), error.path());
     assert_native_name_too_long(error.io_error().expect("native source"));
 
-    let existing_outer = fixture.path().join("existing-outer");
+    let existing_outer = root.join("existing-outer");
     std::fs::create_dir(&existing_outer).expect("create existing outer");
     let existing_target = existing_outer.join(&long_inner).join("target");
     let error = filesystem

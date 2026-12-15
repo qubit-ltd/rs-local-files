@@ -173,10 +173,11 @@ fn test_rooted_setters_are_transactional() {
 #[test]
 fn test_host_reject_policy_applies_to_listing_roots_and_copy_parents() {
     let directory = tempdir().expect("temporary directory should be created");
-    let target = directory.path().join("target");
+    let root = fs::canonicalize(directory.path()).expect("temporary directory should canonicalize");
+    let target = root.join("target");
     fs::create_dir(&target).expect("target directory should be created");
     fs::write(target.join("source"), b"payload").expect("source should be written");
-    let link = directory.path().join("link");
+    let link = root.join("link");
     symlink(&target, &link).expect("directory link should be created");
 
     let mut filesystem = LocalFileSystem::host().expect("Host filesystem should open");
@@ -189,7 +190,7 @@ fn test_host_reject_policy_applies_to_listing_roots_and_copy_parents() {
         .expect_err("listing through the final directory link should be rejected");
     assert_eq!(LocalFileErrorKind::Unsupported, list_error.kind());
 
-    let destination = directory.path().join("copied");
+    let destination = root.join("copied");
     let copy_error = filesystem
         .copy(&link.join("source"), &destination)
         .expect_err("copying through an intermediate link should be rejected");

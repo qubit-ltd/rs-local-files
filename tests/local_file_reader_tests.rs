@@ -43,17 +43,15 @@ fn test_read_policy_reject_override_in_host_and_rooted() {
     use std::path::Path;
 
     let fixture = tempdir().expect("temporary directory should be created");
-    std::fs::write(fixture.path().join("target"), b"payload").expect("target should be written");
-    symlink("target", fixture.path().join("link")).expect("link should be created");
+    let root = std::fs::canonicalize(fixture.path()).expect("fixture root should be canonicalized");
+    std::fs::write(root.join("target"), b"payload").expect("target should be written");
+    symlink("target", root.join("link")).expect("link should be created");
     let host = LocalFileSystem::host().expect("Host filesystem should open");
-    let mut rooted = LocalFileSystem::rooted(fixture.path()).expect("Rooted filesystem should open");
+    let mut rooted = LocalFileSystem::rooted(&root).expect("Rooted filesystem should open");
     rooted
         .set_symlink_policy(LocalSymlinkPolicy::FollowWithinScope)
         .expect("Rooted policy should be configured");
-    let cases = [
-        (host, fixture.path().join("link")),
-        (rooted, Path::new("link").to_path_buf()),
-    ];
+    let cases = [(host, root.join("link")), (rooted, Path::new("link").to_path_buf())];
     for (filesystem, path) in cases {
         let options = LocalReadOptions::new().with_symlink_policy(LocalSymlinkPolicy::Reject);
         let error = filesystem
