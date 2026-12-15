@@ -7,6 +7,8 @@
 // =============================================================================
 
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use qubit_local_files::LocalFileSystem;
@@ -99,6 +101,10 @@ fn stage_parent(scratch: &TempDir) -> LocalDirectoryHandle {
 
 fn assert_replaced_stage_entry_is_preserved(relative: &Path, options: LocalTempDirectoryOptions) {
     let scratch = tempfile::tempdir().expect("scratch directory should exist");
+    #[cfg(unix)]
+    if options.privacy() == LocalPrivacyRequirement::Required {
+        fs::set_permissions(scratch.path(), fs::Permissions::from_mode(0o700)).expect("clear inherited mode bits");
+    }
     let parent = stage_parent(&scratch);
     let mut stage = parent
         .create_staged_directory(&options)

@@ -252,6 +252,12 @@ fn create_owner_entry_at_with_hook(
         Ok(mode) => mode,
         Err(source) => return Err(pre_create_error(source)),
     };
+    if directory && mode & 0o400 == 0 {
+        return Err(pre_create_error(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "owner directory mode must retain owner read access for verification and recovery",
+        )));
+    }
     let native_mode = native_mode(mode).map_err(pre_create_error)?;
     let openat_mode = openat_mode(mode).map_err(pre_create_error)?;
     if let Err(source) = ensure_acl_backend_supported() {
@@ -549,7 +555,7 @@ where
         }
     };
     let identity = identity_for_file(&file).ok();
-    let mode = metadata.mode() & 0o777;
+    let mode = metadata.mode() & 0o7777;
     if !metadata.file_type().is_file() || metadata.uid() != unsafe { libc::geteuid() } {
         return Err(create_error(
             false,
@@ -563,7 +569,7 @@ where
             identity,
         ));
     }
-    if mode & 0o077 != 0 || mode & 0o600 != 0o600 {
+    if mode & 0o7077 != 0 || mode & 0o600 != 0o600 {
         return Err(create_error(
             false,
             io::Error::new(
@@ -752,7 +758,7 @@ where
             identity,
         ));
     }
-    let mode = metadata.mode() & 0o777;
+    let mode = metadata.mode() & 0o7777;
     if !metadata.is_dir() || metadata.uid() != unsafe { libc::geteuid() } {
         return Err(create_error(
             true,
@@ -766,7 +772,7 @@ where
             identity,
         ));
     }
-    if mode & 0o077 != 0 || mode & 0o700 != 0o700 {
+    if mode & 0o7077 != 0 || mode & 0o700 != 0o700 {
         return Err(create_error(
             true,
             io::Error::new(
@@ -837,7 +843,7 @@ pub(crate) fn verify_current_user_access(file: &File, directory: bool, read_only
         (true, false) => 0o700,
         (true, true) => 0o500,
     };
-    if metadata.mode() & 0o777 != expected {
+    if metadata.mode() & 0o7777 != expected {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "handle access mode does not match required mode",

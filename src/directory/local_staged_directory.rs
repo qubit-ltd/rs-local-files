@@ -233,16 +233,16 @@ impl LocalStagedDirectory {
         }
     }
 
-    /// Rejects owner access policies that cannot be represented by this
-    /// platform.
+    /// Validates that an owner policy can open and recover a newly created
+    /// stage.
     ///
     /// # Parameters
     ///
-    /// - `policy`: Access policy whose native permission bits are validated.
-    pub(in crate::directory) fn validate_owner_policy(
+    /// - `policy`: Access policy whose creation permissions are validated.
+    pub(in crate::directory) fn validate_owner_policy_for_creation(
         policy: &crate::policy::LocalOwnerAccessPolicy,
     ) -> LocalResult<()> {
-        super::staged::validate_owner_policy(policy)
+        super::staged::validate_owner_policy_for_creation(policy)
     }
 
     /// Enables cleanup after the reopened stage has passed validation.
@@ -495,6 +495,45 @@ pub(in crate::directory) fn validate_owner_policy(policy: &crate::policy::LocalO
     ))
 }
 
+/// Validates an owner policy for safe creation and recovery of a stage.
+///
+/// # Parameters
+///
+/// - `policy`: Access policy whose creation permissions are validated.
+pub(in crate::directory) fn validate_owner_policy_for_creation(
+    policy: &crate::policy::LocalOwnerAccessPolicy,
+) -> LocalResult<()> {
+    validate_owner_policy(policy)?;
+    #[cfg(unix)]
+    if policy.unix_modes().is_some_and(|(directory, _)| directory & 0o400 == 0) {
+        return Err(LocalFileError::new(
+            LocalFileErrorKind::InvalidOptions,
+            LocalFileOperation::ValidateName,
+        ));
+    }
+    #[cfg(windows)]
+    if let Some((directory, file)) = policy.windows_masks()
+        && (!windows_creation_mask_is_valid(directory) || !windows_creation_mask_is_valid(file))
+    {
+        return Err(LocalFileError::new(
+            LocalFileErrorKind::InvalidOptions,
+            LocalFileOperation::ValidateName,
+        ));
+    }
+    Ok(())
+}
+
+/// Returns whether a Windows creation mask includes all required rights.
+///
+/// # Parameters
+///
+/// - `mask`: Native access mask to validate.
+#[cfg(any(windows, test))]
+pub(super) fn windows_creation_mask_is_valid(mask: u32) -> bool {
+    const REQUIRED: u32 = 0x0002_0000 | 0x0000_0080 | 0x0001_0000;
+    mask & !0x001f_01ff == 0 && mask & REQUIRED == REQUIRED
+}
+
 /// Generates a randomized stage name and maps invalid options to the crate's
 /// stable invalid-options error kind.
 ///
@@ -705,5 +744,20 @@ fn cleanup_partial_private_file(
         Err(cleanup) => cause
             .with_additional_cleanup_error(cleanup)
             .with_temp_recovery(recovery),
+    }
+}
+
+#[cfg(test)]
+mod owner_policy_validation_tests {
+    use super::windows_creation_mask_is_valid;
+
+    #[test]
+    fn test_windows_creation_masks_require_handle_verification_and_cleanup_access() {
+        const REQUIRED: u32 = 0x0002_0000 | 0x0000_0080 | 0x0001_0000;
+        for bit in [0x0002_0000, 0x0000_0080, 0x0001_0000] {
+            assert!(!windows_creation_mask_is_valid(REQUIRED & !bit));
+        }
+        assert!(windows_creation_mask_is_valid(REQUIRED));
+        assert!(windows_creation_mask_is_valid(0x0013_019f));
     }
 }

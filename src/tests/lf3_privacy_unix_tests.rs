@@ -20,9 +20,16 @@ use crate::observation::LocalFileIdentity;
 use crate::policy::LocalOwnerAccessPolicy;
 use crate::temp::internal::privacy_unix;
 
+fn private_fixture() -> tempfile::TempDir {
+    let fixture = tempfile::tempdir().expect("create fixture");
+    fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o700))
+        .expect("fixture parent must not inherit special mode bits");
+    fixture
+}
+
 #[test]
 fn test_private_at_creation() {
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent");
 
     let file = privacy_unix::create_private_file_at(&parent, OsStr::new("private")).expect("create private file");
@@ -44,7 +51,7 @@ fn test_private_at_creation() {
 
 #[test]
 fn test_parent_clone_failure_precedes_mutation() {
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent");
     let file_error = privacy_unix::create_private_file_at_with_clone_hook(&parent, OsStr::new("file"), |_: &File| {
         Err(std::io::Error::from_raw_os_error(libc::EMFILE))
@@ -66,7 +73,7 @@ fn test_parent_clone_failure_precedes_mutation() {
 
 #[test]
 fn test_rejects_symlink_and_non_regular_open_targets() {
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent");
     fs::write(fixture.path().join("target"), b"target").expect("create target");
     symlink("target", fixture.path().join("link")).expect("create link");
@@ -82,7 +89,7 @@ fn test_rejects_symlink_and_non_regular_open_targets() {
 
 #[test]
 fn test_creates_relative_to_retained_parent_after_rename() {
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let original = fixture.path().join("parent");
     let moved = fixture.path().join("moved-parent");
     fs::create_dir(&original).expect("create parent");
@@ -96,7 +103,7 @@ fn test_creates_relative_to_retained_parent_after_rename() {
 
 #[test]
 fn test_directory_swap_after_open_is_indeterminate() {
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent");
     let replaced_path = fixture.path().join("created");
 
@@ -132,7 +139,7 @@ fn test_directory_swap_after_open_is_indeterminate() {
 
 #[test]
 fn test_access_modes_are_applied_to_verified_handles() {
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent");
     let file = privacy_unix::create_private_file_at(&parent, OsStr::new("file")).expect("create file");
     let directory =
@@ -152,7 +159,7 @@ fn test_access_modes_are_applied_to_verified_handles() {
 
 #[test]
 fn test_fifo_is_not_followed_by_private_file_creation() {
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent");
     let fifo = fixture.path().join("fifo");
     let path = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).expect("fifo path has no nul");
@@ -165,7 +172,7 @@ fn test_fifo_is_not_followed_by_private_file_creation() {
 
 #[test]
 fn test_missing_name_after_open_retains_original_identity() {
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent");
     let original = fixture.path().join("created");
     let moved = fixture.path().join("moved");
@@ -199,7 +206,7 @@ fn test_missing_name_after_open_retains_original_identity() {
 #[test]
 fn test_invalid_mode_after_open_preserves_partial_directory() {
     for mode in [0o770, 0o600] {
-        let fixture = tempfile::tempdir().expect("create fixture");
+        let fixture = private_fixture();
         let parent = File::open(fixture.path()).expect("open parent");
         let path = fixture.path().join("created");
         let error = privacy_unix::create_private_directory_at_with_hook(&parent, OsStr::new("created"), || {
@@ -231,7 +238,7 @@ fn test_invalid_mode_after_open_preserves_partial_directory() {
 
 #[test]
 fn test_missing_name_before_open_keeps_identity_unproven() {
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent");
     let original = fixture.path().join("created");
     let moved = fixture.path().join("moved");
@@ -254,7 +261,7 @@ fn test_missing_name_before_open_keeps_identity_unproven() {
 
 #[test]
 fn test_open_failure_after_mkdir_retains_entry_without_unproven_identity() {
-    let fixture = tempfile::tempdir().expect("temporary directory");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent directory");
     let error =
         privacy_unix::create_private_directory_at_with_open_failure_hook(&parent, OsStr::new("retained"), || {
@@ -274,7 +281,7 @@ fn test_open_failure_after_mkdir_retains_entry_without_unproven_identity() {
 fn test_owner_policy_unix_creates_exact_modes_and_applies_read_only_policy() {
     use std::os::unix::fs::MetadataExt;
 
-    let temp = tempfile::tempdir().expect("temporary directory");
+    let temp = private_fixture();
     let parent = File::open(temp.path()).expect("open parent directory");
     let editable = LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600);
     let file = privacy_unix::create_owner_entry_at(&parent, OsStr::new("owner-file"), false, &editable)
@@ -317,7 +324,7 @@ fn test_owner_policy_unix_creates_exact_modes_and_applies_read_only_policy() {
 #[cfg(not(target_os = "linux"))]
 #[test]
 fn test_owner_policy_unix_is_unsupported_without_creating_entries() {
-    let temp = tempfile::tempdir().expect("temporary directory");
+    let temp = private_fixture();
     let parent = File::open(temp.path()).expect("open parent directory");
     let policy = LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600);
     let error = privacy_unix::create_owner_entry_at(&parent, OsStr::new("owner-file"), false, &policy)
@@ -329,7 +336,7 @@ fn test_owner_policy_unix_is_unsupported_without_creating_entries() {
 
 #[test]
 fn test_owner_policy_unix_rejects_unconfigured_and_invalid_modes_before_mutation() {
-    let temp = tempfile::tempdir().expect("temporary directory");
+    let temp = private_fixture();
     let parent = File::open(temp.path()).expect("open parent directory");
     for policy in [
         LocalOwnerAccessPolicy::new(),
@@ -345,12 +352,65 @@ fn test_owner_policy_unix_rejects_unconfigured_and_invalid_modes_before_mutation
 
 #[cfg(target_os = "linux")]
 #[test]
+fn test_owner_policy_rejects_unreadable_stage_directory_before_creation() {
+    use crate::LocalFileSystem;
+    use crate::options::LocalDirectoryOpenOptions;
+    use crate::options::LocalTempDirectoryOptions;
+
+    for mode in [0o000, 0o100, 0o200, 0o300] {
+        let temp = private_fixture();
+        let filesystem = LocalFileSystem::host().expect("host filesystem");
+        let parent = filesystem
+            .open_directory_with_options(temp.path(), &LocalDirectoryOpenOptions::new())
+            .expect("open parent");
+        let policy = LocalOwnerAccessPolicy::new().with_unix_modes(mode, 0o600);
+        let error = parent
+            .create_staged_directory(&LocalTempDirectoryOptions::new().with_owner_access_policy(policy))
+            .expect_err("unreadable policy cannot create a recoverable stage");
+        assert_eq!(crate::LocalFileErrorKind::InvalidOptions, error.cause().kind());
+        assert_eq!(0, fs::read_dir(temp.path()).expect("parent contents").count());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_private_temp_directory_rejects_inherited_setgid_and_retains_cleanup_owner() {
+    let fixture = private_fixture();
+    fs::set_permissions(fixture.path(), fs::Permissions::from_mode(0o2700)).expect("setgid parent");
+    let parent = File::open(fixture.path()).expect("open setgid parent");
+    let error = privacy_unix::create_private_directory_at(&parent, OsStr::new("private"))
+        .expect_err("inherited setgid must fail exact privacy verification");
+    let entry = error.retained.expect("created directory keeps retained handle");
+    let mut recovery = crate::LocalTempRecovery::from_native(fixture.path().join("private"), entry);
+    let identity = recovery.identity().cloned().expect("retained identity");
+    let entry = fs::read_dir(fixture.path())
+        .expect("parent contents")
+        .next()
+        .expect("created child")
+        .expect("created entry")
+        .path();
+    assert_eq!(
+        identity,
+        crate::observation::LocalFileIdentity::unix(
+            fs::metadata(&entry).expect("entry metadata").dev(),
+            fs::metadata(&entry).expect("entry metadata").ino(),
+        )
+    );
+    assert_ne!(0, fs::metadata(&entry).expect("entry metadata").mode() & 0o2000);
+    recovery
+        .cleanup()
+        .expect("retained handle cleans inherited setgid entry");
+    assert_eq!(0, fs::read_dir(fixture.path()).expect("clean parent").count());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn test_owner_policy_unix_rejects_extended_access_acl() {
     use std::ffi::CString;
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
 
-    let temp = tempfile::tempdir().expect("temporary directory");
+    let temp = private_fixture();
     let parent = File::open(temp.path()).expect("open parent directory");
     let policy = LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600);
     let file = privacy_unix::create_owner_entry_at(&parent, OsStr::new("acl-file"), false, &policy)
@@ -388,7 +448,7 @@ fn test_owner_policy_failed_open_does_not_adopt_replacement() {
     use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::MetadataExt;
 
-    let temp = tempfile::tempdir().expect("temporary directory");
+    let temp = private_fixture();
     let parent = File::open(temp.path()).expect("open parent directory");
     let policy = LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600);
     privacy_unix::install_owner_open_failure_hook(|parent, name| {
@@ -422,7 +482,7 @@ fn test_owner_policy_failed_open_does_not_adopt_replacement() {
 fn test_nul_names_fail_before_creation() {
     use std::os::unix::ffi::OsStrExt;
 
-    let fixture = tempfile::tempdir().expect("create fixture");
+    let fixture = private_fixture();
     let parent = File::open(fixture.path()).expect("open parent");
     let name = OsStr::from_bytes(b"invalid\0name");
     for directory in [false, true] {
@@ -463,7 +523,7 @@ fn verify_private_creation_metadata_failure(occurrence: usize) {
 
     for rooted in [false, true] {
         for directory in [false, true] {
-            let fixture = tempfile::tempdir().expect("private creation fixture");
+            let fixture = private_fixture();
             let filesystem = if rooted {
                 LocalFileSystem::rooted(fixture.path()).expect("rooted authority")
             } else {
@@ -565,7 +625,7 @@ fn verify_private_random_name_failure(occurrence: usize) {
 
     for rooted in [false, true] {
         for directory in [false, true] {
-            let fixture = tempfile::tempdir().expect("private random-name fixture");
+            let fixture = private_fixture();
             let filesystem = if rooted {
                 LocalFileSystem::rooted(fixture.path()).expect("rooted authority")
             } else {

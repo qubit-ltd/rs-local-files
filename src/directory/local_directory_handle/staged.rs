@@ -121,7 +121,7 @@ impl LocalDirectoryHandle {
                 })?;
                 // SAFETY: `geteuid` is a side-effect-free process identity
                 // query.
-                if metadata.mode() & 0o077 != 0 || metadata.uid() != unsafe { geteuid() } {
+                if metadata.mode() & 0o7077 != 0 || metadata.uid() != unsafe { geteuid() } {
                     return Err(LocalFileError::new(
                         LocalFileErrorKind::RequirementNotMet,
                         LocalFileOperation::Metadata,
@@ -237,7 +237,7 @@ impl LocalDirectoryHandle {
             ));
         }
         if let Some(policy) = options.owner_access_policy()
-            && let Err(cause) = LocalStagedDirectory::validate_owner_policy(policy)
+            && let Err(cause) = LocalStagedDirectory::validate_owner_policy_for_creation(policy)
         {
             return Err(LocalTreeCreateError::new(
                 cause,
