@@ -226,6 +226,14 @@ mod tests {
         let error = host(&missing_parent, false).expect_err("missing parent must be reported");
         assert_eq!(io::ErrorKind::NotFound, error.error.kind());
         assert!(!error.created);
+
+        let target = fixture.path().join("created/parent/target");
+        let created = host(&target, true).unwrap_or_else(|_| panic!("missing parents should be created"));
+        assert_eq!(
+            vec![fixture.path().join("created"), fixture.path().join("created/parent")],
+            created
+        );
+        assert!(target.parent().expect("target parent").is_dir());
     }
 
     #[test]
@@ -266,5 +274,10 @@ mod tests {
         let error = rooted(&root, &missing, false).expect_err("missing rooted parent must be reported");
         assert_eq!(io::ErrorKind::NotFound, error.error.kind());
         assert!(!error.created);
+
+        let nested =
+            crate::LocalRelativePath::new(Path::new("created/parent/target")).expect("relative target is valid");
+        assert!(rooted(&root, &nested, true).unwrap_or_else(|_| panic!("missing rooted parents should be created")));
+        assert!(root_path.path().join("created/parent").is_dir());
     }
 }

@@ -52,6 +52,17 @@ fn test_native_handles_implement_byte_traits() {
     input::<LocalFileReader>();
     output::<LocalFileWriter>();
     output::<LocalTempFile>();
+
+    let fixture = tempfile::tempdir().expect("reader debug fixture");
+    let path = fixture.path().join("reader");
+    std::fs::write(&path, b"reader").expect("fixture payload");
+    let reader = qubit_local_files::LocalFileSystem::host()
+        .expect("host filesystem")
+        .open_reader(&path)
+        .expect("reader should open");
+    let debug = format!("{reader:?}");
+    assert!(debug.contains("LocalFileReader"));
+    assert!(debug.contains("metadata"));
 }
 
 #[test]
