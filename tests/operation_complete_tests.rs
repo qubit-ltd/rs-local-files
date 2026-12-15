@@ -170,6 +170,14 @@ fn test_staged_tree_disk_limit_rejects_invalid_values_and_accepts_tight_budget()
     use qubit_local_files::options::LocalTreePublishOptions;
 
     let directory = tempfile::tempdir().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::metadata(directory.path()).unwrap();
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(permissions.mode() & !0o7000);
+        std::fs::set_permissions(directory.path(), permissions).unwrap();
+    }
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
