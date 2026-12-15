@@ -119,6 +119,38 @@ mod tests {
     use crate::capability::LocalConditionalKind;
     use crate::options::LocalDirectoryOpenOptions;
 
+    #[cfg(feature = "digest")]
+    #[test]
+    fn test_conditional_writer_publishes_beneath_directory_handle() {
+        use std::io::Read;
+
+        use qubit_io::Output;
+        use sha2::Sha256;
+
+        use crate::options::LocalWritePrecondition;
+
+        let (directory, handle) = directory_handle(LocalSymlinkPolicy::Reject);
+        let mut writer = handle
+            .open_conditional_writer::<Sha256>(
+                std::path::Path::new("published"),
+                LocalWritePrecondition::Absent,
+                &LocalWriteOptions::new(LocalWriteMode::CreateNew),
+            )
+            .expect("conditional writer should open beneath the handle");
+        writer
+            .write_fully(b"published content")
+            .expect("candidate should accept bytes");
+        let outcome = writer.commit().expect("absent target should accept publication");
+        assert_eq!(18, outcome.write_outcome().bytes_written());
+
+        let mut contents = Vec::new();
+        std::fs::File::open(directory.path().join("published"))
+            .expect("published file should exist")
+            .read_to_end(&mut contents)
+            .expect("published content should be readable");
+        assert_eq!(b"published content", contents.as_slice());
+    }
+
     fn directory_handle(symlink_policy: LocalSymlinkPolicy) -> (tempfile::TempDir, LocalDirectoryHandle) {
         let directory = tempfile::tempdir().expect("temporary directory should be created");
         let path = std::fs::canonicalize(directory.path()).expect("temporary directory should canonicalize");
