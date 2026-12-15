@@ -13,7 +13,7 @@ use std::path::Path;
 use qubit_io::Output;
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::error::LocalFileErrorKind;
-#[cfg(unix)]
+#[cfg(any(unix, all(windows, feature = "digest")))]
 use qubit_local_files::policy::LocalSymlinkPolicy;
 
 #[cfg(windows)]
@@ -172,13 +172,14 @@ fn test_host_does_not_erase_invalid_intermediate_components() {
 fn test_host_reject_checks_traversed_link_before_parent() {
     use std::os::unix::fs::symlink;
     let dir = tempfile::tempdir().expect("fixture directory");
-    fs::create_dir(dir.path().join("inner")).expect("inner directory");
-    fs::write(dir.path().join("config"), b"data").expect("config fixture");
-    symlink("inner", dir.path().join("link")).expect("symlink fixture");
+    let root = fs::canonicalize(dir.path()).expect("canonical fixture directory");
+    fs::create_dir(root.join("inner")).expect("inner directory");
+    fs::write(root.join("config"), b"data").expect("config fixture");
+    symlink("inner", root.join("link")).expect("symlink fixture");
     let mut host = LocalFileSystem::host().expect("host filesystem");
     host.set_symlink_policy(LocalSymlinkPolicy::Reject)
         .expect("reject policy");
-    assert!(host.read_prefix(&dir.path().join("link/../config"), 8).is_err());
+    assert!(host.read_prefix(&root.join("link/../config"), 8).is_err());
 }
 
 /// Host root-parent traversal follows the platform root semantics.
@@ -425,6 +426,8 @@ fn test_host_windows_link_parent_reads_match_native() {
 #[cfg(all(windows, feature = "digest"))]
 #[test]
 fn test_host_windows_long_path_conditional_publication() {
+    use std::os::windows::ffi::OsStrExt;
+
     use qubit_io::Output;
     use qubit_local_files::options::LocalWriteMode;
     use qubit_local_files::options::LocalWriteOptions;
@@ -438,7 +441,9 @@ fn test_host_windows_long_path_conditional_publication() {
     }
     fs::create_dir_all(&parent).expect("create long conditional parent");
     let path = parent.join("conditional.bin");
-    let host = LocalFileSystem::host().expect("Host filesystem");
+    let mut host = LocalFileSystem::host().expect("Host filesystem");
+    host.set_symlink_policy(LocalSymlinkPolicy::Reject)
+        .expect("set Host symlink policy");
     let mut writer = host
         .open_conditional_writer::<Sha256>(
             &path,
