@@ -208,6 +208,19 @@ fn assert_publication_matrix_completion<T, E>(
 }
 
 #[cfg(all(feature = "digest", feature = "test-support"))]
+fn test_tempdir() -> std::io::Result<tempfile::TempDir> {
+    let fixture = tempfile::tempdir()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::metadata(fixture.path())?;
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(permissions.mode() & !0o7000);
+        std::fs::set_permissions(fixture.path(), permissions)?;
+    }
+    Ok(fixture)
+}
+
 #[test]
 fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
     use qubit_local_files::test_support::install_test_fault_shared;
@@ -218,7 +231,7 @@ fn test_writer_parent_effect_open_error_matrix_preserves_partial_progress() {
     let mut cases = 0;
     for rooted in [false, true] {
         for conditional in [false, true] {
-            let directory = tempfile::tempdir().unwrap();
+            let directory = test_tempdir().unwrap();
             let root = std::fs::canonicalize(directory.path()).unwrap();
             let relative = PathBuf::from("outer/inner/payload");
             let selected_path = root.join(&relative);
@@ -344,7 +357,7 @@ fn test_writer_parent_effect_published_after_error_matrix() {
     let mut cases = 0;
     for rooted in [false, true] {
         for conditional in [false, true] {
-            let directory = tempfile::tempdir().unwrap();
+            let directory = test_tempdir().unwrap();
             let root = std::fs::canonicalize(directory.path()).unwrap();
             let relative = PathBuf::from("outer/inner/payload");
             let target = root.join(&relative);
@@ -459,7 +472,7 @@ fn test_windows_conditional_writer_parent_effect_published_after_error() {
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();
     let target = root.join("outer/inner/payload");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -521,7 +534,7 @@ fn test_windows_conditional_writer_parent_effect_published_after_error() {
 #[cfg(all(feature = "test-support", windows))]
 #[test]
 fn test_windows_required_writer_durability_fails_during_open_without_mutation() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();
     let target = root.join("outer/inner/payload");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -570,7 +583,7 @@ fn test_windows_writer_stop_after_install_preserves_published_facts() {
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();
     let target = root.join("outer/inner/payload");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -652,7 +665,7 @@ fn test_conditional_writer_parent_effect_indeterminate_publish_matrix() {
         .unwrap_or_else(|error| error.into_inner());
     let mut cases = 0;
     for rooted in [false, true] {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = test_tempdir().unwrap();
         let root = std::fs::canonicalize(directory.path()).unwrap();
         let relative = PathBuf::from("outer/inner/payload");
         let target = root.join(&relative);
@@ -744,7 +757,7 @@ fn test_writer_parent_effect_publish_and_stop_matrix_retains_facts() {
     for rooted in [false, true] {
         for conditional in [false, true] {
             for stop_before_publish in [false, true] {
-                let directory = tempfile::tempdir().unwrap();
+                let directory = test_tempdir().unwrap();
                 let root = std::fs::canonicalize(directory.path()).unwrap();
                 let relative = PathBuf::from("outer/inner/payload");
                 let selected_path = root.join(&relative);
@@ -816,7 +829,7 @@ fn test_writer_parent_effect_publish_and_stop_matrix_retains_facts() {
 
 #[test]
 fn test_successful_commit_publishes_and_records_effect_independently_of_outcome() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = directory.path().join("published");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
@@ -845,7 +858,7 @@ fn test_successful_commit_publishes_and_records_effect_independently_of_outcome(
 
 #[test]
 fn test_create_new_conflict_preserves_the_existing_destination_and_not_published_fact() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = directory.path().join("occupied");
     std::fs::write(&destination, b"original").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -869,7 +882,7 @@ fn test_create_new_conflict_preserves_the_existing_destination_and_not_published
 
 #[test]
 fn test_writer_rejects_owned_allocation_over_budget_before_opening_destination() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = directory.path().join("must-not-exist");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager)
@@ -904,7 +917,7 @@ fn test_staged_tree_disk_quota_rejection_returns_the_original_request() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
@@ -950,7 +963,7 @@ fn test_empty_staged_create_not_started_refunds_disk_quota_while_error_lives() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
@@ -1044,7 +1057,7 @@ fn test_staged_tree_rejects_nested_paths_before_creating_a_stage() {
                     },
                 ],
             };
-            let directory = tempfile::tempdir().unwrap();
+            let directory = test_tempdir().unwrap();
             let manager = OperationManager::new(ManagerOptions::default()).unwrap();
             let filesystem = facade(&manager);
             let mut stage_options = LocalTempDirectoryOptions::new();
@@ -1117,7 +1130,7 @@ fn test_staged_publish_accounts_for_stage_option_and_request_vector_capacity() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let large_prefix = "p".repeat(5_000);
@@ -1184,7 +1197,7 @@ fn test_staged_tree_uses_one_parent_authority_and_publishes_only_after_exact_val
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let published = directory.path().join("tree");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
@@ -1229,7 +1242,7 @@ fn test_digest_conditional_conflict_keeps_existing_data_and_published_state_corr
     use qubit_local_files::options::LocalWriteMode;
     use qubit_local_files::options::LocalWritePrecondition;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     // macOS exposes the temporary directory through /var, which is a symlink
     // to /private/var. Resolve it before using the Reject symlink policy.
     let root = std::fs::canonicalize(directory.path()).unwrap();
@@ -1267,7 +1280,7 @@ fn test_digest_conditional_content_mismatch_preserves_existing_data_and_effect_f
     use qubit_local_files::options::LocalWritePrecondition;
     use sha2::Digest;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();
     let destination = root.join("content-mismatch");
     std::fs::write(&destination, b"current content").unwrap();
@@ -1306,7 +1319,7 @@ fn test_digest_conditional_absent_commit_publishes_and_records_effect() {
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWritePrecondition;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = std::fs::canonicalize(directory.path())
         .unwrap()
         .join("created-conditionally");
@@ -1347,7 +1360,7 @@ fn test_conditional_writer_cancellation_at_precommit_gate_aborts_without_publish
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = std::fs::canonicalize(directory.path())
         .unwrap()
         .join("cancelled-conditional");
@@ -1396,7 +1409,7 @@ fn test_conditional_abort_failure_after_stop_retains_recovery_owner() {
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     // macOS exposes the temporary directory through /var, which is a symlink
     // to /private/var. Resolve it before using the Reject symlink policy.
     let root = std::fs::canonicalize(directory.path()).unwrap();
@@ -1505,7 +1518,7 @@ fn test_expired_deadline_rejects_owned_request_before_native_work() {
         }
     }
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = directory.path().join("cancelled");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
@@ -1540,7 +1553,7 @@ fn test_partial_stage_write_failure_keeps_the_unpublished_stage_for_cleanup() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let published = directory.path().join("tree");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
@@ -1613,7 +1626,7 @@ fn test_staged_recovery_cleanup_failure_keeps_disk_quota_and_retry_owner() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let (mut operation, _) = filesystem
@@ -1672,7 +1685,7 @@ fn test_staged_tree_forces_private_file_creation_even_when_defaults_were_request
     use qubit_local_files::options::LocalTreePublishOptions;
     use qubit_local_files::policy::LocalPrivacyRequirement;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let (mut operation, _) = filesystem
@@ -1716,7 +1729,7 @@ fn test_exhausted_fact_record_slots_reject_new_mutation_before_native_work() {
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let first_path = directory.path().join("first");
     let second_path = directory.path().join("second");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -1798,7 +1811,7 @@ fn test_failed_publish_effect_registration_keeps_observer_facts() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let mut options = qubit_operation::OperationOptions::default();
@@ -1845,7 +1858,7 @@ fn test_temp_persist_conflict_retains_same_resource_for_a_later_keep() {
     use qubit_local_files::options::LocalPersistOptions;
     use qubit_local_files::options::LocalTempFileOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let target = directory.path().join("occupied");
     std::fs::write(&target, b"preserve").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -1915,7 +1928,7 @@ fn test_temp_seal_returns_a_read_lease_for_the_same_registered_resource() {
     use qubit_local_files::operation::submit_temp_file;
     use qubit_local_files::options::LocalTempFileOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
     let filesystem = LocalFileSystem::host().unwrap();
@@ -1992,7 +2005,7 @@ fn test_sealed_temp_rejects_repeat_lifecycle_commands_without_consuming_the_owne
     use qubit_local_files::options::LocalPersistOptions;
     use qubit_local_files::options::LocalTempFileOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
     let filesystem = LocalFileSystem::host().unwrap();
@@ -2094,7 +2107,7 @@ fn test_temp_directory_keep_and_persist_are_supported() {
     use qubit_local_files::options::LocalPersistOptions;
     use qubit_local_files::options::LocalTempDirectoryOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
     let filesystem = LocalFileSystem::host().unwrap();
@@ -2173,7 +2186,7 @@ fn test_temp_lifecycle_rejects_wrong_manager_and_returns_original_access() {
     use qubit_local_files::operation::submit_temp_file;
     use qubit_local_files::options::LocalTempFileOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let other_manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
@@ -2238,7 +2251,7 @@ fn test_queued_temp_persist_observes_stop_before_publishing() {
     use qubit_local_files::options::LocalTempFileOptions;
     use qubit_local_files::test_support::install_test_gate_for_resource;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let target = directory.path().join("stopped-persist");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
@@ -2308,7 +2321,7 @@ fn test_cancellation_at_last_precommit_gate_aborts_without_publishing() {
     let _gate_lock = WRITER_PUBLISH_GATE_TEST_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = directory.path().join("cancelled-at-gate");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
@@ -2400,7 +2413,7 @@ fn test_failed_abort_after_stop_returns_retryable_writer_and_cleanup_error() {
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = directory.path().join("abort-recovery");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(manager.clone(), LocalExecutionConfig::default()).unwrap();
@@ -2464,7 +2477,7 @@ fn test_append_effect_is_published_before_worker_panic_and_cleanup_releases_writ
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = directory.path().join("append-panic");
     std::fs::write(&destination, b"prefix:").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -2536,7 +2549,7 @@ fn test_append_sync_failure_preserves_published_bytes_and_failed_durability() {
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = directory.path().join("append-sync-failure");
     std::fs::write(&destination, b"prefix:").unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -2585,7 +2598,7 @@ fn test_stop_during_native_publish_preserves_published_fact_when_parent_sync_fai
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let canonical_root = std::fs::canonicalize(directory.path()).unwrap();
     let destination = canonical_root.join("nested/created/payload");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -2663,7 +2676,7 @@ fn test_sync_atomic_publish_gate_isolated_by_filesystem_authority() {
     let _gate_lock = WRITER_PUBLISH_GATE_TEST_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = std::fs::canonicalize(directory.path()).unwrap().join("published");
     let target_filesystem = LocalFileSystem::host().unwrap();
     let unrelated_filesystem = LocalFileSystem::host().unwrap();
@@ -2723,7 +2736,7 @@ fn test_partial_tree_cleanup_failure_keeps_a_retryable_recovery_owner() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let (mut operation, observer) = filesystem
@@ -2778,7 +2791,7 @@ fn test_partial_tree_cleanup_failure_keeps_a_retryable_recovery_owner() {
 
 #[test]
 fn test_writer_open_failure_returns_error_without_recording_publication() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let destination = directory.path().join("missing-parent").join("published");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
@@ -2812,7 +2825,7 @@ fn test_conditional_writer_open_failure_does_not_claim_a_destination_change() {
     use qubit_local_files::operation::publish::LocalConditionalWriterCommitRequest;
     use qubit_local_files::options::LocalWritePrecondition;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let root = std::fs::canonicalize(directory.path()).unwrap();
     let destination = root.join("missing-parent").join("published");
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
@@ -2889,7 +2902,7 @@ fn test_conditional_writer_open_error_preserves_native_name_limit_and_parent_eff
         error
     }
 
-    let fixture = tempfile::tempdir().unwrap();
+    let fixture = test_tempdir().unwrap();
     let outer = fixture.path().join("missing-outer");
     let long_inner = "x".repeat(256);
     let target = outer.join(&long_inner).join("target");
@@ -2922,7 +2935,7 @@ fn test_staged_tree_publish_preserves_caller_validation_limits_and_recovery() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let (mut operation, _) = filesystem
@@ -2968,7 +2981,7 @@ fn test_staged_tree_publish_rejects_handle_limit_before_admission() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let request = LocalStagedTreePublishRequest {
@@ -3008,7 +3021,7 @@ fn test_staged_publish_rejects_below_private_handle_peak_before_stage_creation()
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
@@ -3053,7 +3066,7 @@ fn test_staged_publish_charges_caller_manifest_bytes_before_stage_creation() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let make_request = |files| {
@@ -3113,7 +3126,7 @@ fn test_staged_publish_accepts_exact_owned_byte_budget_for_caller_manifest() {
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let attempt = |max_owned_bytes| {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = test_tempdir().unwrap();
         let request = LocalStagedTreePublishRequest {
             parent: directory.path().into(),
             name: "exact-budget".into(),
@@ -3191,7 +3204,7 @@ fn test_staged_write_observation_failure_records_applied_stage_and_retains_recov
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
@@ -3283,7 +3296,7 @@ fn test_staged_recovery_retains_and_refunds_handle_quota_across_cleanup() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
@@ -3360,7 +3373,7 @@ fn test_successful_staged_publish_refunds_transient_and_root_handle_quota() {
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
@@ -3417,7 +3430,7 @@ fn test_staged_publish_checks_caller_exact_manifest_against_generated_manifest()
     use qubit_local_files::options::LocalTempDirectoryOptions;
     use qubit_local_files::options::LocalTreePublishOptions;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let filesystem = facade(&manager);
     let wrong = LocalTreeEntry::new(PathBuf::from("other"), qubit_local_files::outcome::LocalFileKind::File).unwrap();
@@ -3466,7 +3479,7 @@ fn test_recovery_charges_retained_roots_and_rejects_over_remaining_quota() {
     use qubit_local_files::options::LocalTreePublishOptions;
     use qubit_local_files::policy::LocalOwnerAccessPolicy;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
@@ -3594,7 +3607,7 @@ fn test_concurrent_staged_submissions_compete_for_shared_handle_quota() {
     let _support_lock = PUBLISH_TEST_SUPPORT_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
@@ -3651,7 +3664,7 @@ fn test_staged_publish_gates_are_scoped_to_filesystem_authority() {
     use qubit_local_files::options::LocalTreePublishOptions;
     use qubit_local_files::test_support::install_test_gate_for_filesystem;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let target_filesystem = facade(&manager);
     let unrelated_filesystem = facade(&manager);
@@ -3719,7 +3732,7 @@ fn test_cleanup_recovery_retains_shrunk_quota_across_parts_and_retry_failure() {
     use qubit_local_files::options::LocalTreePublishOptions;
     use qubit_local_files::policy::LocalOwnerAccessPolicy;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = test_tempdir().unwrap();
     let manager = OperationManager::new(ManagerOptions::default()).unwrap();
     let executor = LocalIoExecutor::new(
         manager.clone(),
