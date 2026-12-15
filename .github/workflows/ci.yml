@@ -37,6 +37,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+      - name: Prepare local path dependencies on host
+        run: ./.infra/bin/prepare-local-path-dependencies.sh
       - name: Run tests in FreeBSD 14.3
         uses: vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # v1.5.9
         with:
@@ -60,6 +65,8 @@ jobs:
             rustc --version | grep -F '1.100.1'
             cargo --version | grep -F '1.100.1'
             cargo --version
+            git config --global --add safe.directory "$(cd "$GITHUB_WORKSPACE/.." && pwd -P)/rs-atomic"
+            chmod -R a+rX "$(cd "$GITHUB_WORKSPACE/.." && pwd -P)/rs-atomic"
             ./.infra/bin/prepare-local-path-dependencies.sh
             cargo fetch --locked
             chown -R ci-runner:ci-runner /tmp/ci-cargo
