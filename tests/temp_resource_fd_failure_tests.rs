@@ -10,6 +10,7 @@
 
 use std::error::Error;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -23,6 +24,13 @@ use qubit_local_files::options::LocalTempFileOptions;
 use qubit_local_files::policy::LocalPrivacyRequirement;
 
 const CASE_ENV: &str = "QUBIT_TEMP_FD_FAILURE_CASE";
+
+fn normalize_fixture(path: &Path) {
+    let metadata = fs::metadata(path).expect("fixture metadata should be readable");
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(permissions.mode() & !0o7000);
+    fs::set_permissions(path, permissions).expect("fixture mode should be normalized");
+}
 
 struct DescriptorBudget {
     original: libc::rlimit,
@@ -119,6 +127,7 @@ fn test_temp_creation_descriptor_budget_child() {
     let private = parts[2].parse::<bool>().expect("private flag");
     let available = parts[3].parse::<usize>().expect("descriptor budget");
     let fixture = tempfile::tempdir().expect("fixture should exist before exhausting descriptors");
+    normalize_fixture(fixture.path());
     let native_parent = fs::canonicalize(fixture.path()).expect("fixture should resolve");
     fs::write(native_parent.join("sentinel"), b"protected user data").expect("sentinel should be written");
     let filesystem = if rooted {
@@ -278,6 +287,7 @@ fn test_filesystem_descriptor_budget_child() {
     let operation = parts[1];
     let available = parts[2].parse::<usize>().expect("descriptor budget");
     let fixture = tempfile::tempdir().expect("fixture should exist");
+    normalize_fixture(fixture.path());
     let native_root = fs::canonicalize(fixture.path()).expect("fixture should resolve");
     fs::create_dir_all(native_root.join("parent/child")).expect("nested fixture should exist");
     let native_path = native_root.join("parent/child/payload");
