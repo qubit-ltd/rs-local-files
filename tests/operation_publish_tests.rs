@@ -208,7 +208,8 @@ fn assert_publication_matrix_completion<T, E>(
 }
 
 fn test_tempdir() -> std::io::Result<tempfile::TempDir> {
-    let fixture = tempfile::tempdir()?;
+    let temp_root = std::fs::canonicalize(std::env::temp_dir())?;
+    let fixture = tempfile::tempdir_in(temp_root)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
