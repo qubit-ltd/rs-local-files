@@ -26,6 +26,14 @@ use qubit_local_files::policy::LocalPrivacyRequirement;
 use tempfile::TempDir;
 
 fn parent(path: &Path) -> LocalDirectoryHandle {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = std::fs::metadata(path).expect("fixture parent metadata");
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(permissions.mode() & !0o7000);
+        std::fs::set_permissions(path, permissions).expect("fixture parent mode should be normalized");
+    }
     LocalFileSystem::host()
         .expect("host filesystem")
         .open_directory_with_options(path, &LocalDirectoryOpenOptions::new())
