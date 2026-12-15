@@ -55,9 +55,10 @@ fn test_host_path_resolution_rejects_required_symbolic_link() {
     use std::os::unix::fs::symlink;
 
     let directory = tempdir().expect("temporary directory should be created");
-    let target = directory.path().join("target");
+    let root = fs::canonicalize(directory.path()).expect("fixture root should resolve");
+    let target = root.join("target");
     fs::write(&target, b"payload").expect("target file should be written");
-    let link = directory.path().join("link");
+    let link = root.join("link");
     symlink(&target, &link).expect("final link should be created");
 
     let mut filesystem = LocalFileSystem::host().expect("Host filesystem should open");

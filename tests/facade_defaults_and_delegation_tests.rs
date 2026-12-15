@@ -340,9 +340,10 @@ fn test_public_facade_contextualizes_capability_and_root_operand_failures() {
     use std::os::unix::fs::symlink;
 
     let directory = tempdir().expect("temporary directory should be created");
-    let target = directory.path().join("target");
+    let root = fs::canonicalize(directory.path()).expect("temporary directory should canonicalize");
+    let target = root.join("target");
     fs::create_dir(&target).expect("symlink target should be created");
-    let link = directory.path().join("link");
+    let link = root.join("link");
     symlink(&target, &link).expect("host symlink should be created");
 
     let mut host = LocalFileSystem::host().expect("Host filesystem should open");
@@ -357,9 +358,9 @@ fn test_public_facade_contextualizes_capability_and_root_operand_failures() {
         host.space_at(&link).unwrap_err().kind()
     );
 
-    fs::write(directory.path().join("source"), b"payload").expect("rooted source should be created");
-    symlink("../../outside", directory.path().join("escape")).expect("escaping symlink should be created");
-    let rooted = LocalFileSystem::rooted(directory.path()).expect("Rooted filesystem should open");
+    fs::write(root.join("source"), b"payload").expect("rooted source should be created");
+    symlink("../../outside", root.join("escape")).expect("escaping symlink should be created");
+    let rooted = LocalFileSystem::rooted(&root).expect("Rooted filesystem should open");
     assert_eq!(
         LocalFileErrorKind::InvalidPath,
         rooted.limits_at(Path::new("/escape")).unwrap_err().kind()
