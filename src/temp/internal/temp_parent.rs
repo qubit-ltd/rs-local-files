@@ -238,12 +238,15 @@ mod tests {
         );
         assert!(target.parent().expect("target parent").is_dir());
 
-        let _fault = crate::test_support::install_test_fault("temp-persist-parent-after-first-create")
-            .expect("host parent fault should install");
-        let faulted_target = fixture.path().join("faulted/parent/target");
-        let error = host(&faulted_target, true).expect_err("injected host parent failure should be reported");
-        assert!(error.created);
-        assert!(fixture.path().join("faulted").is_dir());
+        #[cfg(feature = "test-support")]
+        {
+            let _fault = crate::test_support::install_test_fault("temp-persist-parent-after-first-create")
+                .expect("host parent fault should install");
+            let faulted_target = fixture.path().join("faulted/parent/target");
+            let error = host(&faulted_target, true).expect_err("injected host parent failure should be reported");
+            assert!(error.created);
+            assert!(fixture.path().join("faulted").is_dir());
+        }
     }
 
     #[test]
@@ -290,12 +293,15 @@ mod tests {
         assert!(rooted(&root, &nested, true).unwrap_or_else(|_| panic!("missing rooted parents should be created")));
         assert!(root_path.path().join("created/parent").is_dir());
 
-        let _fault = crate::test_support::install_test_fault("temp-persist-parent-after-first-create")
-            .expect("rooted parent fault should install");
-        let faulted =
-            crate::LocalRelativePath::new(Path::new("faulted/parent/target")).expect("relative target is valid");
-        let error = rooted(&root, &faulted, true).expect_err("injected rooted parent failure should be reported");
-        assert!(error.created);
-        assert!(root_path.path().join("faulted").is_dir());
+        #[cfg(feature = "test-support")]
+        {
+            let _fault = crate::test_support::install_test_fault("temp-persist-parent-after-first-create")
+                .expect("rooted parent fault should install");
+            let faulted =
+                crate::LocalRelativePath::new(Path::new("faulted/parent/target")).expect("relative target is valid");
+            let error = rooted(&root, &faulted, true).expect_err("injected rooted parent failure should be reported");
+            assert!(error.created);
+            assert!(root_path.path().join("faulted").is_dir());
+        }
     }
 }
