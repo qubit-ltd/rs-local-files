@@ -16,7 +16,20 @@ use qubit_local_files::LocalFileSystem;
 use qubit_local_files::options::LocalTempDirectoryOptions;
 use qubit_local_files::options::LocalTempFileOptions;
 use qubit_local_files::policy::LocalPrivacyRequirement;
-use tempfile::tempdir;
+use tempfile::TempDir;
+
+fn fixture_tempdir() -> std::io::Result<TempDir> {
+    let fixture = tempfile::tempdir()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::metadata(fixture.path())?;
+        let mut permissions = metadata.permissions();
+        permissions.set_mode(permissions.mode() & !0o7000);
+        fs::set_permissions(fixture.path(), permissions)?;
+    }
+    Ok(fixture)
+}
 
 fn rooted_host_path(root: &Path, virtual_path: &Path) -> PathBuf {
     root.join(
@@ -28,7 +41,7 @@ fn rooted_host_path(root: &Path, virtual_path: &Path) -> PathBuf {
 
 #[test]
 fn test_creation_parent_tracks_host_and_rooted_creation_coordinates() {
-    let host_parent = tempdir().expect("Host parent should be created");
+    let host_parent = fixture_tempdir().expect("Host parent should be created");
     let host_parent_path = fs::canonicalize(host_parent.path()).expect("Host parent should resolve");
     let host = LocalFileSystem::host().expect("Host filesystem should open");
     let mut host_file = host
@@ -52,7 +65,7 @@ fn test_creation_parent_tracks_host_and_rooted_creation_coordinates() {
         .expect("Host temporary directory should clean up");
     assert_eq!(host_directory.creation_parent(), host_directory_parent);
 
-    let rooted_host = tempdir().expect("Rooted host directory should be created");
+    let rooted_host = fixture_tempdir().expect("Rooted host directory should be created");
     fs::create_dir(rooted_host.path().join("parent")).expect("Rooted explicit parent should be created");
     fs::create_dir(rooted_host.path().join("parent/child")).expect("Rooted virtual-PWD child should be created");
     let mut rooted = LocalFileSystem::rooted(rooted_host.path()).expect("Rooted filesystem should open");
@@ -122,7 +135,7 @@ fn test_creation_parent_tracks_host_and_rooted_creation_coordinates() {
 
 #[test]
 fn test_creation_parent_is_a_snapshot_after_close_and_keep() {
-    let host_parent = tempdir().expect("Host parent should be created");
+    let host_parent = fixture_tempdir().expect("Host parent should be created");
     let mut temporary = LocalFileSystem::host()
         .expect("Host filesystem should open")
         .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(host_parent.path()))
@@ -138,7 +151,7 @@ fn test_creation_parent_is_a_snapshot_after_close_and_keep() {
 #[test]
 #[cfg(unix)]
 fn test_creation_parent_uses_the_active_namespace_for_alias_parents() {
-    let directory = tempdir().expect("temporary root should be created");
+    let directory = fixture_tempdir().expect("temporary root should be created");
     fs::create_dir(directory.path().join("real")).expect("real parent should be created");
     symlink("real", directory.path().join("alias")).expect("parent alias should be created");
 
@@ -165,7 +178,7 @@ fn test_creation_parent_uses_the_active_namespace_for_alias_parents() {
 #[test]
 #[cfg(any(unix, windows))]
 fn test_creation_parent_tracks_required_privacy_resources() {
-    let host_parent = tempdir().expect("Host parent should be created");
+    let host_parent = fixture_tempdir().expect("Host parent should be created");
     let host_parent_path = fs::canonicalize(host_parent.path()).expect("Host parent should resolve");
     let host = LocalFileSystem::host().expect("Host filesystem should open");
     let mut host_file = host
@@ -190,7 +203,7 @@ fn test_creation_parent_tracks_required_privacy_resources() {
         .cleanup()
         .expect("Host Required directory should clean up");
 
-    let rooted_host = tempdir().expect("Rooted host directory should be created");
+    let rooted_host = fixture_tempdir().expect("Rooted host directory should be created");
     let rooted = LocalFileSystem::rooted(rooted_host.path()).expect("Rooted filesystem should open");
     let mut rooted_file = rooted
         .create_temp_file_with_options(&LocalTempFileOptions::new().with_privacy(LocalPrivacyRequirement::Required))
