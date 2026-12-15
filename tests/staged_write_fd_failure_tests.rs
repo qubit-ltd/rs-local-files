@@ -10,6 +10,7 @@
 
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -109,6 +110,10 @@ fn test_partial_private_write_fd_failure_child() {
         return;
     };
     let scratch = tempfile::tempdir().expect("scratch");
+    let metadata = fs::metadata(scratch.path()).expect("scratch metadata");
+    let mut permissions = metadata.permissions();
+    permissions.set_mode(permissions.mode() & !0o7000);
+    fs::set_permissions(scratch.path(), permissions).expect("scratch mode should be normalized");
     fs::write(scratch.path().join("sentinel"), b"untouched").expect("sentinel");
     let parent = LocalFileSystem::host()
         .expect("host")
