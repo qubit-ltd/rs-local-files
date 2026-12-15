@@ -45,28 +45,6 @@ fn apple_publish_requires_temporary_write(
         })
 }
 
-#[cfg(all(test, unix))]
-mod apple_publish_tests {
-    use super::apple_publish_requires_temporary_write;
-    use crate::policy::LocalOwnerAccessPolicy;
-    use crate::policy::LocalTreeFinalAccess;
-
-    #[test]
-    fn test_temporary_write_seam_covers_read_only_access_and_owner_policy() {
-        assert!(apple_publish_requires_temporary_write(
-            LocalTreeFinalAccess::ReadOnlyCurrentUser,
-            None,
-        ));
-        assert!(apple_publish_requires_temporary_write(
-            LocalTreeFinalAccess::Preserve,
-            Some(&LocalOwnerAccessPolicy::new().with_unix_modes(0o500, 0o400)),
-        ));
-        assert!(!apple_publish_requires_temporary_write(
-            LocalTreeFinalAccess::CurrentUserOnly,
-            Some(&LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600)),
-        ));
-    }
-}
 use crate::directory::LocalDirectoryHandle;
 use crate::options::LocalListOptions;
 
@@ -475,5 +453,34 @@ impl LocalStagedDirectory {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod apple_publish_tests {
+    use super::apple_publish_requires_temporary_write;
+    use crate::policy::LocalOwnerAccessPolicy;
+    use crate::policy::LocalTreeFinalAccess;
+
+    #[test]
+    fn test_temporary_write_seam_covers_read_only_access_and_owner_policy() {
+        assert!(apple_publish_requires_temporary_write(
+            LocalTreeFinalAccess::ReadOnlyCurrentUser,
+            None,
+        ));
+        assert!(!apple_publish_requires_temporary_write(
+            LocalTreeFinalAccess::CurrentUserOnly,
+            Some(&LocalOwnerAccessPolicy::new()),
+        ));
+        #[cfg(unix)]
+        assert!(apple_publish_requires_temporary_write(
+            LocalTreeFinalAccess::Preserve,
+            Some(&LocalOwnerAccessPolicy::new().with_unix_modes(0o500, 0o400)),
+        ));
+        #[cfg(unix)]
+        assert!(!apple_publish_requires_temporary_write(
+            LocalTreeFinalAccess::CurrentUserOnly,
+            Some(&LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600)),
+        ));
     }
 }

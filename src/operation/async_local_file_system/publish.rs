@@ -1261,10 +1261,11 @@ mod relative_host_publish_tests {
             },
         )
         .unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
         let filesystem = AsyncLocalFileSystem::new(
             crate::LocalFileSystem::host().unwrap(),
             executor,
-            Some(directory.path().to_path_buf()),
+            Some(root),
         )
         .with_symlink_policy(crate::policy::LocalSymlinkPolicy::Reject)
         .unwrap();
@@ -1365,10 +1366,11 @@ mod relative_host_publish_tests {
             },
         )
         .unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
         let filesystem = AsyncLocalFileSystem::new(
             crate::LocalFileSystem::host().unwrap(),
             executor,
-            Some(directory.path().to_path_buf()),
+            Some(root),
         )
         .with_symlink_policy(crate::policy::LocalSymlinkPolicy::Reject)
         .unwrap();

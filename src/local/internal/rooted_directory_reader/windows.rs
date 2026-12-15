@@ -136,13 +136,15 @@ impl RootedDirectoryReader {
     /// Does not mutate iterator state. Rejects truncated headers/names, odd
     /// UTF-16 byte lengths, and invalid or overflowing next-record offsets.
     fn current_name(&self) -> Result<(OsString, usize)> {
-        let bytes = self
-            .buffer
-            .iter()
-            .flat_map(|word| word.to_ne_bytes())
-            .take(self.used)
-            .collect::<Vec<_>>();
-        let (name, next) = super::parse_directory_entry_utf16(&bytes, self.offset)?;
+        let (name, next) = super::parse_directory_entry_utf16(self.initialized_bytes(), self.offset)?;
         Ok((OsString::from_wide(&name), next))
+    }
+
+    /// Borrows the initialized bytes in the aligned native record buffer.
+    fn initialized_bytes(&self) -> &[u8] {
+        debug_assert!(self.used <= self.buffer.len() * std::mem::size_of::<u64>());
+        // SAFETY: `buffer` is initialized `u64` storage and `used` is bounded
+        // by its byte capacity. Its alignment is sufficient for byte access.
+        unsafe { std::slice::from_raw_parts(self.buffer.as_ptr().cast::<u8>(), self.used) }
     }
 }

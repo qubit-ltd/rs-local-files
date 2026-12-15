@@ -936,9 +936,11 @@ fn test_host_recursive_copy_preserves_context_when_raced_destination_disappears(
     let source = directory.path().join("source");
     let target = directory.path().join("target");
     fs::write(&source, b"source").expect("source file should be created");
-    let _fault = install_test_fault("copy-file-target-becomes-directory").expect("race selector installs");
+    fs::write(&target, b"old").expect("initial destination should be created");
+    let _fault = install_test_fault("copy-file-target-disappears-after-inspection")
+        .expect("race selector installs");
 
-    let failure = LocalFileSystem::host()
+    let _outcome = LocalFileSystem::host()
         .unwrap()
         .copy_with_options(
             &source,
@@ -948,13 +950,13 @@ fn test_host_recursive_copy_preserves_context_when_raced_destination_disappears(
                 .with_type_conflict(LocalCopyTypeConflictPolicy::Replace)
                 .with_atomicity(LocalAtomicityRequirement::Required),
         )
-        .expect_err("the race injector must preserve the remove-file failure");
+        .expect("production replacement should handle a destination removed after inspection");
 
-    assert_eq!(LocalFileErrorKind::NotFound, failure.error().kind());
-    assert_eq!(std::io::ErrorKind::NotFound, failure.error().io_error_kind());
-    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(1, _outcome.stats().files());
+    assert_eq!(1, _outcome.stats().overwritten());
+    assert_eq!(b"source", fs::read(&target).expect("source should be published").as_slice());
     assert!(source.exists());
-    assert!(!target.exists());
+    assert!(target.is_file());
 }
 
 #[cfg(feature = "test-support")]

@@ -104,6 +104,11 @@ pub(crate) fn copy_file_with_options(
         dst,
         stats,
     )?;
+    #[cfg(feature = "test-support")]
+    if destination_metadata.is_some() && crate::local::take_test_support("copy-file-target-disappears-after-inspection") {
+        std::fs::remove_file(dst)
+            .map_err(|source| copy_dir_error(LocalCopyDirStage::PrepareDestination, src, dst, stats, source))?;
+    }
     if let Some(destination_metadata) = destination_metadata.as_ref()
         && !is_real_directory(destination_metadata)
     {
