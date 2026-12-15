@@ -34,6 +34,9 @@
 除非特别写明 Host physical/diagnostic path，本文中的“绝对路径”“根”“路径输出”均指 owning
 `LocalFileSystem` 的 namespace，而不是 Rooted 背后的 Host 路径。
 
+Qubit 依赖中，`qubit-atomic` 当前使用本地路径 `../rs-atomic`；已发布的
+`qubit-operation`、`qubit-io`、`qubit-budget`、`qubit-redact` 等依赖来自 crates.io。
+
 ## 1. 定位
 
 `qubit-local-files` 是一个同步、原生、面向应用的本地文件系统能力层。它直接使用
@@ -2562,4 +2565,4 @@ Snapshot builder 从 `LocalReadOptions::new()` 开始，不继承 filesystem def
 
 RLF2-Q02 已证实并修复：通过保留父目录执行 no-follow identity 验证。Windows 暂存清理及所选 sealed cleanup 测试已有 Windows Server 2025 NTFS 历史原生结果，revision 为 [`251e103bd9c60bf749e60453e688cf9ac4bde6f2`](https://github.com/qubit-ltd/rs-local-files/commit/251e103bd9c60bf749e60453e688cf9ac4bde6f2)：两种 feature 配置下暂存各 3 项通过；sealed cleanup 在默认配置下 7/7、在 `--all-features` 配置下 11/11。该结果没有证明实施基线 `c5639417080648da263216f698893c3a6c3c7f2d` 的原生覆盖，详见 [Windows 暂存与清理证据](review-rlf4-windows-staging-cleanup-evidence.md)。RLF2-Q03/RLF3-Q01 遵循当前 Windows 枚举 fail-closed 合同：无法重新打开独立目录句柄时，枚举返回 `Unsupported`。独立历史记录称源码版本 `daa0e0282a575885c904182cc1c456ba2e28329f` 的原生 Windows 精确测试在两种 feature 配置下各执行 1 项并通过；日志未记录卷类型或相关账户权限，也未取得当前版本原生日志，因此不能外推。详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。既有 FreeBSD 暂不支持及 Windows Rooted Content 不支持状态保持不变。
 
-RLF3-001 将同一个复制开始时间贯穿固定句柄路径验证与复制后端；源、目标解析使用复制 deadline 与 binding deadline 中较紧的期限。RLF3-002 曾将 `qubit-operation` 固定到 `../rs-operation` 的指定 SHA。当前锁定的 Qubit 依赖使用 crates.io registry 来源。FreeBSD 14.3 job 安装 `python311`，通过 `RS_INFRA_PYTHON` 选择 `/usr/local/bin/python3.11`，确认 `tomllib` 可导入后，才准备清单声明的 path 依赖并执行 `cargo fetch --locked`。Python CI 核对当前 registry 来源，并在清单声明 path 依赖时要求先准备。历史同级 checkout pin 指引仅适用于注明的 revision。旧 conditional-write workflow 及其重复 pin 已在 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。RLF3-003 为指定的三个 options 类型补充可执行类型级示例。RLF3-Q01 延续 RLF2-Q03 的当前 fail-closed 合同；历史记录称指定源码版本的两种 feature 配置均有原生 Windows 测试通过，但当前版本尚无原生证据，且卷类型和相关账户权限未知，详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。
+RLF3-001 将同一个复制开始时间贯穿固定句柄路径验证与复制后端；源、目标解析使用复制 deadline 与 binding deadline 中较紧的期限。RLF3-002 曾将 `qubit-operation` 固定到 `../rs-operation` 的指定 SHA。当前 `qubit-atomic` 使用本地路径 `../rs-atomic`；已发布的 `qubit-operation`、`qubit-io`、`qubit-budget`、`qubit-redact` 等依赖来自 crates.io。FreeBSD 14.3 job 安装 `python311`，通过 `RS_INFRA_PYTHON` 选择 `/usr/local/bin/python3.11`，确认 `tomllib` 可导入后，才准备清单声明的 path 依赖并执行 `cargo fetch --locked`。Python CI 核对当前 registry 来源，并在清单声明 path 依赖时要求先准备。历史同级 checkout pin 指引仅适用于注明的 revision。旧 conditional-write workflow 及其重复 pin 已在 `600c02062ec5b561f1520f8b9e711306c76f48c1` 删除，不应再更新或引用该失效入口。RLF3-003 为指定的三个 options 类型补充可执行类型级示例。RLF3-Q01 延续 RLF2-Q03 的当前 fail-closed 合同；历史记录称指定源码版本的两种 feature 配置均有原生 Windows 测试通过，但当前版本尚无原生证据，且卷类型和相关账户权限未知，详见 [Windows 枚举证据](review-rlf3-windows-evidence.md)。当前合同不要求历史六次 fallback 游标测试。

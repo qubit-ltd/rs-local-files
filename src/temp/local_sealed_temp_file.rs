@@ -174,8 +174,9 @@ impl LocalSealedTempFile {
 
     /// Removes the sealed file and its sandbox.
     ///
-    /// On success, the retained observation handle is closed; subsequent calls
-    /// to [`Self::observation`] return an error.
+    /// The retained observation handle is closed upon entering cleanup, even
+    /// when identity inspection or removal later fails. Subsequent calls to
+    /// [`Self::observation`] return an error.
     ///
     /// # Returns
     ///

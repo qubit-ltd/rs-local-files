@@ -13,7 +13,7 @@ use std::path::PathBuf;
 pub enum LocalTempLifecycleCommand {
     /// Atomically keep the temporary resource at a generated destination.
     Keep,
-    /// Atomically persist at the requested path.
+    /// Atomically persist at the requested namespace-absolute path.
     Persist {
         /// Target interpreted using the temporary resource's captured
         /// authority.

@@ -90,6 +90,11 @@ impl LocalFileNames {
 
     /// Reconfigures the maximum encoded size of one component.
     ///
+    /// Portable mode measures UTF-8 bytes. Native mode measures Unix bytes on
+    /// Unix and UTF-16 bytes on Windows. Therefore, on Windows this limit is
+    /// twice the corresponding `LocalFileSystemLimits` value measured in
+    /// `Utf16CodeUnits`.
+    ///
     /// # Parameters
     ///
     /// - `maximum`: Positive maximum number of encoded bytes.
@@ -224,6 +229,22 @@ fn encode_hex(bytes: &[u8]) -> String {
         encoded.push(char::from(HEX[usize::from(byte & 0x0F)]));
     }
     encoded
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    use super::native_component_bytes;
+
+    #[test]
+    fn test_native_component_limit_uses_twice_utf16_code_units() {
+        let name = OsStr::new("😀");
+        let code_units = name.encode_wide().count();
+        assert_eq!(code_units, 2);
+        assert_eq!(native_component_bytes(name).unwrap(), code_units * 2);
+    }
 }
 
 /// Validates a conservative portable UTF-8 filename component.

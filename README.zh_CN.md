@@ -274,7 +274,6 @@ lock、build、test 和文档检查；普通源码选择器不包含 package val
 `.infra/bin/ci-source-extra.sh` 运行托管附加检查，并执行各平台专属步骤，这些不属于上述本地入口。
 package validation 仍由独立的 [`release-package.yml` workflow](.github/workflows/release-package.yml)
 负责，触发方式为 `workflow_dispatch`。历史 workflow 行为仅适用于对应 revision，详见设计文档。
-FreeBSD 暂不支持：当前原生检查只覆盖编译和少量兼容性合同，不运行完整行为测试套件。
 Linux 上的 CI 会交叉编译 Android `armv7-linux-androideabi`，不运行 Android 代码。只有具备原生 Android shell
 和可写临时目录时，才会运行独立且范围有限的 Android 原生测试套件。两类检查的配置见
 `.infra/platform/platform.toml` 和 `.github/workflows/ci.yml`。Windows 暂存清理和 sealed cleanup 在历史 revision
@@ -304,7 +303,7 @@ Linux 上的 CI 会交叉编译 Android `armv7-linux-androideabi`，不运行 An
 
 ## 延伸阅读
 
-- [User guide](doc/user_guide.md)
+- [User guide](doc/user_guide.zh_CN.md)
 - [FreeBSD 兼容性说明](doc/freebsd-compatibility.zh_CN.md)
 - [同步并发布完整暂存目录树](doc/user_guide.zh_CN.md#完整树同步后再耐久发布)
 - [观测要求与累计计数](doc/user_guide.zh_CN.md#观测要求与累计计数)

@@ -28,6 +28,9 @@ tempfile = "3.27"
 
 `tempfile` is used only by the guide's exercise fixtures to create temporary directories.
 
+The Qubit dependencies shown here are published crates from crates.io, except
+`qubit-atomic`, which currently uses the local path dependency `../rs-atomic`.
+
 Applications using the asynchronous facade enable its feature and provide an
 operation manager:
 
@@ -54,6 +57,13 @@ reader, writer, or walker. Retrieve that outcome first, use and explicitly
 close the returned resource, then wait for settlement. Waiting for settlement
 while retaining a resource returned by that same operation can wait forever,
 because the scope still owns the resource until its last user releases it.
+
+The `stage_bytes` and `stage_stream` handoff helpers use
+`filesystem.default_temp_file_options()` for their temporary file. They retain
+its parent, `create_parent`, prefix, suffix, and `max_attempts`, while applying
+stage privacy to the resulting options. For Host filesystems, submission also
+captures the caller thread's Host CWD before dispatching work to background
+workers; relative paths are bound to that snapshot.
 
 ```rust,no_run
 # #[cfg(feature = "async")]
@@ -653,7 +663,7 @@ The native vectored paths remain available as inherent `read_vectored` and
 
 `LocalFileSystem` is a stateful filesystem object. `host()` selects the
 process-visible namespace without reading the current directory. An absolute
-Host absolute paths never require a PWD lookup. Synchronous Host relative paths
+Host absolute paths never require a PWD lookup. Host relative paths
 capture one process-PWD snapshot when each operation begins.
 `rooted(root)` opens one directory authority, gives it the virtual root `/`,
 and starts with PWD `/`. Both forms accept namespace-absolute paths and paths
@@ -1257,7 +1267,8 @@ native Android shell and writable `TMPDIR`, the configured limited suite runs
 structured-error tests and `error_tests` plus `io_reader_contract_tests`; this
 does not establish general Android runtime or protocol support. The FreeBSD job runs compilation and selected compatibility checks within the
 documented platform boundary; those checks do not establish general FreeBSD
-support. Current locked dependencies use crates.io registry sources. On FreeBSD 14.3,
+support. Published Qubit dependencies use crates.io registry sources;
+`qubit-atomic` currently uses the local path dependency `../rs-atomic`. On FreeBSD 14.3,
 the job installs `python311`, sets `RS_INFRA_PYTHON=/usr/local/bin/python3.11`,
 checks that `tomllib` imports, and then invokes shared path-dependency preparation
 before `cargo fetch --locked`. The preparation step resolves only path dependencies
@@ -2672,8 +2683,9 @@ the failed native APIs and tests. Linux CI cross-checks Android's
 `armv7-linux-androideabi` target. With a native Android shell and writable
 `TMPDIR`, its limited suite runs structured-error tests and `error_tests` plus
 `io_reader_contract_tests`; these checks do not establish general Android
-runtime or protocol support. The current `Cargo.lock` records the Qubit dependency
-crates from crates.io.
+runtime or protocol support. The current `Cargo.lock` records published Qubit
+dependency crates from crates.io; `qubit-atomic` is currently sourced from the
+local path dependency `../rs-atomic`.
 FreeBSD 14.3 installs `python311` and explicitly selects
 `RS_INFRA_PYTHON=/usr/local/bin/python3.11`; after verifying `tomllib`, the job
 prepares any manifest-declared path dependencies before `cargo fetch --locked`.
@@ -2735,7 +2747,7 @@ runs managed extra checks from `.infra/bin/ci-source-extra.sh` and platform
 specific steps outside this entry. At historical revision
 [`2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca`](https://github.com/qubit-ltd/rs-local-files/commit/2b4e68f28267bddb1e1015b9f2d3d99f2e2e65ca), the `conditional-write.yml` workflow checked out `rs-json` and `rs-redact` only on `windows-latest` for its Windows rollback recovery contract check; that test command ran only `rs-local-files`. Other workflow steps separately prepared cross-repository sources, and the checkout used floating `ref: main`. Cross-repository source integration checks were removed
 at [`600c02062ec5b561f1520f8b9e711306c76f48c1`](https://github.com/qubit-ltd/rs-local-files/commit/600c02062ec5b561f1520f8b9e711306c76f48c1). At
-[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1), verify-only checks were routed through lock, build, test, and documentation suites. The current ordinary source entry remains `./.infra/project-ci-check.local.sh` and excludes package validation; workflow-managed extra checks run separately from `.infra/bin/ci-source-extra.sh`. Package validation runs only from the [`release-package.yml` workflow](../.github/workflows/release-package.yml), triggered by `workflow_dispatch`. Historical facts apply only to their named revisions; current behavior is defined by the linked workflow and scripts.
+[`5ecc8069d52e134c2de652d43a6851242fe283d1`](https://github.com/qubit-ltd/rs-local-files/commit/5ecc8069d52e134c2de652d43a6851242fe283d1), verify-only checks were routed through lock, build, test, and documentation suites. Historical facts above apply only to their named revisions; current behavior is defined by the linked workflow and scripts.
 
 Registry dependencies are resolved with versions and checksums in `Cargo.lock`.
 This crate's CI validates this crate's own package and does not run downstream

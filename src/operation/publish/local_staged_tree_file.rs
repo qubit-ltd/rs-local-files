@@ -11,10 +11,9 @@ use std::path::PathBuf;
 /// One owned file prepared for a staged-tree publication.
 #[derive(Debug)]
 pub struct LocalStagedTreeFile {
-    /// Normalized relative path beneath the staging directory.
-    /// Normalized relative destination within the staged directory.
+    /// Normalized relative path for a single-level direct child of the
+    /// staging directory.
     pub path: PathBuf,
-    /// Owned bytes written to this path.
     /// Complete contents written to the relative destination.
     pub bytes: Vec<u8>,
 }
