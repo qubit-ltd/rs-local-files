@@ -5,6 +5,8 @@
 //
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
+#![cfg(any(target_os = "macos", target_os = "ios"))]
+
 use std::ffi::OsStr;
 
 use crate::LocalFileErrorKind;

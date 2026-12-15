@@ -84,21 +84,21 @@ impl LocalFileSystem {
     ) -> LocalResult<LocalDirectoryWalker> {
         validate_list_options(self.scope(), self.symlink_policy, options, Some(path))
             .map_err(|error| with_current_directory(error, self.current_directory.virtual_path()))?;
+        let resolver = self.resolver_for(path, LocalFileOperation::List)?;
+        let resolved = resolve_operation_path(&resolver, path, LocalFileOperation::List)?;
         if let Some(deadline) = options.deadline()
             && started_at.elapsed() >= deadline
         {
             return Err(with_current_directory(
                 LocalFileError::from_io(
                     LocalFileOperation::List,
-                    Some(path.to_path_buf()),
+                    Some(resolved.namespace_absolute().to_path_buf()),
                     None,
                     std::io::Error::new(std::io::ErrorKind::TimedOut, "local operation deadline exceeded"),
                 ),
-                self.current_directory.virtual_path(),
+                resolver.current_directory(),
             ));
         }
-        let resolver = self.resolver_for(path, LocalFileOperation::List)?;
-        let resolved = resolve_operation_path(&resolver, path, LocalFileOperation::List)?;
         match &self.core.namespace {
             LocalNamespace::Host => HostLocalFileSystem::list_with_policy(
                 resolved.authority_relative(),

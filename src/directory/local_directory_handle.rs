@@ -170,6 +170,13 @@ impl LocalDirectoryHandle {
                     .with_path(relative.to_path_buf()),
             );
         }
+        let policy = options.symlink_policy().unwrap_or(self.filesystem.symlink_policy());
+        if policy == LocalSymlinkPolicy::FollowAcrossScope {
+            return Err(
+                LocalFileError::new(LocalFileErrorKind::InvalidOptions, LocalFileOperation::OpenRoot)
+                    .with_path(relative.to_path_buf()),
+            );
+        }
         let raw_relative = relative;
         let started_at = Instant::now();
         let deadline = path_binding_deadline(
@@ -205,7 +212,6 @@ impl LocalDirectoryHandle {
             parent_root.path().to_path_buf(),
             resolution,
         );
-        let policy = options.symlink_policy().unwrap_or(self.filesystem.symlink_policy());
         let mut path_budget = options
             .path_binding()
             .map(|limits| PathBindingBudget::new(limits.max_path_bytes()));
@@ -225,12 +231,6 @@ impl LocalDirectoryHandle {
             if let Component::Normal(name) = component {
                 component_policy.validate_component(name)?;
             }
-        }
-        if options.symlink_policy() == Some(LocalSymlinkPolicy::FollowAcrossScope) {
-            return Err(LocalFileError::new(
-                LocalFileErrorKind::InvalidOptions,
-                LocalFileOperation::OpenRoot,
-            ));
         }
         let (root, child_observations, child_anchors) = retain_directory_chain(
             &working_root,
@@ -662,11 +662,18 @@ impl LocalDirectoryHandle {
             || limits
                 .max_open_directories()
                 .is_some_and(|limit| observations.len() > limit)
-            || limits.deadline().is_some_and(|limit| limit.is_zero())
         {
             return Err(LocalFileError::new(
                 LocalFileErrorKind::ResourceLimit,
                 LocalFileOperation::Metadata,
+            ));
+        }
+        if limits.deadline().is_some_and(|limit| started_at.elapsed() >= limit) {
+            return Err(LocalFileError::from_io(
+                LocalFileOperation::Metadata,
+                Some(self.diagnostic_path.clone()),
+                None,
+                std::io::Error::new(std::io::ErrorKind::TimedOut, "ancestor observation deadline exceeded"),
             ));
         }
         let mut result = Vec::new();

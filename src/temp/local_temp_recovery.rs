@@ -106,7 +106,6 @@ impl std::fmt::Debug for RetainedHandleQuota {
 ///     }
 /// }
 /// ```
-#[derive(Debug)]
 pub struct LocalTempRecovery {
     /// Diagnostic path associated with the retained resource.
     path: PathBuf,
@@ -118,6 +117,28 @@ pub struct LocalTempRecovery {
     /// Executor quota retained with this independently transferable owner.
     #[cfg(feature = "async")]
     handle_quota: Option<RetainedHandleQuota>,
+}
+
+/// Formats recovery state without exposing the diagnostic path.
+impl std::fmt::Debug for LocalTempRecovery {
+    /// Writes a redacted representation of this recovery owner.
+    ///
+    /// # Parameters
+    /// - `formatter`: Formatter receiving the debug representation.
+    ///
+    /// # Returns
+    /// The result of writing the representation.
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LocalTempRecovery")
+            .field(
+                "path",
+                &format_args!("{}", crate::local_file_system::redacted_path(&self.path)),
+            )
+            .field("has_identity", &self.identity.is_some())
+            .field("has_resource", &self.resource.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl LocalTempRecovery {
@@ -678,8 +699,7 @@ mod tests {
         assert_eq!(recovery.retain_handle_quota(retained_quota), 2);
         assert_eq!(used.load(), 2);
         let debug = format!("{recovery:?}");
-        assert!(debug.contains("RetainedHandleQuota"));
-        assert!(!debug.contains("QuotaToken"), "quota debug output must stay redacted");
+        assert!(!debug.contains(path.to_str().expect("utf8 test path")));
 
         let mut returned = recovery.into_file().expect("extract the live file owner");
         assert_eq!(used.load(), 2, "extracted owner must retain its quota");

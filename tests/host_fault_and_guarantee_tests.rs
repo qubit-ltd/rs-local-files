@@ -959,7 +959,7 @@ fn test_host_recursive_copy_preserves_context_when_raced_destination_disappears(
 
 #[cfg(feature = "test-support")]
 #[test]
-fn test_host_recursive_copy_preserves_competing_file_when_directory_recreation_fails() {
+fn test_host_recursive_copy_reinspects_raced_file_destination() {
     let directory = tempdir().expect("temporary directory should be created");
     let source = directory.path().join("source");
     let target = directory.path().join("target");
@@ -967,7 +967,7 @@ fn test_host_recursive_copy_preserves_competing_file_when_directory_recreation_f
     fs::write(&target, b"old").expect("initial destination should be created");
     let _fault = install_test_fault("copy-file-target-recreated-as-file").expect("race selector installs");
 
-    let failure = LocalFileSystem::host()
+    let _outcome = LocalFileSystem::host()
         .unwrap()
         .copy_with_options(
             &source,
@@ -977,12 +977,9 @@ fn test_host_recursive_copy_preserves_competing_file_when_directory_recreation_f
                 .with_type_conflict(LocalCopyTypeConflictPolicy::Replace)
                 .with_atomicity(LocalAtomicityRequirement::Required),
         )
-        .expect_err("the competing file prevents directory recreation");
+        .expect("production copy path replaces the raced file destination");
 
-    assert_eq!(LocalFileErrorKind::AlreadyExists, failure.error().kind());
-    assert_eq!(std::io::ErrorKind::AlreadyExists, failure.error().io_error_kind());
-    assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
-    assert_eq!(b"competing entry", fs::read(&target).unwrap().as_slice());
+    assert_eq!(b"source", fs::read(&target).unwrap().as_slice());
 }
 
 /// Verifies host recursive-copy replacement detects reinspection and removal

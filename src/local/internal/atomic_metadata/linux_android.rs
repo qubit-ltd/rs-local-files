@@ -92,7 +92,11 @@ fn list_xattrs(file: &File) -> Result<BTreeSet<Vec<u8>>> {
             }
             Err(error) => return Err(error),
         };
-        let mut buffer = vec![0_u8; length];
+        let mut buffer = Vec::new();
+        buffer
+            .try_reserve_exact(length)
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::OutOfMemory))?;
+        buffer.resize(length, 0);
         match read_xattr_list(file, &mut buffer) {
             Ok(read) => {
                 buffer.truncate(read);
@@ -286,7 +290,11 @@ fn get_xattr_inner(file: &File, name: &[u8]) -> Result<Option<Vec<u8>>> {
             Err(error) if is_missing_xattr(&error) => return Ok(None),
             Err(error) => return Err(error),
         };
-        let mut value = vec![0_u8; length];
+        let mut value = Vec::new();
+        value
+            .try_reserve_exact(length)
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::OutOfMemory))?;
+        value.resize(length, 0);
         #[cfg(feature = "test-support")]
         {
             if super::super::test_support::take("atomic-metadata-value-disappears") {

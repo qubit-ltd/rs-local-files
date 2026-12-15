@@ -84,6 +84,20 @@ impl LocalDirectoryHandle {
         kind: LocalConditionalKind,
         options: &LocalWriteOptions,
     ) -> LocalCapabilitySupport {
+        #[cfg(feature = "digest")]
+        if validate_conditional_open(
+            self.filesystem().scope(),
+            self.filesystem().capabilities(),
+            self.filesystem().symlink_policy(),
+            kind,
+            options,
+        )
+        .is_err()
+        {
+            return LocalCapabilitySupport::Unsupported;
+        }
+        #[cfg(not(feature = "digest"))]
+        let _ = (kind, options);
         if options.mode() == crate::LocalWriteMode::Append {
             return LocalCapabilitySupport::Unsupported;
         }

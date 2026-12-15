@@ -15,6 +15,58 @@ use super::validate_owner_policy;
 use crate::LocalFileError;
 use crate::LocalFileErrorKind;
 use crate::LocalFileOperation;
+
+/// Reports whether publication needs temporary stage write access.
+///
+/// # Parameters
+/// - `access`: Requested final access policy.
+/// - `owner_access_policy`: Optional exact owner access policy.
+///
+/// # Returns
+/// `true` when the publication workaround is required.
+#[cfg(any(test, target_os = "macos", target_os = "ios"))]
+fn apple_publish_requires_temporary_write(
+    access: crate::policy::LocalTreeFinalAccess,
+    owner_access_policy: Option<&crate::policy::LocalOwnerAccessPolicy>,
+) -> bool {
+    access == crate::policy::LocalTreeFinalAccess::ReadOnlyCurrentUser
+        || owner_access_policy.is_some_and(|policy| {
+            #[cfg(unix)]
+            {
+                policy
+                    .unix_modes()
+                    .is_some_and(|(directory_mode, file_mode)| directory_mode & 0o200 == 0 || file_mode & 0o200 == 0)
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = policy;
+                false
+            }
+        })
+}
+
+#[cfg(all(test, unix))]
+mod apple_publish_tests {
+    use super::apple_publish_requires_temporary_write;
+    use crate::policy::LocalOwnerAccessPolicy;
+    use crate::policy::LocalTreeFinalAccess;
+
+    #[test]
+    fn test_temporary_write_seam_covers_read_only_access_and_owner_policy() {
+        assert!(apple_publish_requires_temporary_write(
+            LocalTreeFinalAccess::ReadOnlyCurrentUser,
+            None,
+        ));
+        assert!(apple_publish_requires_temporary_write(
+            LocalTreeFinalAccess::Preserve,
+            Some(&LocalOwnerAccessPolicy::new().with_unix_modes(0o500, 0o400)),
+        ));
+        assert!(!apple_publish_requires_temporary_write(
+            LocalTreeFinalAccess::CurrentUserOnly,
+            Some(&LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600)),
+        ));
+    }
+}
 use crate::directory::LocalDirectoryHandle;
 use crate::options::LocalListOptions;
 
@@ -289,8 +341,8 @@ impl LocalStagedDirectory {
                 access_state,
             ));
         }
-        #[cfg(any(target_os = "macos", target_os = "ios", all(test, unix)))]
-        let writable_root = if options.access() == crate::policy::LocalTreeFinalAccess::ReadOnlyCurrentUser {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let writable_root = if apple_publish_requires_temporary_write(options.access(), options.owner_access_policy()) {
             let root = match self.directory().root_authority().and_then(|root| {
                 root.try_clone_authority().map_err(|source| {
                     LocalFileError::from_io(
@@ -334,12 +386,12 @@ impl LocalStagedDirectory {
         let rename_result = parent
             .filesystem()
             .rename_with_options(&source, &target, &rename_options);
-        #[cfg(any(target_os = "macos", target_os = "ios", all(test, unix)))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let access_path = match &rename_result {
             Err(failure) if failure.state() == crate::outcome::LocalRenameFailureState::Unchanged => &source,
             _ => &target,
         };
-        #[cfg(any(target_os = "macos", target_os = "ios", all(test, unix)))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let restore_error = writable_root.and_then(|root| {
             crate::temp::internal::privacy_unix::apply_current_user_access(&root, true, true)
                 .err()
@@ -352,7 +404,7 @@ impl LocalStagedDirectory {
                     )
                 })
         });
-        #[cfg(not(any(target_os = "macos", target_os = "ios", all(test, unix))))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let restore_error: Option<LocalFileError> = None;
         match rename_result {
             Ok(outcome) => {

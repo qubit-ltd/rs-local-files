@@ -9,6 +9,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::LocalResult;
@@ -79,6 +80,38 @@ fn assert_bind_path_timeout(error: &LocalFileError) {
         .and_then(|source| source.downcast_ref::<std::io::Error>())
         .expect("original io error should remain in the source chain");
     assert_eq!(source.to_string(), "injected payload timeout");
+}
+
+#[test]
+fn test_list_deadline_timeout_keeps_resolved_path_context() {
+    let scratch = tempdir().expect("fixture should exist");
+    let filesystem = LocalFileSystem::host().expect("Host filesystem");
+    for deadline in [Duration::ZERO, Duration::from_nanos(1)] {
+        let error = filesystem
+            .list_with_options(scratch.path(), &LocalListOptions::new().with_deadline(deadline))
+            .expect_err("expired deadline must time out before opening the path");
+        assert_eq!(std::io::ErrorKind::TimedOut, error.io_error_kind());
+        assert_eq!(Some(scratch.path()), error.path());
+    }
+}
+
+#[test]
+fn test_ancestor_observation_deadline_timeout_keeps_diagnostic_path() {
+    let scratch = tempdir().expect("fixture should exist");
+    let filesystem = LocalFileSystem::rooted(scratch.path()).expect("rooted filesystem");
+    let handle = filesystem
+        .open_directory_with_options(
+            Path::new("/"),
+            &LocalDirectoryOpenOptions::new().with_path_binding(LocalPathBindingOptions::new()),
+        )
+        .expect("bound root handle");
+    for deadline in [Duration::ZERO, Duration::from_nanos(1)] {
+        let error = handle
+            .ancestor_observations(&LocalListOptions::new().with_deadline(deadline))
+            .expect_err("expired deadline must time out");
+        assert_eq!(std::io::ErrorKind::TimedOut, error.io_error_kind());
+        assert_eq!(Some(scratch.path()), error.path());
+    }
 }
 
 #[test]

@@ -588,7 +588,7 @@ where
             .checkpoint(ConditionalPoint::CleanupSync)
             .and_then(|()| backend.sync_namespace())
     {
-        cleanup_errors.push(LocalFileError::from_io(LocalFileOperation::Commit, None, None, source));
+        cleanup_errors.push(LocalFileError::from_io(LocalFileOperation::Cleanup, None, None, source));
     }
     let outcome = LocalWriteOutcome::new(
         LocalWriterState::Committed,
