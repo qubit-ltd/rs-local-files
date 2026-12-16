@@ -46,9 +46,9 @@ digest = { version = "^0.11", optional = true, default-features = false }
 getrandom = "^0.4"
 qubit-atomic = { version = "0.19", path = "../rs-atomic" }
 
-qubit-operation = { version = "^0.3" }
-qubit-io = "^0.19"
-qubit-budget = "^0.10"
+qubit-operation = { version = "^0.4" }
+qubit-io = "^0.20"
+qubit-budget = "^0.11"
 qubit-redact = { version = "^0.11", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
