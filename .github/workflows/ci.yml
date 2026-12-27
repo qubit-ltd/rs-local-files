@@ -24,3 +24,28 @@ jobs:
       pages: write
       id-token: write
     uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
+    with:
+      verify-os: '["ubuntu-latest", "windows-latest", "macos-latest"]'
+      verify-short-windows-target: true
+      verify-extra-script: |
+        case "$RUNNER_OS" in
+          Windows)
+            export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"
+            export RS_LOCAL_FILES_EXPECT_CASE_VOLUME=case-insensitive
+            case_mode=case-insensitive
+            ;;
+          macOS)
+            case_mode='case-(sensitive|insensitive)'
+            ;;
+          *) exit 0 ;;
+        esac
+
+        bash .infra/bin/ci-source-extra.sh
+        output=$(cargo test --locked --all-features --test review_copy_overlap_tests \
+          test_rooted_copy_case_volume_matches_strict_expectation -- --exact --nocapture 2>&1) || {
+          printf '%s\n' "$output"
+          exit 1
+        }
+        printf '%s\n' "$output"
+        test "$(grep -Ec "COPY_CASE_COVERAGE mode=${case_mode} passed=1" <<<"$output")" -eq 1
+        test "$(grep -Ec "COPY_CASE_COVERAGE mode=${case_mode}-active-source passed=1" <<<"$output")" -eq 1
