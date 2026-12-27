@@ -317,6 +317,7 @@ impl AsyncLocalFileSystem {
                     |remaining| {
                         let mut native = lock_publication_state(&writer_resource.native);
                         Output::write(native.as_mut().expect("managed writer is available"), remaining)
+                            .map_err(crate::transfer::transfer_error_to_io)
                     },
                     || stop_report(scope).is_some(),
                     |written| {
@@ -379,7 +380,7 @@ impl AsyncLocalFileSystem {
                         crate::LocalFileOperation::Commit,
                         Some(destination.clone()),
                         None,
-                        source,
+                        crate::transfer::transfer_error_to_io(source),
                     );
                     return OperationOutcome::Failed(abort_managed_writer_after_error(
                         &writer_resource,
@@ -943,6 +944,7 @@ impl AsyncLocalFileSystem {
                             native.as_mut().expect("managed conditional writer is available"),
                             remaining,
                         )
+                        .map_err(crate::transfer::transfer_error_to_io)
                     },
                     || stop_report(scope).is_some(),
                     |written| offset += written,
@@ -982,7 +984,7 @@ impl AsyncLocalFileSystem {
                         crate::LocalFileOperation::Commit,
                         Some(destination.clone()),
                         None,
-                        source,
+                        crate::transfer::transfer_error_to_io(source),
                     );
                     return OperationOutcome::Failed(abort_managed_conditional_after_error(&writer_resource, error));
                 }
@@ -1565,7 +1567,7 @@ mod relative_host_publish_tests {
         let (access, executor) = create_temp_file_access(&manager, &requested_parent);
         let filesystem = AsyncLocalFileSystem::new(
             crate::LocalFileSystem::host().unwrap(),
-            executor,
+            executor.clone(),
             Some(directory.path().to_path_buf()),
         );
         let supports_required = crate::LocalFileSystem::host()
@@ -1595,7 +1597,7 @@ mod relative_host_publish_tests {
             install_test_fault_shared_for_path("temp-file-parent-sync", &resolved_target)
                 .expect("resolved persistence coordinate accepts fault")
         });
-        let (mut persist, _, facts) = filesystem
+        let (mut persist, returned_access, facts) = filesystem
             .submit_temp_lifecycle(
                 &manager,
                 Default::default(),
@@ -1652,6 +1654,15 @@ mod relative_host_publish_tests {
         if supports_required {
             assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
         }
+        drop(returned_access);
+        drop(persist);
+        drop(filesystem);
+        drop(executor);
+        let shutdown = manager
+            .request_shutdown(qubit_operation::ShutdownMode::Drain)
+            .wait()
+            .expect("manager cleanup should finish after the returned temp access is dropped");
+        assert_eq!(shutdown.snapshot.active_operations, 0);
     }
 
     #[cfg(feature = "test-support")]
@@ -1794,6 +1805,7 @@ mod relative_host_publish_tests {
             ));
             drop(unrelated_fault);
             drop(unrelated_returned_access);
+            block_on(unrelated_seal.wait_settlement());
             let temp_path = find_file(&resolved_parent).expect("created temp file path");
             let filesystem = AsyncLocalFileSystem::new(
                 crate::LocalFileSystem::host().unwrap(),

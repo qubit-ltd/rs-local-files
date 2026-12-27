@@ -145,25 +145,29 @@ impl AsyncInput for AsyncLocalFileReader {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<io::Result<usize>> {
+    ) -> Poll<qubit_io::TransferResult<usize>> {
         if count == 0 {
             return Poll::Ready(Ok(0));
         }
         let end = match index.checked_add(count) {
             Some(end) if end <= output.len() => end,
             _ => {
-                return Poll::Ready(Err(io::Error::new(
+                return Poll::Ready(Err(crate::transfer::io_exact_error_to_transfer(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "read range out of bounds",
-                )));
+                ))));
             }
         };
         let this = self.as_mut().get_mut();
         if this.resource.is_none() {
-            return Poll::Ready(Err(StreamState::closed_error()));
+            return Poll::Ready(Err(crate::transfer::io_exact_error_to_transfer(
+                StreamState::closed_error(),
+            )));
         }
         let resource = this.resource.as_deref().expect("resource retained until close");
-        this.state.poll_read(resource, cx, &mut output[index..end])
+        this.state
+            .poll_read(resource, cx, &mut output[index..end])
+            .map(|result| result.map_err(crate::transfer::io_exact_error_to_transfer))
     }
 }
 

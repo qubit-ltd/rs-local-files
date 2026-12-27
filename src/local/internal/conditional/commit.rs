@@ -113,7 +113,9 @@ where
     let mut durable = options.durability() != LocalDurabilityRequirement::NotRequired;
     let mut file_synced = false;
     let result = (|| {
-        qubit_io::Output::flush(&mut backend).map_err(|error| (stage, error))?;
+        qubit_io::Output::flush(&mut backend)
+            .map_err(crate::transfer::transfer_error_to_io)
+            .map_err(|error| (stage, error))?;
         stage = LocalConditionalWriteStage::VerifyCandidate;
         let candidate_digest = digest_entry::<D>(backend.candidate()).map_err(|error| (stage, error))?;
 
@@ -762,10 +764,15 @@ mod backend_phase_error_contract_tests {
 
     impl ByteOutput for ModelBackend {
         type Item = u8;
-        unsafe fn write_unchecked(&mut self, bytes: &[u8], index: usize, count: usize) -> io::Result<usize> {
+        unsafe fn write_unchecked(
+            &mut self,
+            bytes: &[u8],
+            index: usize,
+            count: usize,
+        ) -> qubit_io::TransferResult<usize> {
             ByteOutput::write(&mut self.inner, &bytes[index..index + count])
         }
-        fn flush(&mut self) -> io::Result<()> {
+        fn flush(&mut self) -> qubit_io::TransferResult<()> {
             ByteOutput::flush(&mut self.inner)
         }
     }

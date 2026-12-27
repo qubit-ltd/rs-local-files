@@ -1551,7 +1551,7 @@ impl LocalRootAtomicWriter {
         #[cfg(any(unix, windows))]
         {
             let slices = crate::vectored::byte_slices(buffers)?;
-            Output::write_vectored(self, &slices)
+            Output::write_vectored(self, &slices).map_err(crate::transfer::transfer_error_to_io)
         }
         #[cfg(not(any(unix, windows)))]
         {
@@ -1585,11 +1585,11 @@ impl LocalRootAtomicWriter {
         crate::tests::native_io_fault_tests::check(crate::tests::native_io_fault_tests::NativeIoPoint::FileWrite)?;
         #[cfg(unix)]
         {
-            Output::write(self.staged_file.file_mut(), buffer)
+            Output::write(self.staged_file.file_mut(), buffer).map_err(crate::transfer::transfer_error_to_io)
         }
         #[cfg(windows)]
         {
-            Output::write(self.staged_file.file_mut(), buffer)
+            Output::write(self.staged_file.file_mut(), buffer).map_err(crate::transfer::transfer_error_to_io)
         }
         #[cfg(not(any(unix, windows)))]
         {
@@ -1624,7 +1624,7 @@ impl Output for LocalRootAtomicWriter {
     /// # Errors
     ///
     /// Returns the underlying write failure or an unsupported-target error.
-    fn write_vectored(&mut self, buffers: &[&[u8]]) -> io::Result<usize> {
+    fn write_vectored(&mut self, buffers: &[&[u8]]) -> qubit_io::TransferResult<usize> {
         #[cfg(any(unix, windows))]
         {
             Output::write_vectored(self.staged_file.file_mut(), buffers)
@@ -1659,8 +1659,9 @@ impl Output for LocalRootAtomicWriter {
     /// # Safety
     ///
     /// `index + count` must not overflow and must be within `input`.
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
         self.write_once(&input[index..index + count])
+            .map_err(crate::transfer::io_error_to_transfer)
     }
 
     /// Flushes the staging writer's buffered output, if any.
@@ -1672,7 +1673,7 @@ impl Output for LocalRootAtomicWriter {
     /// # Errors
     ///
     /// Returns the underlying flush error or an unsupported-target error.
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         #[cfg(unix)]
         {
             Output::flush(self.staged_file.file_mut())

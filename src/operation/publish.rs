@@ -1024,7 +1024,12 @@ mod managed_writer_abort_tests {
                 let write_error = writer
                     .write(b"new bytes")
                     .expect_err("read-only append must reject writes");
-                let cause = LocalFileError::from_io(LocalFileOperation::Commit, Some(path.clone()), None, write_error);
+                let cause = LocalFileError::from_io(
+                    LocalFileOperation::Commit,
+                    Some(path.clone()),
+                    None,
+                    crate::transfer::transfer_error_to_io(write_error),
+                );
                 drop(native);
 
                 let error = abort_managed_writer_after_error(&resource, cause, 0, &scope, &worker_observer, false);

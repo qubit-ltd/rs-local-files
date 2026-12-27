@@ -3,7 +3,7 @@
 [![Rust CI](https://github.com/qubit-ltd/rs-local-files/actions/workflows/ci.yml/badge.svg)](https://github.com/qubit-ltd/rs-local-files/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https://qubit-ltd.github.io/rs-local-files/coverage-badge.json)](https://qubit-ltd.github.io/rs-local-files/coverage/)
 [![Crates.io](https://img.shields.io/crates/v/qubit-local-files.svg?color=blue)](https://crates.io/crates/qubit-local-files)
-[![Rust](https://img.shields.io/badge/rust-1.100+-blue.svg?logo=rust)](https://www.rust-lang.org)
+[![Rust](https://img.shields.io/badge/rust-1.100.1+-blue.svg?logo=rust)](https://www.rust-lang.org)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![中文文档](https://img.shields.io/badge/文档-中文版-blue.svg)](README.zh_CN.md)
 
@@ -19,7 +19,7 @@ in [`qubit-fs-local`](https://crates.io/crates/qubit-fs-local).
 ```toml
 [dependencies]
 qubit-local-files = "0.6"
-qubit-io = "0.19"
+qubit-io = "0.21"
 ```
 
 Enable the optional `async` feature to use bounded local I/O workers with an
@@ -27,7 +27,7 @@ application-owned operation manager:
 
 ```toml
 qubit-local-files = { version = "0.6", features = ["async"] }
-qubit-operation = "^0.3"
+qubit-operation = "^0.4"
 ```
 
 Readers use `qubit_io::ByteInput`; writers and temporary files use

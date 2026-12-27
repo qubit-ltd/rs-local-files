@@ -53,14 +53,22 @@ impl RecordingInput {
 impl qubit_io::Input for RecordingInput {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         self.requests.push(count);
         if self
             .error_at_position
             .is_some_and(|(position, _)| position == self.position)
         {
             let (_, kind) = self.error_at_position.take().expect("error was configured");
-            return Err(io::Error::new(kind, "configured input error"));
+            return Err(crate::transfer::io_error_to_transfer(io::Error::new(
+                kind,
+                "configured input error",
+            )));
         }
         let available = self.bytes.len() - self.position;
         let count = count.min(available).min(self.short_read.unwrap_or(usize::MAX));

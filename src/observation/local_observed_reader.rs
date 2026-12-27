@@ -104,7 +104,7 @@ where
                     return Err(read_limit(maximum.expect("sentinel requires a limit"), observed));
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(read_error(error)),
+                Err(error) => return Err(read_error(crate::transfer::transfer_error_to_io(error))),
             }
         }
         let read = loop {
@@ -136,7 +136,7 @@ where
                 }
                 debug_assert_eq!(output.len(), new_len);
             }
-            Err(error) => return Err(read_error(error)),
+            Err(error) => return Err(read_error(crate::transfer::transfer_error_to_io(error))),
         }
     }
 }

@@ -18,7 +18,9 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use qubit_io::ExactWriteProgress;
 use qubit_io::Output;
+use qubit_io::TransferResult;
 
 use super::internal::LocalTempResourceBackend;
 use super::internal::LocalTempResourceCore;
@@ -1594,8 +1596,15 @@ impl Output for LocalTempFile {
     ///
     /// Returns an error when the handle is closed, authority is invalid, or
     /// the write fails.
-    fn write_vectored(&mut self, buffers: &[&[u8]]) -> Result<usize> {
-        Output::write_vectored(self.as_file_mut()?, buffers)
+    fn write_vectored(&mut self, buffers: &[&[u8]]) -> TransferResult<usize> {
+        let file = self
+            .as_file_mut()
+            .map_err(crate::transfer::io_exact_error_to_transfer)?;
+        std::io::Write::write_vectored(
+            file,
+            &buffers.iter().map(|buffer| IoSlice::new(buffer)).collect::<Vec<_>>(),
+        )
+        .map_err(crate::transfer::io_exact_error_to_transfer)
     }
 
     /// Writes the requested valid range to the still-open temporary file.
@@ -1619,8 +1628,11 @@ impl Output for LocalTempFile {
     /// `index..index + count` must be a valid range inside `input`, and the
     /// addition must not overflow.
     #[inline]
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> Result<usize> {
-        Output::write(self.as_file_mut()?, &input[index..index + count])
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
+        let file = self
+            .as_file_mut()
+            .map_err(crate::transfer::io_exact_error_to_transfer)?;
+        std::io::Write::write(file, &input[index..index + count]).map_err(crate::transfer::io_exact_error_to_transfer)
     }
 
     /// Flushes the still-open temporary file.
@@ -1634,10 +1646,17 @@ impl Output for LocalTempFile {
     /// Returns an error when the handle is closed, authority is invalid, or
     /// flushing fails.
     #[inline]
-    fn flush(&mut self) -> Result<()> {
-        Output::flush(self.as_file_mut()?)
+    fn flush(&mut self) -> TransferResult<()> {
+        let file = self
+            .as_file_mut()
+            .map_err(crate::transfer::io_exact_error_to_transfer)?;
+        std::io::Write::flush(file).map_err(crate::transfer::io_exact_error_to_transfer)
     }
 }
+
+// SAFETY: LocalTempFile delegates each write and flush directly to a regular
+// std file operation; a failed std operation reports no accepted write count.
+unsafe impl ExactWriteProgress for LocalTempFile {}
 
 impl Seek for LocalTempFile {
     /// Seeks the still-open temporary file.

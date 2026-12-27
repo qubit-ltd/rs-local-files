@@ -65,7 +65,8 @@ fn test_reader_handles_eof_zero_length_and_owned_adapter() {
     assert_eq!(Input::read(&mut reader, &mut output).unwrap(), 0);
 
     let std_reader = reader.into_std_read();
-    let mut reader = std_reader.into_inner();
+    let (mut reader, deferred_error) = std_reader.into_inner();
+    assert!(deferred_error.is_none());
     assert_eq!(reader.stream_position().unwrap(), 3);
 }
 

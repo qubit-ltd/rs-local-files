@@ -51,7 +51,7 @@ pub(crate) fn read_vectored_fallback<R: ByteInput + ?Sized>(
         let count = match Input::read(reader, buffer) {
             Ok(count) => count,
             Err(_) if total > 0 => return Ok(total),
-            Err(error) => return Err(error),
+            Err(error) => return Err(crate::transfer::transfer_error_to_io(error)),
         };
         total += count;
         if count < buffer.len() {

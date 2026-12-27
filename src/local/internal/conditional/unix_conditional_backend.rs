@@ -19,6 +19,7 @@ use std::path::Path;
 
 use libc::EIO;
 use qubit_io::Output;
+use qubit_io::TransferResult;
 
 use super::super::ConditionalBackend;
 use super::super::ConditionalEntry;
@@ -443,9 +444,9 @@ impl Output for UnixConditionalBackend {
     /// # Errors
     ///
     /// Returns an I/O error if writing the slices fails.
-    fn write_vectored(&mut self, slices: &[&[u8]]) -> io::Result<usize> {
+    fn write_vectored(&mut self, slices: &[&[u8]]) -> TransferResult<usize> {
         let slices: Vec<io::IoSlice<'_>> = slices.iter().map(|slice| io::IoSlice::new(slice)).collect();
-        Write::write_vectored(&mut self.candidate, &slices)
+        Write::write_vectored(&mut self.candidate, &slices).map_err(crate::transfer::io_error_to_transfer)
     }
 
     /// Writes the caller-validated input range directly to the candidate.
@@ -462,14 +463,14 @@ impl Output for UnixConditionalBackend {
     /// # Errors
     ///
     /// Returns an I/O error if writing the selected bytes fails.
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
-        Write::write(&mut self.candidate, &input[index..index + count])
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
+        Write::write(&mut self.candidate, &input[index..index + count]).map_err(crate::transfer::io_error_to_transfer)
     }
 
     /// Flushes buffered candidate output to its underlying file.
     #[inline]
-    fn flush(&mut self) -> io::Result<()> {
-        Write::flush(&mut self.candidate)
+    fn flush(&mut self) -> TransferResult<()> {
+        Write::flush(&mut self.candidate).map_err(crate::transfer::io_error_to_transfer)
     }
 }
 

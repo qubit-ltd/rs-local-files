@@ -61,7 +61,7 @@ use super::stream_state::StreamState;
 /// }
 ///
 /// struct Diagnostics {
-///     write: Option<std::io::Error>,
+///     write: Option<qubit_io::TransferError>,
 ///     commit: Option<LocalStreamCommitError>,
 ///     close: Option<std::io::Error>,
 /// }
@@ -289,12 +289,15 @@ impl AsyncLocalFileWriter {
 mod retry_request_id_tests {
     use std::collections::HashSet;
     use std::io;
+    use std::pin::Pin;
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::task::Context;
     use std::task::Poll;
     use std::task::Wake;
     use std::task::Waker;
+
+    use qubit_io::AsyncOutput;
 
     use super::AsyncLocalFileWriter;
     use crate::LocalFileError;
@@ -406,6 +409,43 @@ mod retry_request_id_tests {
             _ => panic!("resource registration failed"),
         };
         let mut writer = AsyncLocalFileWriter::new(resource).unwrap();
+        assert!(writer.is_buffered());
+        block_on(std::future::poll_fn(|cx| Pin::new(&mut writer).poll_flush(cx))).unwrap();
+        writer.started = true;
+        let flush_error = block_on(std::future::poll_fn(|cx| Pin::new(&mut writer).poll_flush(cx)))
+            .expect_err("flush is rejected after commit starts");
+        assert_eq!(flush_error.kind(), io::ErrorKind::WouldBlock);
+        writer.started = false;
+        let mut no_request = None;
+        let mut started = false;
+        let mut terminal = false;
+        Waker::from(Arc::new(ThreadWake(std::thread::current()))).wake();
+        let waker = Waker::from(Arc::new(ThreadWake(std::thread::current())));
+        waker.wake_by_ref();
+        let mut context = Context::from_waker(&waker);
+        let missing_request = super::poll_commit(
+            writer.resource.as_deref().expect("writer retains its resource"),
+            &mut no_request,
+            &mut started,
+            &mut terminal,
+            &mut context,
+        );
+        let Poll::Ready(Err(missing_request)) = missing_request else {
+            panic!("polling without a commit request must fail");
+        };
+        assert_eq!(
+            missing_request.commit_error().state(),
+            LocalWriteFailureState::Indeterminate
+        );
+        let mapped_error = super::commit_stream_error(
+            io::Error::other("worker commit failed"),
+            LocalWriteFailureState::Indeterminate,
+            0,
+        );
+        assert_eq!(
+            mapped_error.commit_error().state(),
+            LocalWriteFailureState::Indeterminate
+        );
 
         let first = block_on(writer.commit()).unwrap_err();
         assert!(first.retryable());
@@ -469,34 +509,40 @@ impl AsyncOutput for AsyncLocalFileWriter {
         input: &[u8],
         index: usize,
         count: usize,
-    ) -> Poll<io::Result<usize>> {
+    ) -> Poll<qubit_io::TransferResult<usize>> {
         if count == 0 {
             return Poll::Ready(Ok(0));
         }
         let end = match index.checked_add(count) {
             Some(end) if end <= input.len() => end,
             _ => {
-                return Poll::Ready(Err(io::Error::new(
+                return Poll::Ready(Err(crate::transfer::io_error_to_transfer(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "write range out of bounds",
-                )));
+                ))));
             }
         };
         let this = self.as_mut().get_mut();
         if this.resource.is_none() {
-            return Poll::Ready(Err(StreamState::closed_error()));
-        }
-        if this.close_started {
-            return Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "local writer is closing",
+            return Poll::Ready(Err(crate::transfer::io_exact_error_to_transfer(
+                StreamState::closed_error(),
             )));
         }
+        if this.close_started {
+            return Poll::Ready(Err(crate::transfer::io_exact_error_to_transfer(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "local writer is closing",
+            ))));
+        }
         if this.started {
-            return Poll::Ready(Err(commit_barrier_error(this.terminal)));
+            return Poll::Ready(Err(crate::transfer::io_exact_error_to_transfer(commit_barrier_error(
+                this.terminal,
+            ))));
         }
         let resource = this.resource.as_deref().expect("resource retained until close");
-        this.state.poll_write(resource, cx, &input[index..end])
+        this.state
+            .poll_write(resource, cx, &input[index..end])
+            .map(|result| result.map_err(crate::transfer::io_exact_error_to_transfer))
     }
 
     /// Flushes all completed writes through the worker before returning.
@@ -505,22 +551,28 @@ impl AsyncOutput for AsyncLocalFileWriter {
     ///
     /// * `self` - Pinned mutable writer whose pending command state is polled.
     /// * `cx` - Task context used to wake the caller when the flush completes.
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<qubit_io::TransferResult<()>> {
         let this = self.as_mut().get_mut();
         if this.resource.is_none() {
-            return Poll::Ready(Err(StreamState::closed_error()));
-        }
-        if this.close_started {
-            return Poll::Ready(Err(io::Error::new(
-                io::ErrorKind::BrokenPipe,
-                "local writer is closing",
+            return Poll::Ready(Err(crate::transfer::io_exact_error_to_transfer(
+                StreamState::closed_error(),
             )));
         }
+        if this.close_started {
+            return Poll::Ready(Err(crate::transfer::io_exact_error_to_transfer(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "local writer is closing",
+            ))));
+        }
         if this.started {
-            return Poll::Ready(Err(commit_barrier_error(this.terminal)));
+            return Poll::Ready(Err(crate::transfer::io_exact_error_to_transfer(commit_barrier_error(
+                this.terminal,
+            ))));
         }
         let resource = this.resource.as_deref().expect("resource retained until close");
-        this.state.poll_flush(resource, cx)
+        this.state
+            .poll_flush(resource, cx)
+            .map(|result| result.map_err(crate::transfer::io_exact_error_to_transfer))
     }
 }
 

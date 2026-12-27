@@ -568,10 +568,10 @@ where
         let read_result = if take_test_support("local-prefix-interrupted") {
             Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
         } else {
-            Input::read(input, &mut buffer[..read_len])
+            Input::read(input, &mut buffer[..read_len]).map_err(crate::transfer::transfer_error_to_io)
         };
         #[cfg(not(feature = "test-support"))]
-        let read_result = Input::read(input, &mut buffer[..read_len]);
+        let read_result = Input::read(input, &mut buffer[..read_len]).map_err(crate::transfer::transfer_error_to_io);
         if matches!(&read_result, Err(error) if error.kind() == std::io::ErrorKind::Interrupted) {
             continue;
         }

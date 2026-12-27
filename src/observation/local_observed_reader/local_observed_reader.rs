@@ -7,10 +7,10 @@
 // =============================================================================
 //! The observed reader type and its implementations.
 
-use std::io;
 use std::path::PathBuf;
 
 use qubit_io::Input;
+use qubit_io::TransferResult;
 
 use super::ReaderPathBinding;
 use super::collect_limited;
@@ -32,7 +32,7 @@ use crate::observation::LocalSourceVerification;
 /// Structured errors may include the path and working directory captured when
 /// the reader was opened. These coordinates can become stale after a rename;
 /// they neither lock the path nor grant authority. The `qubit_io::Input`
-/// interface continues to return `io::Error` and does not promise these
+/// interface returns structured transfer errors and does not promise these
 /// coordinates.
 ///
 /// A path binding can additionally check whether the source name still refers
@@ -303,7 +303,7 @@ impl Input for LocalObservedReader {
     /// # Errors
     /// Returns the native read error without structured path context, or
     /// `InvalidData` if the delegated input reports more bytes than requested.
-    fn read_vectored(&mut self, buffers: &mut [&mut [u8]]) -> io::Result<usize> {
+    fn read_vectored(&mut self, buffers: &mut [&mut [u8]]) -> TransferResult<usize> {
         Input::read_vectored(&mut self.reader, buffers)
     }
 
@@ -324,7 +324,7 @@ impl Input for LocalObservedReader {
     /// # Safety
     /// The caller must guarantee that `index..index + count` is a valid range
     /// inside `output` and that the addition does not overflow.
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> TransferResult<usize> {
         // The Input caller guarantees this range; LocalFileReader applies the
         // same contract.
         unsafe { Input::read_unchecked(&mut self.reader, output, index, count) }

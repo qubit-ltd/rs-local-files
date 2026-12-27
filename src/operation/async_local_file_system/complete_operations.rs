@@ -493,7 +493,7 @@ impl AsyncLocalFileSystem {
                                     LocalFileOperation::Read,
                                     Some(diagnostic_path.clone()),
                                     current_directory.clone(),
-                                    error,
+                                    crate::transfer::transfer_error_to_io(error),
                                 ));
                             }
                         }
@@ -518,7 +518,7 @@ impl AsyncLocalFileSystem {
                                 LocalFileOperation::Read,
                                 Some(diagnostic_path.clone()),
                                 current_directory.clone(),
-                                error,
+                                crate::transfer::transfer_error_to_io(error),
                             ));
                         }
                     }
@@ -628,7 +628,7 @@ impl AsyncLocalFileSystem {
                                 LocalFileOperation::Read,
                                 Some(diagnostic_path.clone()),
                                 current_directory.clone(),
-                                error,
+                                crate::transfer::transfer_error_to_io(error),
                             ));
                         }
                     }
@@ -1360,7 +1360,7 @@ fn read_complete_cancellable(
                         LocalFileOperation::Read,
                         Some(path.clone()),
                         current_directory.clone(),
-                        error,
+                        crate::transfer::transfer_error_to_io(error),
                     ));
                 }
             }
@@ -1385,7 +1385,7 @@ fn read_complete_cancellable(
                     LocalFileOperation::Read,
                     Some(path.to_path_buf()),
                     current_directory.clone(),
-                    error,
+                    crate::transfer::transfer_error_to_io(error),
                 ));
             }
         }

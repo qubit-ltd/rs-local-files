@@ -83,7 +83,8 @@ pub(crate) fn temp_cleanup_replace_observed_entry(
     if directory && take_test_support("temp-observed-directory-becomes-file") {
         remove_rooted_entry(root, diagnostic_root, path)?;
         return open_rooted_native_writer(root, diagnostic_root, path, &OpenOptions::default())?
-            .write_fully(b"replacement");
+            .write_fully(b"replacement")
+            .map_err(crate::transfer::transfer_error_to_io);
     }
     #[cfg(unix)]
     if directory && take_test_support("temp-observed-directory-becomes-symlink") {

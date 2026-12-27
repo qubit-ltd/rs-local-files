@@ -33,7 +33,12 @@ struct ExhaustingInput {
 impl qubit_io::Input for ExhaustingInput {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         if self.first {
             self.first = false;
             assert!(count >= 8);
@@ -55,7 +60,10 @@ impl qubit_io::Input for ExhaustingInput {
                 }
             }
         }
-        Err(io::Error::other("RLF4 input failure"))
+        Err(qubit_io::TransferError::from_io(
+            io::Error::other("RLF4 input failure"),
+            qubit_io::TransferProgress::AtLeast(0),
+        ))
     }
 }
 

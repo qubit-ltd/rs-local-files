@@ -310,7 +310,7 @@ impl CopyBudget {
                 }
                 Ok(read) => read,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error),
+                Err(error) => return Err(crate::transfer::transfer_error_to_io(error)),
             };
             self.check_deadline_at(now())?;
 
@@ -422,7 +422,7 @@ impl CopyBudget {
                 }
                 Ok(written) => written,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(error),
+                Err(error) => return Err(crate::transfer::transfer_error_to_io(error)),
             };
             self.charge_bytes(written)?;
             *copied = copied.saturating_add(u64::try_from(written).unwrap_or(u64::MAX));
@@ -554,16 +554,21 @@ mod tests {
     impl Output for TwoThenBlock {
         type Item = u8;
 
-        unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+        unsafe fn write_unchecked(
+            &mut self,
+            input: &[u8],
+            index: usize,
+            count: usize,
+        ) -> qubit_io::TransferResult<usize> {
             if !self.bytes.is_empty() {
-                return Err(io::ErrorKind::WouldBlock.into());
+                return Err(crate::transfer::io_error_to_transfer(io::ErrorKind::WouldBlock.into()));
             }
             let accepted = count.min(2);
             self.bytes.extend_from_slice(&input[index..index + accepted]);
             Ok(accepted)
         }
 
-        fn flush(&mut self) -> io::Result<()> {
+        fn flush(&mut self) -> qubit_io::TransferResult<()> {
             Ok(())
         }
     }
@@ -575,13 +580,18 @@ mod tests {
     impl Output for DeadlineAfterPartialWrite {
         type Item = u8;
 
-        unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+        unsafe fn write_unchecked(
+            &mut self,
+            input: &[u8],
+            index: usize,
+            count: usize,
+        ) -> qubit_io::TransferResult<usize> {
             let accepted = count.min(2);
             self.bytes.extend_from_slice(&input[index..index + accepted]);
             Ok(accepted)
         }
 
-        fn flush(&mut self) -> io::Result<()> {
+        fn flush(&mut self) -> qubit_io::TransferResult<()> {
             Ok(())
         }
     }

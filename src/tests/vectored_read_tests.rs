@@ -40,7 +40,12 @@ impl ScriptedReader {
 impl Input for ScriptedReader {
     type Item = u8;
 
-    unsafe fn read_unchecked(&mut self, buffer: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        buffer: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         let buffer = &mut buffer[index..index + count];
         let action = self.actions.pop_front().unwrap_or(ScriptedAction::Bytes(Vec::new()));
         match action {
@@ -52,7 +57,7 @@ impl Input for ScriptedReader {
                 }
                 Ok(count)
             }
-            ScriptedAction::Error(kind) => Err(io::Error::from(kind)),
+            ScriptedAction::Error(kind) => Err(crate::transfer::io_error_to_transfer(io::Error::from(kind))),
         }
     }
 }

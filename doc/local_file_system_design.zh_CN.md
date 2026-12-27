@@ -1923,7 +1923,7 @@ Append close 保留已经发布的字节。close 缓存的提交结果只交付�
 # mod async_example {
 # #[cfg(feature = "async")]
 struct Diagnostics {
-    write: Option<std::io::Error>,
+    write: Option<qubit_io::TransferError>,
     commit: Option<Result<qubit_local_files::outcome::LocalWriteOutcome, qubit_local_files::operation::stream::LocalStreamCommitError>>,
     close: Option<std::io::Error>,
 }

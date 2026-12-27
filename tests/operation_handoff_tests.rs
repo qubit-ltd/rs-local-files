@@ -167,7 +167,7 @@ impl AsyncInput for SliceInput {
         output: &mut [u8],
         index: usize,
         count: usize,
-    ) -> Poll<std::io::Result<usize>> {
+    ) -> Poll<qubit_io::TransferResult<usize>> {
         let this = self.get_mut();
         this.polls.seq_cst().fetch_add(1);
         let count = count.min(this.bytes.len().saturating_sub(this.position));
@@ -767,7 +767,7 @@ fn test_stream_cancellation_interrupts_a_pending_owned_input() {
             _output: &mut [u8],
             _index: usize,
             _count: usize,
-        ) -> Poll<std::io::Result<usize>> {
+        ) -> Poll<qubit_io::TransferResult<usize>> {
             Poll::Pending
         }
     }
@@ -800,10 +800,10 @@ fn test_stream_input_error_is_reported_and_releases_staged_resource() {
             _output: &mut [u8],
             _index: usize,
             _count: usize,
-        ) -> Poll<std::io::Result<usize>> {
-            Poll::Ready(Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "injected source stream failure",
+        ) -> Poll<qubit_io::TransferResult<usize>> {
+            Poll::Ready(Err(qubit_io::TransferError::from_io(
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "injected source stream failure"),
+                qubit_io::TransferProgress::AtLeast(0),
             )))
         }
     }

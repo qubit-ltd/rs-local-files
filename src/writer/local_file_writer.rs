@@ -12,7 +12,9 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use qubit_io::ExactWriteProgress;
 use qubit_io::Output;
+use qubit_io::TransferResult;
 
 use super::internal::LocalCommitSyncObserver;
 use super::internal::LocalFileWriterBackend;
@@ -257,10 +259,10 @@ impl LocalFileWriter {
                 let flush_result = if crate::local::test_support_enabled("writer-append-commit-flush") {
                     Err(crate::local::test_fault_error())
                 } else {
-                    Output::flush(&mut file)
+                    Output::flush(&mut file).map_err(crate::transfer::transfer_error_to_io)
                 };
                 #[cfg(not(feature = "test-support"))]
-                let flush_result = Output::flush(&mut file);
+                let flush_result = Output::flush(&mut file).map_err(crate::transfer::transfer_error_to_io);
                 if let Err(error) = flush_result {
                     return Err(LocalFileCommitError::new(
                         self.contextualize_error(publication_error(
@@ -404,10 +406,10 @@ impl LocalFileWriter {
                 let flush_result = if crate::local::test_support_enabled("writer-append-abort-flush") {
                     Err(crate::local::test_fault_error())
                 } else {
-                    Output::flush(file)
+                    Output::flush(file).map_err(crate::transfer::transfer_error_to_io)
                 };
                 #[cfg(not(feature = "test-support"))]
-                let flush_result = Output::flush(file);
+                let flush_result = Output::flush(file).map_err(crate::transfer::transfer_error_to_io);
                 if let Err(error) = flush_result {
                     return Err(self.contextualize_error(writer_io_error(
                         &self.path,
@@ -616,7 +618,7 @@ impl LocalFileWriter {
             Some(LocalFileWriterBackend::Append(file)) => Output::write(file, buffer),
             None => unreachable!("open writer must retain one backend"),
         };
-        let result = self.observe_stream_result(result);
+        let result = self.observe_stream_result(result.map_err(crate::transfer::transfer_error_to_io));
         let written = self.bytes_written.record_result(result)?;
         Ok(written)
     }
@@ -650,10 +652,10 @@ impl LocalFileWriter {
         }
         if let [buffer] = buffers {
             let slices = [&buffer[..]];
-            return qubit_io::Output::write_vectored(self, &slices);
+            return qubit_io::Output::write_vectored(self, &slices).map_err(crate::transfer::transfer_error_to_io);
         }
         let slices = crate::vectored::byte_slices(buffers)?;
-        Output::write_vectored(self, &slices)
+        Output::write_vectored(self, &slices).map_err(crate::transfer::transfer_error_to_io)
     }
 }
 
@@ -675,22 +677,27 @@ impl Output for LocalFileWriter {
     ///
     /// Returns an I/O error when the writer is terminal, accounting rejects
     /// the request, or the backend write fails.
-    fn write_vectored(&mut self, buffers: &[&[u8]]) -> io::Result<usize> {
+    fn write_vectored(&mut self, buffers: &[&[u8]]) -> TransferResult<usize> {
         if self.state != LocalWriterState::Open || self.failure_state.is_some() {
-            return Err(io::Error::new(
+            return Err(crate::transfer::io_exact_error_to_transfer(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "local file writer is not open",
-            ));
+            )));
         }
-        self.bytes_written.check_vectored_request(buffers.iter().copied())?;
+        self.bytes_written
+            .check_vectored_request(buffers.iter().copied())
+            .map_err(crate::transfer::io_exact_error_to_transfer)?;
         let result = match self.backend.as_mut() {
             Some(LocalFileWriterBackend::Staged(writer)) => Output::write_vectored(writer, buffers),
             Some(LocalFileWriterBackend::Rooted(writer)) => Output::write_vectored(writer, buffers),
             Some(LocalFileWriterBackend::Append(file)) => Output::write_vectored(file, buffers),
             None => unreachable!("open writer must retain one backend"),
         };
-        let result = self.observe_stream_result(result);
-        let written = self.bytes_written.record_result(result)?;
+        let result = self.observe_stream_result(result.map_err(crate::transfer::transfer_error_to_io));
+        let written = self
+            .bytes_written
+            .record_result(result)
+            .map_err(crate::transfer::io_exact_error_to_transfer)?;
         Ok(written)
     }
 
@@ -714,8 +721,9 @@ impl Output for LocalFileWriter {
     /// # Errors
     ///
     /// Returns the backend I/O error or an accounting error.
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
         self.write_once(&input[index..index + count])
+            .map_err(crate::transfer::io_exact_error_to_transfer)
     }
 
     /// Flushes userspace buffers without publishing staged content.
@@ -732,12 +740,12 @@ impl Output for LocalFileWriter {
     ///
     /// Returns `BrokenPipe` when the writer is not open or the backend flush
     /// error when flushing fails.
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> TransferResult<()> {
         if self.state != LocalWriterState::Open || self.failure_state.is_some() {
-            return Err(io::Error::new(
+            return Err(crate::transfer::io_exact_error_to_transfer(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "local file writer is not open",
-            ));
+            )));
         }
         let result = match self.backend.as_mut() {
             Some(LocalFileWriterBackend::Staged(writer)) => Output::flush(writer),
@@ -745,9 +753,15 @@ impl Output for LocalFileWriter {
             Some(LocalFileWriterBackend::Append(file)) => Output::flush(file),
             None => unreachable!("open writer must retain one backend"),
         };
-        self.observe_stream_result(result)
+        self.observe_stream_result(result.map_err(crate::transfer::transfer_error_to_io))
+            .map_err(crate::transfer::io_exact_error_to_transfer)
     }
 }
+
+// SAFETY: Each write checks writer state and accounting before I/O, then
+// delegates one write to a regular file backend. Failed std writes accept no
+// bytes; a failed flush also carries zero progress for that flush operation.
+unsafe impl ExactWriteProgress for LocalFileWriter {}
 
 /// Maps the existing atomic destination state to the unified writer state.
 ///

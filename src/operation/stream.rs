@@ -455,7 +455,7 @@ fn execute_stream_command_at(
     match (native, command) {
         (LocalNativeStream::Reader(reader), LocalStreamCommand::Read { max_bytes }) => {
             let mut bytes = vec![0; (*max_bytes).min(LOCAL_STREAM_BUFFER_SIZE)];
-            let count = qubit_io::Input::read(reader, &mut bytes)?;
+            let count = qubit_io::Input::read(reader, &mut bytes).map_err(crate::transfer::transfer_error_to_io)?;
             bytes.truncate(count);
             Ok(LocalStreamCompletion::Read(bytes))
         }
@@ -463,11 +463,12 @@ fn execute_stream_command_at(
             let remaining = bytes
                 .get(write_offset..)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "native write offset exceeds payload"))?;
-            let count = qubit_io::Output::write(writer.as_mut(), remaining)?;
+            let count =
+                qubit_io::Output::write(writer.as_mut(), remaining).map_err(crate::transfer::transfer_error_to_io)?;
             Ok(LocalStreamCompletion::Written(count))
         }
         (LocalNativeStream::Writer(writer), LocalStreamCommand::Flush) => {
-            qubit_io::Output::flush(writer.as_mut())?;
+            qubit_io::Output::flush(writer.as_mut()).map_err(crate::transfer::transfer_error_to_io)?;
             Ok(LocalStreamCompletion::Flushed)
         }
         (LocalNativeStream::Reader(reader), LocalStreamCommand::Seek(position)) => {

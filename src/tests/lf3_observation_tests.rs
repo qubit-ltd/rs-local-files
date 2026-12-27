@@ -156,11 +156,16 @@ struct ScriptedInput {
 }
 impl Input for ScriptedInput {
     type Item = u8;
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         match self.phase {
             0 => {
                 self.phase = 1;
-                Err(io::ErrorKind::Interrupted.into())
+                Err(crate::transfer::io_error_to_transfer(io::ErrorKind::Interrupted.into()))
             }
             1 => {
                 self.phase = 2;
@@ -186,7 +191,12 @@ struct ProbeCountingInput {
 }
 impl Input for ProbeCountingInput {
     type Item = u8;
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         self.requests.push(count);
         let bytes = b"abc";
         let amount = count.min(bytes.len().saturating_sub(self.offset));
@@ -197,14 +207,21 @@ impl Input for ProbeCountingInput {
 }
 impl Input for FailingInput {
     type Item = u8;
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         if self.phase == 0 {
             self.phase = 1;
             let amount = count.min(2);
             output[index..index + amount].copy_from_slice(b"ab");
             Ok(amount)
         } else {
-            Err(io::Error::other("scripted failure"))
+            Err(crate::transfer::io_error_to_transfer(io::Error::other(
+                "scripted failure",
+            )))
         }
     }
 }

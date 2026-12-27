@@ -16,6 +16,7 @@ use std::alloc::System;
 use std::ffi::OsStr;
 use std::fs;
 use std::hint::black_box;
+use std::io;
 use std::io::IoSlice;
 use std::io::IoSliceMut;
 use std::io::Seek;
@@ -181,6 +182,7 @@ fn vectored_read_once(
     let read = if direct {
         let mut slices = output.iter_mut().map(Vec::as_mut_slice).collect::<Vec<_>>();
         qubit_io::Input::read_vectored(reader, &mut slices[..count])
+            .map_err(|error| io::Error::new(error.kind(), error))
     } else {
         let mut buffers = output
             .iter_mut()
@@ -379,6 +381,7 @@ fn bench_vectored_io(c: &mut Criterion) {
                 let (mut writer, fixture) = vectored_writer_fixture();
                 let written = if direct {
                     qubit_io::Output::write_vectored(&mut writer, &direct_slices[..count])
+                        .map_err(|error| io::Error::new(error.kind(), error))
                 } else {
                     writer.write_vectored(&write_slices[..count])
                 }
@@ -404,6 +407,7 @@ fn bench_vectored_io(c: &mut Criterion) {
                             let started = Instant::now();
                             if direct {
                                 let amount = qubit_io::Output::write_vectored(&mut writer, &direct_slices[..count])
+                                    .map_err(|error| io::Error::new(error.kind(), error))
                                     .expect("vectored writer call should succeed");
                                 black_box(amount);
                             } else {

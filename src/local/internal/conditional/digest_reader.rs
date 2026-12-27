@@ -35,5 +35,5 @@ use crate::local::internal::conditional::ConditionalEntry;
 pub(super) fn digest_entry<D: Digest>(entry: &ConditionalEntry) -> std::io::Result<Output<D>> {
     let mut reader = entry.open_reader().map_err(std::io::Error::other)?;
     reader.seek(SeekFrom::Start(0))?;
-    qubit_io::DigestInput::<_, D>::digest_all(&mut reader)
+    qubit_io::DigestInput::<_, D>::digest_all(&mut reader).map_err(crate::transfer::transfer_error_to_io)
 }

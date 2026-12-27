@@ -417,7 +417,7 @@ impl FakeBackend {
                 }
                 ConditionalHookAction::OverwriteTargetInPlace(bytes) => {
                     let mut target = fs::OpenOptions::new().write(true).truncate(true).open(&self.target)?;
-                    Output::write_fully(&mut target, &bytes)?;
+                    Output::write_fully(&mut target, &bytes).map_err(crate::transfer::transfer_error_to_io)?;
                 }
                 ConditionalHookAction::CorruptCandidateCopy(bytes) => fs::write(self.root.path().join("copy"), bytes)?,
                 ConditionalHookAction::PartialCandidateCopy(bytes) => {
@@ -448,14 +448,18 @@ pub(super) fn required_options() -> LocalWriteOptions {
 impl Output for FakeBackend {
     type Item = u8;
 
-    unsafe fn write_unchecked(&mut self, bytes: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, bytes: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
         Output::write(
-            &mut fs::OpenOptions::new().append(true).open(&self.candidate)?,
+            &mut fs::OpenOptions::new()
+                .append(true)
+                .open(&self.candidate)
+                .map_err(crate::transfer::io_error_to_transfer)?,
             &bytes[index..index + count],
         )
     }
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         self.inject(ConditionalPoint::Flush)
+            .map_err(crate::transfer::io_error_to_transfer)
     }
 }
 impl ConditionalBackend for FakeBackend {

@@ -80,7 +80,8 @@ fn test_owned_standard_adapter_returns_writer_for_commit() {
     let writer = filesystem.open_writer(&path).expect("writer should open");
     let mut standard = Output::into_std_write(writer);
     std::io::Write::write_all(&mut standard, b"owned").expect("adapter should write");
-    let writer = standard.into_inner();
+    let (writer, deferred_error) = standard.into_inner();
+    assert!(deferred_error.is_none());
     let outcome = writer.commit().expect("recovered writer should commit");
     assert_eq!(5, outcome.bytes_written());
     assert_eq!(b"owned", std::fs::read(path).unwrap().as_slice());

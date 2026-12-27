@@ -450,7 +450,9 @@ where
                             Poll::Pending
                         }
                     }
-                    Poll::Ready(Err(error)) => Poll::Ready(Err(LocalStageFailure::Io(error))),
+                    Poll::Ready(Err(error)) => {
+                        Poll::Ready(Err(LocalStageFailure::Io(crate::transfer::transfer_error_to_io(error))))
+                    }
                     Poll::Pending => Poll::Pending,
                 }
             })
@@ -577,15 +579,21 @@ mod tests {
             output: &mut [u8],
             index: usize,
             count: usize,
-        ) -> Poll<io::Result<usize>> {
+        ) -> Poll<qubit_io::TransferResult<usize>> {
             self.poll_read(cx, &mut output[index..index + count])
         }
 
-        fn poll_read(self: Pin<&mut Self>, _: &mut Context<'_>, output: &mut [u8]) -> Poll<io::Result<usize>> {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            output: &mut [u8],
+        ) -> Poll<qubit_io::TransferResult<usize>> {
             let this = self.get_mut();
             if !this.interrupted {
                 this.interrupted = true;
-                return Poll::Ready(Err(io::ErrorKind::Interrupted.into()));
+                return Poll::Ready(Err(crate::transfer::io_error_to_transfer(
+                    io::ErrorKind::Interrupted.into(),
+                )));
             }
             if this.emitted {
                 return Poll::Ready(Ok(0));
@@ -647,11 +655,15 @@ mod tests {
             output: &mut [u8],
             index: usize,
             count: usize,
-        ) -> Poll<io::Result<usize>> {
+        ) -> Poll<qubit_io::TransferResult<usize>> {
             self.poll_read(cx, &mut output[index..index + count])
         }
 
-        fn poll_read(self: Pin<&mut Self>, _: &mut Context<'_>, output: &mut [u8]) -> Poll<io::Result<usize>> {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+            output: &mut [u8],
+        ) -> Poll<qubit_io::TransferResult<usize>> {
             let this = self.get_mut();
             if this.emitted {
                 return Poll::Ready(Ok(0));

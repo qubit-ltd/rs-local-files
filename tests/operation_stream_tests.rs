@@ -3097,15 +3097,16 @@ fn test_staged_writer_open_stop_reports_created_parent_and_settles_owner() {
                 "the accepted stop must be visible while native open is gated"
             );
             assert!(
-                matches!(
-                    opening.try_take_outcome().unwrap(),
-                    Some(OperationOutcome::Stopped(stop)) if stop.reason == StopReason::UserCancelled
-                ),
-                "the stopped outcome must be available before releasing the native-open gate"
+                opening.try_take_outcome().unwrap().is_none(),
+                "the running operation publishes its outcome after native open returns"
             );
             gate.release();
             drop(gate);
             let settlement = opening.wait_settlement().unwrap();
+            assert!(matches!(
+                opening.try_take_outcome().unwrap(),
+                Some(OperationOutcome::Stopped(stop)) if stop.reason == StopReason::UserCancelled
+            ));
             let snapshot = facts.snapshot();
             assert_eq!(
                 snapshot.modified_count, 1,

@@ -707,7 +707,7 @@ impl LocalAtomicWriter {
     #[allow(dead_code)]
     pub(crate) fn write_vectored(&mut self, buffers: &[io::IoSlice<'_>]) -> io::Result<usize> {
         let slices = byte_slices(buffers)?;
-        Output::write_vectored(self, &slices)
+        Output::write_vectored(self, &slices).map_err(crate::transfer::transfer_error_to_io)
     }
 }
 
@@ -726,7 +726,7 @@ impl Output for LocalAtomicWriter {
     ///
     /// # Errors
     /// Returns an error when the staging file cannot accept the bytes.
-    fn write_vectored(&mut self, buffers: &[&[u8]]) -> io::Result<usize> {
+    fn write_vectored(&mut self, buffers: &[&[u8]]) -> qubit_io::TransferResult<usize> {
         Output::write_vectored(self.staged_file.file_mut(), buffers)
     }
 
@@ -746,9 +746,9 @@ impl Output for LocalAtomicWriter {
     ///
     /// # Safety
     /// `index + count` must not overflow and must be within `input`.
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> qubit_io::TransferResult<usize> {
         #[cfg(test)]
-        check_native_io_fault(NativeIoPoint::FileWrite)?;
+        check_native_io_fault(NativeIoPoint::FileWrite).map_err(crate::transfer::io_error_to_transfer)?;
         Output::write(self.staged_file.file_mut(), &input[index..index + count])
     }
 
@@ -760,7 +760,7 @@ impl Output for LocalAtomicWriter {
     /// # Errors
     /// Returns the staging file's flush error.
     #[inline]
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> qubit_io::TransferResult<()> {
         Output::flush(self.staged_file.file_mut())
     }
 }

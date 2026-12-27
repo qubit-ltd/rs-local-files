@@ -102,7 +102,7 @@ impl LocalStagedDirectory {
                             LocalFileOperation::Read,
                             Some(writer.path().to_path_buf()),
                             None,
-                            source,
+                            crate::transfer::transfer_error_to_io(source),
                         );
                         return Err(abort_failed_stage_write(&mut writer, cause));
                     }
@@ -135,7 +135,7 @@ impl LocalStagedDirectory {
                                 LocalFileOperation::Commit,
                                 Some(writer.path().to_path_buf()),
                                 None,
-                                source,
+                                crate::transfer::transfer_error_to_io(source),
                             );
                             return Err(abort_failed_stage_write(&mut writer, cause));
                         }
@@ -283,7 +283,12 @@ impl LocalStagedDirectory {
                 Ok(count) => count,
                 Err(source) if source.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(source) => {
-                    let cause = LocalFileError::from_io(LocalFileOperation::Read, Some(path.clone()), None, source);
+                    let cause = LocalFileError::from_io(
+                        LocalFileOperation::Read,
+                        Some(path.clone()),
+                        None,
+                        crate::transfer::transfer_error_to_io(source),
+                    );
                     return Err(cleanup_partial_private_file(
                         cause,
                         parent_file,

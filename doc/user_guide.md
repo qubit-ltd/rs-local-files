@@ -21,7 +21,7 @@ Add the crate to the application manifest:
 # BEGIN guide introductory dependencies
 [dependencies]
 qubit-local-files = "0.6.0"
-qubit-io = "0.19"
+qubit-io = "0.21"
 tempfile = "3.27"
 # END guide introductory dependencies
 ```
@@ -36,16 +36,16 @@ operation manager:
 
 ```toml
 qubit-local-files = { version = "0.6.0", features = ["async"] }
-qubit-operation = "^0.3"
+qubit-operation = "^0.4"
 ```
 
 ```toml
 # BEGIN async walker consumer dependencies
 [dependencies]
 qubit-local-files = { version = "0.6.0", features = ["async"] }
-qubit-io = "0.19"
+qubit-io = "0.21"
 tempfile = "3.27"
-qubit-operation = "^0.3"
+qubit-operation = "^0.4"
 # END async walker consumer dependencies
 ```
 
@@ -449,7 +449,7 @@ write diagnostic is additional context.
 # mod async_example {
 # #[cfg(feature = "async")]
 struct Diagnostics {
-    write: Option<std::io::Error>,
+    write: Option<qubit_io::TransferError>,
     commit: Option<Result<qubit_local_files::outcome::LocalWriteOutcome, qubit_local_files::operation::stream::LocalStreamCommitError>>,
     close: Option<std::io::Error>,
 }
@@ -1283,7 +1283,7 @@ optional feature and an algorithm implementation to the application manifest:
 # BEGIN executable application dependencies
 [dependencies]
 qubit-local-files = { version = "0.6.0", features = ["digest"] }
-qubit-io = "0.19"
+qubit-io = "0.21"
 sha2 = "0.11"
 tempfile = "^3.27"
 # END executable application dependencies
@@ -2238,7 +2238,8 @@ fn inspect_staged<R>(
         .with_max_attempts(16);
     let mut file = filesystem.create_temp_file_with_options(&options)
         .map_err(InspectStagedError::from_setup)?;
-    let staged = qubit_io::Output::write_fully(&mut file, payload);
+    let staged = qubit_io::Output::write_fully(&mut file, payload)
+        .map_err(|error| std::io::Error::new(error.kind(), error));
     file.close();
     let primary = staged.and_then(|()| inspect(file.path()));
     match (primary, file.cleanup()) {

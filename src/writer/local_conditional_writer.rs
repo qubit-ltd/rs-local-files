@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use digest::Digest;
 use digest::Output;
 use qubit_io::Output as IoOutput;
+use qubit_io::TransferResult;
 
 use crate::LocalWriteOutcome;
 use crate::LocalWritePublicationMethod;
@@ -23,6 +24,8 @@ use crate::local::conditional::ConditionalWriterBackend;
 use crate::options::LocalWriteOptions;
 use crate::options::LocalWritePrecondition;
 use crate::outcome::LocalConditionalWriteOutcome;
+use crate::transfer::io_error_to_transfer;
+use crate::transfer::transfer_error_to_io;
 use crate::writer::internal::WriterByteCount;
 
 /// Stateful conditional file writer. Call [`commit`](Self::commit) to publish
@@ -427,7 +430,7 @@ impl<D: Digest> LocalConditionalWriter<D> {
         } else {
             IoOutput::write(backend, slices.first().copied().unwrap_or(&[]))
         };
-        match self.bytes_written.record_result(result) {
+        match self.bytes_written.record_result(result.map_err(transfer_error_to_io)) {
             Ok(count) => Ok(count),
             Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => Err(error),
             Err(error) => {
@@ -455,8 +458,8 @@ impl<D: Digest> IoOutput for LocalConditionalWriter<D> {
     ///
     /// Returns the backend error or an error indicating that the writer is no
     /// longer writable or the byte count would overflow.
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.write_inner(&[bytes], false)
+    fn write(&mut self, bytes: &[u8]) -> TransferResult<usize> {
+        self.write_inner(&[bytes], false).map_err(io_error_to_transfer)
     }
     /// Writes from multiple byte slices and records the accepted byte count.
     ///
@@ -472,8 +475,8 @@ impl<D: Digest> IoOutput for LocalConditionalWriter<D> {
     ///
     /// Returns the backend error or an error indicating that the writer is no
     /// longer writable or the total byte count would overflow.
-    fn write_vectored(&mut self, slices: &[&[u8]]) -> io::Result<usize> {
-        self.write_inner(slices, true)
+    fn write_vectored(&mut self, slices: &[&[u8]]) -> TransferResult<usize> {
+        self.write_inner(slices, true).map_err(io_error_to_transfer)
     }
     /// Flushes the backend, disabling later writes after permanent errors.
     ///
@@ -490,14 +493,17 @@ impl<D: Digest> IoOutput for LocalConditionalWriter<D> {
     ///
     /// Panics if the open-writer invariant is broken and its backend is
     /// missing.
-    fn flush(&mut self) -> io::Result<()> {
-        self.writable()?;
-        match IoOutput::flush(self.backend.as_mut().expect("open writer retains backend")) {
+    fn flush(&mut self) -> TransferResult<()> {
+        self.writable().map_err(io_error_to_transfer)?;
+        match IoOutput::flush(self.backend.as_mut().expect("open writer retains backend")).map_err(transfer_error_to_io)
+        {
             Ok(()) => Ok(()),
-            Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => Err(error),
+            Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => {
+                Err(io_error_to_transfer(error))
+            }
             Err(error) => {
                 self.write_failed = true;
-                Err(error)
+                Err(io_error_to_transfer(error))
             }
         }
     }
@@ -528,18 +534,20 @@ impl<D: Digest> IoOutput for LocalConditionalWriter<D> {
     ///
     /// `index..index + count` must be a valid range within `input`, and the
     /// addition must not overflow.
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
-        self.writable()?;
-        self.bytes_written.check_request(count)?;
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
+        self.writable().map_err(io_error_to_transfer)?;
+        self.bytes_written.check_request(count).map_err(io_error_to_transfer)?;
         // SAFETY: the Output caller guarantees the indexed range is valid.
         let backend = self.backend.as_mut().expect("open writer retains backend");
         let result = unsafe { IoOutput::write_unchecked(backend, input, index, count) };
-        match self.bytes_written.record_result(result) {
+        match self.bytes_written.record_result(result.map_err(transfer_error_to_io)) {
             Ok(written) => Ok(written),
-            Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => Err(error),
+            Err(error) if matches!(error.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock) => {
+                Err(io_error_to_transfer(error))
+            }
             Err(error) => {
                 self.write_failed = true;
-                Err(error)
+                Err(io_error_to_transfer(error))
             }
         }
     }

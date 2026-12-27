@@ -10,11 +10,13 @@ use std::io;
 use std::path::Path;
 
 use qubit_io::Output;
+use qubit_io::TransferResult;
 
 use super::super::ConditionalBackend;
 #[cfg(all(feature = "digest", feature = "test-support"))]
 use super::super::ConditionalHooks;
 use crate::options::LocalWriteOptions;
+use crate::transfer::io_error_to_transfer;
 
 /// Dispatches conditional writes to the native backend for the current
 /// platform.
@@ -302,8 +304,8 @@ impl Output for ConditionalWriterBackend {
     /// # Errors
     ///
     /// Returns a checkpoint or backend write error.
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.checkpoint_before_write()?;
+    fn write(&mut self, bytes: &[u8]) -> TransferResult<usize> {
+        self.checkpoint_before_write().map_err(io_error_to_transfer)?;
         match self {
             #[cfg(any(unix, windows))]
             Self::Native(backend) => Output::write(backend, bytes),
@@ -325,8 +327,8 @@ impl Output for ConditionalWriterBackend {
     /// # Errors
     ///
     /// Returns a checkpoint or backend write error.
-    fn write_vectored(&mut self, slices: &[&[u8]]) -> io::Result<usize> {
-        self.checkpoint_before_write()?;
+    fn write_vectored(&mut self, slices: &[&[u8]]) -> TransferResult<usize> {
+        self.checkpoint_before_write().map_err(io_error_to_transfer)?;
         match self {
             #[cfg(any(unix, windows))]
             Self::Native(backend) => Output::write_vectored(backend, slices),
@@ -344,7 +346,7 @@ impl Output for ConditionalWriterBackend {
     /// # Errors
     ///
     /// Returns the backend flush error.
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> TransferResult<()> {
         match self {
             #[cfg(any(unix, windows))]
             Self::Native(backend) => Output::flush(backend),
@@ -375,10 +377,10 @@ impl Output for ConditionalWriterBackend {
     /// The caller must ensure that `index..index + count` is a valid range in
     /// `input` and that adding `index` and `count` does not overflow, as
     /// required by [`Output::write_unchecked`].
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
         // SAFETY: delegated to the native backend with the caller-provided
         // valid range.
-        self.checkpoint_before_write()?;
+        self.checkpoint_before_write().map_err(io_error_to_transfer)?;
         match self {
             #[cfg(any(unix, windows))]
             Self::Native(backend) => unsafe { Output::write_unchecked(backend, input, index, count) },

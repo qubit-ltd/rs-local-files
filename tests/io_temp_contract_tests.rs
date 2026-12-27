@@ -125,7 +125,8 @@ fn test_owned_std_write_can_be_recovered_before_keep_and_persist() {
         .create_temp_file_with_options(&LocalTempFileOptions::new().with_parent(directory.path()))
         .expect("temporary file should be created in the destination filesystem");
     Output::write_fully(&mut keep_file, b"kept").expect("keep contents should be written");
-    let std_file = keep_file.into_std_write().into_inner();
+    let (std_file, deferred_error) = keep_file.into_std_write().into_inner();
+    assert!(deferred_error.is_none());
     let outcome = std_file.keep().expect("recovered temp file should be kept");
     assert_eq!(
         std::fs::read(outcome.path()).expect("kept file should be readable"),
@@ -138,7 +139,8 @@ fn test_owned_std_write_can_be_recovered_before_keep_and_persist() {
         .expect("second temporary file should be created in the destination filesystem");
     Output::write_fully(&mut persist_file, b"persisted").expect("persist contents should be written");
     let persist_target = directory.path().join("persisted.txt");
-    let std_file = persist_file.into_std_write().into_inner();
+    let (std_file, deferred_error) = persist_file.into_std_write().into_inner();
+    assert!(deferred_error.is_none());
     let _outcome = std_file
         .persist(&persist_target)
         .expect("recovered temp file should be persisted");

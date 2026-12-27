@@ -222,15 +222,17 @@ impl qubit_io::Input for LocalFileReader {
     /// # Errors
     ///
     /// Returns an I/O error if reading fails before any bytes are transferred.
-    fn read_vectored(&mut self, buffers: &mut [&mut [u8]]) -> io::Result<usize> {
+    fn read_vectored(&mut self, buffers: &mut [&mut [u8]]) -> qubit_io::TransferResult<usize> {
         if buffers.iter().all(|buffer| buffer.is_empty()) {
             return Ok(0);
         }
         #[cfg(test)]
-        crate::tests::native_io_fault_tests::check(crate::tests::native_io_fault_tests::NativeIoPoint::Read)?;
+        crate::tests::native_io_fault_tests::check(crate::tests::native_io_fault_tests::NativeIoPoint::Read)
+            .map_err(crate::transfer::io_read_error_to_transfer)?;
         #[cfg(windows)]
         {
             crate::read::read_vectored_fallback(&mut self.file, buffers)
+                .map_err(crate::transfer::io_read_error_to_transfer)
         }
         #[cfg(not(windows))]
         qubit_io::Input::read_vectored(&mut self.file, buffers)
@@ -256,12 +258,23 @@ impl qubit_io::Input for LocalFileReader {
     ///
     /// The caller must ensure `index..index + count` is within `output` and
     /// that calculating the range does not overflow.
-    unsafe fn read_unchecked(&mut self, output: &mut [u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn read_unchecked(
+        &mut self,
+        output: &mut [u8],
+        index: usize,
+        count: usize,
+    ) -> qubit_io::TransferResult<usize> {
         #[cfg(test)]
-        crate::tests::native_io_fault_tests::check(crate::tests::native_io_fault_tests::NativeIoPoint::Read)?;
+        crate::tests::native_io_fault_tests::check(crate::tests::native_io_fault_tests::NativeIoPoint::Read)
+            .map_err(crate::transfer::io_read_error_to_transfer)?;
         qubit_io::Input::read(&mut self.file, &mut output[index..index + count])
     }
 }
+
+// SAFETY: Native standard reads return an error only when that operation
+// transferred no bytes; the Windows vectored fallback suppresses errors after
+// a successful prefix and returns the prefix count instead.
+unsafe impl qubit_io::ExactReadProgress for LocalFileReader {}
 
 impl Seek for LocalFileReader {
     /// Moves the native file cursor and returns its new byte offset.

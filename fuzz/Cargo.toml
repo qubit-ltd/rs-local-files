@@ -10,9 +10,9 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "^0.4"
-qubit-io = "^0.19"
-qubit-atomic = { version = "0.19", path = "../../rs-atomic" }
-qubit-local-files = { path = "../", version = "^0.6" }
+qubit-io = "^0.21"
+qubit-atomic = { version = "^0.19" }
+qubit-local-files = { path = "..", version = "^0.6" }
 sha2 = { version = "^0.11", optional = true }
 
 [features]
