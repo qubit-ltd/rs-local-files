@@ -10,7 +10,6 @@
 use std::fs::File;
 use std::io;
 use std::io::ErrorKind;
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
@@ -36,6 +35,7 @@ use windows_sys::Win32::Storage::FileSystem::OPEN_EXISTING;
 use windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE;
 
 use super::FileIdentity;
+use crate::local::internal::file_move::wide_path;
 
 const SHARE_ALL: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
@@ -131,10 +131,7 @@ pub(super) fn verify_regular_no_reparse(file: &File) -> io::Result<()> {
 /// Returns an error if the path contains an interior NUL, opening fails, or the
 /// handle is not a regular non-reparse file.
 pub(super) fn open_host_file(path: &Path, access: u32) -> io::Result<File> {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    if wide[..wide.len() - 1].contains(&0) {
-        return Err(io::Error::new(ErrorKind::InvalidInput, "path contains an interior NUL"));
-    }
+    let wide = wide_path(path)?;
     // SAFETY: `wide` is NUL terminated and remains live for the synchronous
     // CreateFileW call. The returned handle is checked before ownership
     // transfer.
@@ -173,10 +170,7 @@ pub(super) fn open_host_file(path: &Path, access: u32) -> io::Result<File> {
 /// Returns an error if the path contains an interior NUL, opening fails, or the
 /// handle is not a real directory.
 pub(super) fn open_host_directory_no_reparse(path: &Path) -> io::Result<File> {
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
-    if wide[..wide.len() - 1].contains(&0) {
-        return Err(io::Error::new(ErrorKind::InvalidInput, "path contains an interior NUL"));
-    }
+    let wide = wide_path(path)?;
     // SAFETY: `wide` remains live through the synchronous call; the returned
     // handle is validated before ownership transfers to `File`.
     let handle = unsafe {
