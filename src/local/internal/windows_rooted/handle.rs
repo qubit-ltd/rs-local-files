@@ -13,7 +13,6 @@ use std::fs::File;
 use std::io::Error;
 use std::io::ErrorKind;
 use std::io::Result;
-use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
 use std::ptr::null;
@@ -37,6 +36,7 @@ use super::native::nt_open_at;
 use super::native::verify_not_name_surrogate;
 use super::native::verify_real_directory;
 use crate::local::LocalRelativePath;
+use crate::local::internal::file_move::wide_path;
 use crate::read;
 
 /// Opens an absolute root directory using ordinary final reparse-point
@@ -257,32 +257,6 @@ pub(super) fn open_entry_no_follow(
     nt_open_at(&parent, &name, access, disposition, options)
 }
 
-/// Converts a native path to a NUL-terminated UTF-16 string.
-/// Returns `InvalidInput` for an embedded native NUL.
-///
-/// # Parameters
-///
-/// - `path`: Native path to encode as UTF-16.
-///
-/// # Returns
-///
-/// The encoded path terminated by a NUL code unit.
-///
-/// # Errors
-///
-/// Returns `InvalidInput` when the path contains an embedded NUL.
-#[inline]
-fn wide_path(path: &Path) -> Result<Vec<u16>> {
-    let units: Vec<u16> = path.as_os_str().encode_wide().collect();
-    if units.contains(&0) {
-        return Err(Error::new(
-            ErrorKind::InvalidInput,
-            format!("path contains an interior NUL: {}", path.display()),
-        ));
-    }
-    Ok(units.into_iter().chain(Some(0)).collect())
-}
-
 /// Opens and verifies every parent component beneath the root.
 /// Returns the owned parent handle and final native name, propagating handle
 /// duplication, traversal, name-encoding, and directory verification errors.
@@ -380,7 +354,11 @@ pub(super) fn open_parent_for_rename(
 ///
 /// Returns `InvalidInput` for an empty path and propagates duplication, native
 /// open/inspection, and name-encoding errors.
-fn open_parent_with_access(root: &File, path: &LocalRelativePath, access: u32) -> Result<(File, OsString)> {
+fn open_parent_with_access(
+    root: &File,
+    path: &LocalRelativePath,
+    access: u32,
+) -> Result<(File, OsString)> {
     let mut components: Vec<OsString> = path
         .as_path()
         .components()
