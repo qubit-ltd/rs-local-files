@@ -18,6 +18,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use qubit_io::Output;
+use qubit_io::TransferResult;
 
 use super::super::ConditionalBackend;
 use super::super::ConditionalEntry;
@@ -43,6 +44,8 @@ use crate::options::LocalWriteMetadataPolicy;
 use crate::options::LocalWriteOptions;
 use crate::outcome::LocalConditionalPublicationState;
 use crate::recovery::LocalRecoveryFileRole;
+use crate::transfer::io_error_to_transfer;
+use crate::transfer::io_exact_error_to_transfer;
 
 const COPY_BUFFER_SIZE: usize = 64 * 1024;
 
@@ -715,13 +718,14 @@ impl Output for WindowsConditionalBackend {
     ///
     /// Returns an I/O error if the candidate handle is closed or the write
     /// fails.
-    fn write_vectored(&mut self, slices: &[&[u8]]) -> io::Result<usize> {
+    fn write_vectored(&mut self, slices: &[&[u8]]) -> TransferResult<usize> {
         let file = self
             .candidate_file
             .as_mut()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "conditional candidate is closed"))?;
+            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "conditional candidate is closed"))
+            .map_err(io_exact_error_to_transfer)?;
         let slices: Vec<io::IoSlice<'_>> = slices.iter().map(|slice| io::IoSlice::new(slice)).collect();
-        Write::write_vectored(file, &slices)
+        Write::write_vectored(file, &slices).map_err(io_error_to_transfer)
     }
 
     /// Writes the requested candidate byte range without additional bounds
@@ -746,12 +750,13 @@ impl Output for WindowsConditionalBackend {
     ///
     /// Returns an I/O error if the candidate handle is closed or the write
     /// fails.
-    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> io::Result<usize> {
+    unsafe fn write_unchecked(&mut self, input: &[u8], index: usize, count: usize) -> TransferResult<usize> {
         let file = self
             .candidate_file
             .as_mut()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "conditional candidate is closed"))?;
-        Write::write(file, &input[index..index + count])
+            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "conditional candidate is closed"))
+            .map_err(io_exact_error_to_transfer)?;
+        Write::write(file, &input[index..index + count]).map_err(io_error_to_transfer)
     }
 
     /// Flushes buffered candidate bytes to the staged file.
@@ -764,12 +769,14 @@ impl Output for WindowsConditionalBackend {
     ///
     /// Returns an I/O error if the candidate handle is closed or flushing
     /// fails.
-    fn flush(&mut self) -> io::Result<()> {
+    fn flush(&mut self) -> TransferResult<()> {
         Write::flush(
             self.candidate_file
                 .as_mut()
-                .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "conditional candidate is closed"))?,
+                .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "conditional candidate is closed"))
+                .map_err(io_exact_error_to_transfer)?,
         )
+        .map_err(io_error_to_transfer)
     }
 }
 

@@ -171,17 +171,13 @@ fn create_current_steps_reparse_link(link: &Path) {
     assert_eq!(print_name_length, 10, "five raw UTF-16 code units occupy ten bytes");
     let substitute_offset = 20 + usize::from(substitute_name_offset);
     let substitute_length = usize::from(substitute_name_length);
-    let actual: Vec<u16> = readback[substitute_offset..substitute_offset + substitute_length]
-        .chunks_exact(2)
-        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
-        .collect();
+    let (substitute_units, _) = readback[substitute_offset..substitute_offset + substitute_length].as_chunks::<2>();
+    let actual: Vec<u16> = substitute_units.iter().copied().map(u16::from_le_bytes).collect();
     assert_eq!(actual, RAW_TARGET, "fixture must preserve the raw UTF-16 substitute");
     let print_offset = 20 + usize::from(print_name_offset);
     let print_length = usize::from(print_name_length);
-    let actual_print: Vec<u16> = readback[print_offset..print_offset + print_length]
-        .chunks_exact(2)
-        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
-        .collect();
+    let (print_units, _) = readback[print_offset..print_offset + print_length].as_chunks::<2>();
+    let actual_print: Vec<u16> = print_units.iter().copied().map(u16::from_le_bytes).collect();
     assert_eq!(
         actual_print, RAW_TARGET,
         "fixture print name should match the raw UTF-16 target"

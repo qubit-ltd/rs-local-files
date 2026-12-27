@@ -34,10 +34,7 @@ fn with_verbatim_prefix(path: &Path) -> PathBuf {
 fn with_disk_prefix(path: &Path) -> PathBuf {
     let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     let verbatim_prefix: Vec<u16> = r"\\?\".encode_utf16().collect();
-    let disk_path = wide
-        .as_slice()
-        .strip_prefix(verbatim_prefix.as_slice())
-        .unwrap_or(&wide);
+    let disk_path = wide.strip_prefix(verbatim_prefix.as_slice()).unwrap_or(&wide);
     PathBuf::from(OsString::from_wide(disk_path))
 }
 

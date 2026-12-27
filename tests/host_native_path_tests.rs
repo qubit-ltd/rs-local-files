@@ -452,7 +452,7 @@ fn test_host_windows_long_path_conditional_publication() {
         )
         .expect("open long conditional writer");
     Output::write_fully(&mut writer, b"conditional payload").expect("write payload");
-    writer.commit().expect("publish long conditional target");
+    let _outcome = writer.commit().expect("publish long conditional target");
     assert_eq!(
         fs::read(path).expect("read long conditional target"),
         b"conditional payload"

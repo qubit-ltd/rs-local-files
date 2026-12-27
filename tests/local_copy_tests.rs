@@ -1060,7 +1060,7 @@ fn test_copy_directory_to_windows_long_path() {
     }
     fs::create_dir_all(&target_parent).expect("create long target parent");
     let target = target_parent.join("target");
-    LocalFileSystem::host()
+    let _outcome = LocalFileSystem::host()
         .expect("Host filesystem")
         .copy_with_options(&source, &target, &LocalCopyOptions::new().with_tree_source())
         .expect("copy tree to long path");

@@ -987,9 +987,10 @@ fn sid_string(bytes: &[u8]) -> Option<String> {
         .iter()
         .fold(0u64, |value, byte| (value << 8) | u64::from(*byte));
     let mut result = format!("S-{}-{}", bytes[0], authority);
-    for chunk in bytes[8..sid_size].chunks_exact(4) {
+    let (subauthorities, _) = bytes[8..sid_size].as_chunks::<4>();
+    for &subauthority in subauthorities {
         result.push('-');
-        result.push_str(&u32::from_le_bytes(chunk.try_into().ok()?).to_string());
+        result.push_str(&u32::from_le_bytes(subauthority).to_string());
     }
     Some(result)
 }

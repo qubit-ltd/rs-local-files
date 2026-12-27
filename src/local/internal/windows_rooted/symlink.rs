@@ -601,10 +601,8 @@ fn read_u32(buffer: &[u8], offset: usize) -> Result<u32> {
 /// - `length`: UTF-16 byte length of the requested range.
 fn read_wide_range(buffer: &[u8], record_length: usize, offset: usize, length: usize) -> Result<Vec<u16>> {
     let (start, end) = wide_range(record_length, offset, length)?;
-    Ok(buffer[start..end]
-        .chunks_exact(size_of::<u16>())
-        .map(|bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
-        .collect())
+    let (units, _) = buffer[start..end].as_chunks::<{ size_of::<u16>() }>();
+    Ok(units.iter().copied().map(u16::from_le_bytes).collect())
 }
 
 /// Validates a UTF-16 range and returns its byte bounds without allocating.

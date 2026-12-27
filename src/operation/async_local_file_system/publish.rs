@@ -1876,7 +1876,20 @@ mod relative_host_publish_tests {
                 let settlement = block_on(retry.wait_settlement());
                 assert_eq!(settlement.effects.len(), 1);
                 assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+            } else {
+                drop(returned_access);
             }
+
+            // Resource cleanup runs asynchronously after the last access token
+            // is dropped. Keep both parent fixtures alive until it finishes.
+            let shutdown = manager.request_shutdown(qubit_operation::ShutdownMode::Drain);
+            let result = shutdown.wait_for(std::time::Duration::from_secs(5)).unwrap();
+            assert!(
+                matches!(result, qubit_operation::ShutdownWait::Completed(_)),
+                "temporary file cleanup did not settle for {fault_name}: {result:?}"
+            );
+            assert!(!temp_path.try_exists().unwrap());
+            assert!(!unrelated_temp_path.try_exists().unwrap());
         }
     }
 

@@ -192,10 +192,11 @@ impl LocalFileReader {
         {
             if let [buffer] = buffers {
                 let mut slices = [&mut buffer[..]];
-                return qubit_io::Input::read_vectored(self, &mut slices);
+                return qubit_io::Input::read_vectored(self, &mut slices)
+                    .map_err(crate::transfer::transfer_error_to_io);
             }
             let mut slices = crate::vectored::byte_slices_mut(buffers)?;
-            qubit_io::Input::read_vectored(self, &mut slices)
+            qubit_io::Input::read_vectored(self, &mut slices).map_err(crate::transfer::transfer_error_to_io)
         }
     }
 }
