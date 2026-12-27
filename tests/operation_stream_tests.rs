@@ -3328,7 +3328,11 @@ fn test_staged_writer_parent_preparation_failure_retains_actual_progress() {
         } else {
             "host-atomic-parent-after-create"
         };
-        let selector_path = target.clone();
+        let selector_path = if rooted || cfg!(windows) {
+            target.clone()
+        } else {
+            std::fs::canonicalize(directory.path()).unwrap().join(&relative)
+        };
         let fault = install_test_fault_shared_for_path(selector, &selector_path).unwrap();
         let (mut opening, facts) = filesystem
             .submit_open_writer(
