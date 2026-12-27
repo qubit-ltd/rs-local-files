@@ -206,7 +206,7 @@ jobs:
         run: RUSTDOCFLAGS="-D warnings -D missing-docs" cargo +1.100.1 doc --locked --all-features --no-deps --verbose
 
   rust-ci:
-    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8
+    uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@main
     with:
       # Source CI is owned by the root verify job. Reusable infrastructure
       # verification, coverage, and Pages jobs remain owned by this workflow;
