@@ -354,11 +354,7 @@ pub(super) fn open_parent_for_rename(
 ///
 /// Returns `InvalidInput` for an empty path and propagates duplication, native
 /// open/inspection, and name-encoding errors.
-fn open_parent_with_access(
-    root: &File,
-    path: &LocalRelativePath,
-    access: u32,
-) -> Result<(File, OsString)> {
+fn open_parent_with_access(root: &File, path: &LocalRelativePath, access: u32) -> Result<(File, OsString)> {
     let mut components: Vec<OsString> = path
         .as_path()
         .components()

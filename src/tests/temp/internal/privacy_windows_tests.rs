@@ -49,15 +49,9 @@ fn open_directory(path: &Path) -> File {
 fn test_owner_policy_windows_create_apply_verify_uses_exact_dacl_mask() {
     let fixture = tempdir().unwrap();
     let parent = open_directory(fixture.path());
-    let policy =
-        LocalOwnerAccessPolicy::new().with_windows_masks(OWNER_DIRECTORY_MASK, OWNER_FILE_MASK);
-    let file = privacy_windows::create_owner_entry_at(
-        &parent,
-        OsStr::new("owner-policy-entry"),
-        false,
-        &policy,
-    )
-    .expect("create exact-owner file");
+    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(OWNER_DIRECTORY_MASK, OWNER_FILE_MASK);
+    let file = privacy_windows::create_owner_entry_at(&parent, OsStr::new("owner-policy-entry"), false, &policy)
+        .expect("create exact-owner file");
 
     privacy_windows::verify_owner_access(&file, false, &policy).expect("verify created owner ACL");
     privacy_windows::apply_owner_access(&file, false, &policy).expect("reapply exact owner ACL");
@@ -69,22 +63,14 @@ fn test_owner_policy_windows_create_apply_verify_uses_exact_dacl_mask() {
 fn test_owner_policy_windows_directory_create_apply_verify_uses_exact_dacl_mask() {
     let fixture = tempdir().unwrap();
     let parent = open_directory(fixture.path());
-    let policy =
-        LocalOwnerAccessPolicy::new().with_windows_masks(OWNER_DIRECTORY_MASK, OWNER_FILE_MASK);
-    let directory = privacy_windows::create_owner_entry_at(
-        &parent,
-        OsStr::new("owner-policy-directory"),
-        true,
-        &policy,
-    )
-    .expect("create exact-owner directory");
+    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(OWNER_DIRECTORY_MASK, OWNER_FILE_MASK);
+    let directory =
+        privacy_windows::create_owner_entry_at(&parent, OsStr::new("owner-policy-directory"), true, &policy)
+            .expect("create exact-owner directory");
 
-    privacy_windows::verify_owner_access(&directory, true, &policy)
-        .expect("verify created directory ACL");
-    privacy_windows::apply_owner_access(&directory, true, &policy)
-        .expect("reapply exact directory ACL");
-    privacy_windows::verify_owner_access(&directory, true, &policy)
-        .expect("verify applied directory ACL");
+    privacy_windows::verify_owner_access(&directory, true, &policy).expect("verify created directory ACL");
+    privacy_windows::apply_owner_access(&directory, true, &policy).expect("reapply exact directory ACL");
+    privacy_windows::verify_owner_access(&directory, true, &policy).expect("verify applied directory ACL");
 }
 
 #[cfg(windows)]
@@ -93,17 +79,11 @@ fn test_owner_policy_windows_apply_without_write_dac_fails_without_acl_expansion
     let fixture = tempdir().unwrap();
     let parent = open_directory(fixture.path());
     let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0013_0189, 0x0013_0089);
-    let file = privacy_windows::create_owner_entry_at(
-        &parent,
-        OsStr::new("owner-policy-read-control"),
-        false,
-        &policy,
-    )
-    .expect("create owner file with read-control access");
+    let file = privacy_windows::create_owner_entry_at(&parent, OsStr::new("owner-policy-read-control"), false, &policy)
+        .expect("create owner file with read-control access");
 
     assert!(privacy_windows::apply_owner_access(&file, false, &policy).is_err());
-    privacy_windows::verify_owner_access(&file, false, &policy)
-        .expect("failed apply must preserve exact ACL");
+    privacy_windows::verify_owner_access(&file, false, &policy).expect("failed apply must preserve exact ACL");
 }
 
 #[cfg(windows)]
@@ -118,9 +98,8 @@ fn test_owner_policy_windows_missing_creation_rights_fail_before_mutation() {
     ] {
         let mask = 0x0013_0189 & !missing;
         let policy = LocalOwnerAccessPolicy::new().with_windows_masks(mask, mask);
-        let error =
-            privacy_windows::create_owner_entry_at(&parent, OsStr::new(name), false, &policy)
-                .expect_err("missing creation rights must fail before mutation");
+        let error = privacy_windows::create_owner_entry_at(&parent, OsStr::new(name), false, &policy)
+            .expect_err("missing creation rights must fail before mutation");
         assert!(error.retained.is_none(), "no entry was created");
         assert!(fixture.path().join(name).symlink_metadata().is_err());
     }
@@ -131,17 +110,11 @@ fn test_owner_policy_windows_missing_creation_rights_fail_before_mutation() {
 fn test_owner_policy_windows_verification_failure_retains_created_resource() {
     let fixture = tempdir().unwrap();
     let parent = open_directory(fixture.path());
-    let policy =
-        LocalOwnerAccessPolicy::new().with_windows_masks(OWNER_DIRECTORY_MASK, OWNER_FILE_MASK);
+    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(OWNER_DIRECTORY_MASK, OWNER_FILE_MASK);
     privacy_windows::fail_once_at(privacy_windows::FailurePoint::AclReadback);
 
-    let error = privacy_windows::create_owner_entry_at(
-        &parent,
-        OsStr::new("owner-policy-recovery"),
-        false,
-        &policy,
-    )
-    .expect_err("injected verification failure");
+    let error = privacy_windows::create_owner_entry_at(&parent, OsStr::new("owner-policy-recovery"), false, &policy)
+        .expect_err("injected verification failure");
     assert_eq!(error.source.to_string(), "injected AclReadback failure");
     assert!(
         error.retained.is_some(),
