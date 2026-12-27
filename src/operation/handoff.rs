@@ -992,7 +992,10 @@ mod tests {
         )
         .expect("stage admitted");
         gate.wait_until_entered();
-        let _ = operation.request_stop(qubit_operation::StopReason::UserCancelled);
+        assert_eq!(
+            operation.request_stop(qubit_operation::StopReason::UserCancelled),
+            qubit_operation::StopRequestStatus::Accepted
+        );
         gate.release();
         assert!(matches!(
             block_on(operation.wait_outcome()).expect("operation outcome"),

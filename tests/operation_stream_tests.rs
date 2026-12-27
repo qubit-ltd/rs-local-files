@@ -1888,7 +1888,11 @@ fn test_stream_handle_permit_lives_until_worker_cleanup_settles() {
         .unwrap();
     let mut reader = match second.wait_outcome().unwrap() {
         OperationOutcome::Succeeded(reader) => reader,
-        _ => panic!("second reader open failed"),
+        OperationOutcome::Failed(error) => panic!("second reader open failed after first settlement: {error:?}"),
+        OperationOutcome::Stopped(_) => panic!("second reader open stopped after first settlement"),
+        OperationOutcome::ChildFailed(_) => panic!("second reader open reported child failure"),
+        OperationOutcome::Panicked(_) => panic!("second reader open panicked"),
+        OperationOutcome::ExecutionFailed(_) => panic!("second reader open execution failed"),
     };
     poll_worker(|cx| std::pin::pin!(reader.close()).poll(cx)).unwrap();
     drop(reader);
