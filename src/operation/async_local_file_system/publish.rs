@@ -1849,9 +1849,9 @@ mod relative_host_publish_tests {
                     assert!(settlement.effects[0].description.as_str().contains("temporary"));
                 }
             }
-            if expected_access == crate::LocalTempAccessState::ReadOnly {
+            let returned_access = if expected_access == crate::LocalTempAccessState::ReadOnly {
                 let fault = install_test_fault_shared_for_path("temp-seal-file-sync-before", &temp_path).unwrap();
-                let (mut retry, _, retry_facts) = filesystem
+                let (mut retry, retry_access, retry_facts) = filesystem
                     .submit_temp_lifecycle(
                         &manager,
                         Default::default(),
@@ -1876,17 +1876,22 @@ mod relative_host_publish_tests {
                 let settlement = block_on(retry.wait_settlement());
                 assert_eq!(settlement.effects.len(), 1);
                 assert_eq!(settlement.effects[0].fact, qubit_operation::EffectFact::Known);
+                retry_access
             } else {
-                drop(returned_access);
-            }
+                returned_access
+            };
+            drop(returned_access);
 
             // Resource cleanup runs asynchronously after the last access token
             // is dropped. Keep both parent fixtures alive until it finishes.
             let shutdown = manager.request_shutdown(qubit_operation::ShutdownMode::Drain);
             let result = shutdown.wait_for(std::time::Duration::from_secs(5)).unwrap();
-            assert!(
-                matches!(result, qubit_operation::ShutdownWait::Completed(_)),
-                "temporary file cleanup did not settle for {fault_name}: {result:?}"
+            let qubit_operation::ShutdownWait::Completed(report) = result else {
+                panic!("temporary file cleanup did not settle for {fault_name}: {result:?}");
+            };
+            assert_eq!(
+                report.snapshot.recovery_groups, 0,
+                "temporary file cleanup required recovery for {fault_name}"
             );
             assert!(!temp_path.try_exists().unwrap());
             assert!(!unrelated_temp_path.try_exists().unwrap());
