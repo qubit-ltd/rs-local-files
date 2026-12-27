@@ -19,12 +19,21 @@ use std::path::Path;
 #[cfg(windows)]
 use tempfile::tempdir;
 #[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::DELETE;
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+#[cfg(windows)]
+use windows_sys::Win32::Storage::FileSystem::FILE_WRITE_ATTRIBUTES;
 
 #[cfg(windows)]
 use crate::policy::LocalOwnerAccessPolicy;
 #[cfg(windows)]
 use crate::temp::internal::privacy_windows;
+
+#[cfg(windows)]
+const OWNER_FILE_MASK: u32 = 0x0016_0089 | DELETE;
+#[cfg(windows)]
+const OWNER_DIRECTORY_MASK: u32 = OWNER_FILE_MASK | FILE_WRITE_ATTRIBUTES;
 
 #[cfg(windows)]
 fn open_directory(path: &Path) -> File {
@@ -40,7 +49,8 @@ fn open_directory(path: &Path) -> File {
 fn test_owner_policy_windows_create_apply_verify_uses_exact_dacl_mask() {
     let fixture = tempdir().unwrap();
     let parent = open_directory(fixture.path());
-    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0016_0189, 0x0016_0089);
+    let policy =
+        LocalOwnerAccessPolicy::new().with_windows_masks(OWNER_DIRECTORY_MASK, OWNER_FILE_MASK);
     let file = privacy_windows::create_owner_entry_at(&parent, OsStr::new("owner-policy-entry"), false, &policy)
         .expect("create exact-owner file");
 
@@ -54,7 +64,8 @@ fn test_owner_policy_windows_create_apply_verify_uses_exact_dacl_mask() {
 fn test_owner_policy_windows_directory_create_apply_verify_uses_exact_dacl_mask() {
     let fixture = tempdir().unwrap();
     let parent = open_directory(fixture.path());
-    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0016_0189, 0x0016_0089);
+    let policy =
+        LocalOwnerAccessPolicy::new().with_windows_masks(OWNER_DIRECTORY_MASK, OWNER_FILE_MASK);
     let directory =
         privacy_windows::create_owner_entry_at(&parent, OsStr::new("owner-policy-directory"), true, &policy)
             .expect("create exact-owner directory");
@@ -101,11 +112,13 @@ fn test_owner_policy_windows_missing_creation_rights_fail_before_mutation() {
 fn test_owner_policy_windows_verification_failure_retains_created_resource() {
     let fixture = tempdir().unwrap();
     let parent = open_directory(fixture.path());
-    let policy = LocalOwnerAccessPolicy::new().with_windows_masks(0x0016_0189, 0x0016_0089);
+    let policy =
+        LocalOwnerAccessPolicy::new().with_windows_masks(OWNER_DIRECTORY_MASK, OWNER_FILE_MASK);
     privacy_windows::fail_once_at(privacy_windows::FailurePoint::AclReadback);
 
     let error = privacy_windows::create_owner_entry_at(&parent, OsStr::new("owner-policy-recovery"), false, &policy)
         .expect_err("injected verification failure");
+    assert_eq!(error.source.to_string(), "injected AclReadback failure");
     assert!(
         error.retained.is_some(),
         "created object must retain its recovery owner"
