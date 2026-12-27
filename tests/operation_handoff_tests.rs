@@ -758,7 +758,7 @@ fn test_rooted_export_is_denied_by_default_and_allowed_only_by_explicit_option()
 
 #[test]
 fn test_stream_cancellation_interrupts_a_pending_owned_input() {
-    struct PendingInput;
+    struct PendingInput(std::sync::mpsc::Sender<()>);
     impl AsyncInput for PendingInput {
         type Item = u8;
         unsafe fn poll_read_unchecked(
@@ -768,25 +768,37 @@ fn test_stream_cancellation_interrupts_a_pending_owned_input() {
             _index: usize,
             _count: usize,
         ) -> Poll<qubit_io::TransferResult<usize>> {
+            let _ = self.0.send(());
             Poll::Pending
         }
     }
 
     let (manager, executor, filesystem) = setup();
+    let (pending_tx, pending_rx) = std::sync::mpsc::channel();
     let mut operation = stage_stream(
         filesystem,
         executor,
         &manager.as_async(),
         OperationOptions::default(),
-        PendingInput,
+        PendingInput(pending_tx),
         LocalStageOptions::default(),
     )
     .unwrap();
-    let _ = operation.request_stop(StopReason::UserCancelled);
-    assert!(matches!(
-        block_on(operation.wait_outcome()).unwrap(),
-        OperationOutcome::Stopped(_) | OperationOutcome::Failed(LocalStageFailure::Stopped)
-    ));
+    pending_rx
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("worker should poll the pending input before cancellation");
+    assert_eq!(
+        operation.request_stop(StopReason::UserCancelled),
+        qubit_operation::StopRequestStatus::Accepted
+    );
+    let outcome = block_on(operation.wait_outcome()).unwrap();
+    assert!(
+        matches!(
+            &outcome,
+            OperationOutcome::Stopped(_) | OperationOutcome::Failed(LocalStageFailure::Stopped)
+        ),
+        "pending input should stop after cancellation"
+    );
 }
 
 #[test]
