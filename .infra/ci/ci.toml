@@ -7,3 +7,4 @@ fuzz_max_len = 4096
 coverage_cfg_clippy = false
 audit_cached_fallback = true
 matrix = ".infra/ci/project-cargo-matrix.json"
+matrix_jobs = 2

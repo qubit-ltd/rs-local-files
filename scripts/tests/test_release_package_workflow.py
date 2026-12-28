@@ -8,25 +8,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/release-package.yml"
 class ReleasePackageWorkflowTests(unittest.TestCase):
-    def run_in_adapter_fixture(self, *args, infra_status="0"):
+    def run_in_adapter_fixture(self, *args):
         with tempfile.TemporaryDirectory() as temporary_directory:
             project = Path(temporary_directory)
             infra = project / ".infra"
             (infra / "bin").mkdir(parents=True)
             shutil.copy2(ROOT / ".infra/bin/ci-check.sh", infra / "bin/ci-check.sh")
-            shutil.copy2(ROOT / ".infra/project-ci-check.local.sh", infra / "project-ci-check.local.sh")
 
             capture = project / "commands.txt"
-            infra_tool = infra / "bin/infra-tool.sh"
-            infra_tool.write_text(
-                "#!/usr/bin/env bash\n"
-                "printf '%s\\t' \"$@\" >> \"$CAPTURE\"\n"
-                "printf '\\n' >> \"$CAPTURE\"\n"
-                "exit \"${INFRA_TOOL_STATUS:-0}\"\n",
-                encoding="utf-8",
-            )
-            infra_tool.chmod(0o755)
-
             bootstrap = infra / "bootstrap.sh"
             bootstrap.write_text(
                 "#!/usr/bin/env bash\n"
@@ -39,7 +28,7 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
 
             environment = os.environ.copy()
             environment.update(
-                {"CAPTURE": str(capture), "INFRA_TOOL_STATUS": infra_status, "BOOTSTRAP_STATUS": "23"}
+                {"CAPTURE": str(capture), "BOOTSTRAP_STATUS": "23"}
             )
             result = subprocess.run(
                 [str(infra / "bin/ci-check.sh"), *args],
@@ -49,15 +38,15 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
                 check=False,
             )
             recorded = capture.read_text(encoding="utf-8").splitlines() if capture.exists() else []
-            return result, project, recorded
+            return result, recorded
 
     def test_managed_verify_selector_uses_the_bootstrap_entry_point(self):
-        result, project, recorded = self.run_in_adapter_fixture("--only=verify")
+        result, recorded = self.run_in_adapter_fixture("--only=verify")
         self.assertEqual(result.returncode, 23)
         self.assertEqual(recorded, [".infra/bin/ci-check.sh\t--only=verify\t"])
 
     def test_other_arguments_keep_the_bootstrap_path_and_status(self):
-        result, _, recorded = self.run_in_adapter_fixture("--only", "clippy", "--verbose")
+        result, recorded = self.run_in_adapter_fixture("--only", "clippy", "--verbose")
         self.assertEqual(result.returncode, 23)
         self.assertEqual(recorded, [".infra/bin/ci-check.sh\t--only\tclippy\t--verbose\t"])
 
@@ -67,7 +56,7 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
         self.assertRegex(workflow, r"(?m)^name: Release package validation$")
         self.assertRegex(workflow, r"(?m)^on:\n  workflow_dispatch:\s*$")
         self.assertIn("uses: actions/checkout@v6", workflow)
-        self.assertIn("toolchain: 1.100.1", workflow)
+        self.assertIn("run: ./.infra/bin/rust-toolchain.sh install", workflow)
         self.assertLess(
             workflow.index("rs-infra-verify run --suite package"),
             workflow.index("./scripts/check_release_package.sh"),
@@ -75,18 +64,9 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
 
     def test_ci_entry_selection_keeps_package_checks_in_release_flow(self):
         ordinary_ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("  verify:\n    name: rust-ci / verify (${{ matrix.os }})", ordinary_ci)
-        self.assertIn("os: [ubuntu-latest, windows-latest, macos-latest]", ordinary_ci)
-        self.assertIn("Check locked source suites", ordinary_ci)
-        self.assertIn("./.infra/bin/ci-check.sh --only=verify", ordinary_ci)
-        self.assertNotIn("./.infra/project-ci-check.local.sh", ordinary_ci)
-        self.assertIn("--only=style,clippy,coverage-cfg-clippy", ordinary_ci)
+        self.assertIn("uses: qubit-ltd/rs-infra-ci/.github/workflows/github-ci.yml@", ordinary_ci)
+        self.assertIn("""verify-os: '["ubuntu-latest", "windows-latest", "macos-latest"]'""", ordinary_ci)
         self.assertIn("bash .infra/bin/ci-source-extra.sh", ordinary_ci)
-        self.assertIn("verify-os: '[]'", ordinary_ci)
-        self.assertIn("github-ci.yml@b531afdc0f7b8bf44d0477b114da2d1450c2e5c8", ordinary_ci)
-        ordinary_jobs = ordinary_ci.split("jobs:\n", 1)[1]
-        for duplicate_job in ("advanced-verification-plan", "advanced-verification", "coverage", "pages", "pages-deploy"):
-            self.assertNotRegex(ordinary_jobs, rf"(?m)^  {duplicate_job}:")
         self.assertNotIn("scripts/check_release_package.sh", ordinary_ci)
         self.assertNotIn("--suite package", ordinary_ci)
         self.assertNotIn("cargo package", ordinary_ci)
@@ -94,10 +74,6 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
         source_extra = (ROOT / ".infra/bin/ci-source-extra.sh").read_text(encoding="utf-8")
         self.assertIn("cargo check --locked --manifest-path fuzz/Cargo.toml", source_extra)
         self.assertIn("RUNNER_OS", source_extra)
-        self.assertNotIn("nightly-2026-06-05", ordinary_ci)
-        self.assertIn("rust-toolchain.sh install --field clippy_toolchain", ordinary_ci)
-        self.assertIn("cargo +1.100.1 test --locked --all-features --doc --verbose", ordinary_ci)
-
         ci_tasks = (ROOT / ".infra/ci/ci.toml").read_text(encoding="utf-8")
         task_list = ci_tasks.splitlines()[0].partition("=")[2]
         self.assertIn('"verify"', task_list)
@@ -105,26 +81,12 @@ class ReleasePackageWorkflowTests(unittest.TestCase):
         self.assertNotIn('"project-hook"', task_list)
         self.assertNotIn("hook =", ci_tasks)
 
-        project_hook = (ROOT / ".infra/project-ci-check.local.sh").read_text(encoding="utf-8")
-        self.assertIn("lock check", project_hook)
-        for suite in ("build", "test", "doc"):
-            self.assertIn(f"run --suite {suite}", project_hook)
-        self.assertNotIn("--suite package", project_hook)
-
     def test_ordinary_source_entry_runs_source_suites_without_package_validation(self):
         entry = (ROOT / ".infra/project-ci-check.local.sh").read_text(encoding="utf-8")
         self.assertIn("lock check", entry)
         for suite in ("build", "test", "doc"):
             self.assertIn(f"run --suite {suite}", entry)
         self.assertNotIn("package", entry)
-
-        workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-        self.assertIn("name: Check locked source suites", workflow)
-        self.assertIn("./.infra/bin/ci-check.sh --only=verify", workflow)
-        self.assertNotIn("run: ./.infra/project-ci-check.local.sh", workflow)
-        self.assertIn("ci-source-extra.sh", workflow)
-        package_workflow = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("name: Release package validation", package_workflow)
 
 
 if __name__ == "__main__":

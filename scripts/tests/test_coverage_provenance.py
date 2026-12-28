@@ -30,12 +30,13 @@ def load_script():
 class CoverageProvenanceTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="coverage provenance ")
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         (self.root / ".git").mkdir()
         (self.root / ".infra/coverage").mkdir(parents=True)
         (self.root / ".infra/coverage/coverage.json").write_text("{}", encoding="utf-8")
         (self.root / ".infra/tools").mkdir(parents=True)
-        (self.root / ".infra/tools/defaults.toml").write_text('build_toolchain = "stable"\n', encoding="utf-8")
+        defaults = Path(".infra/tools/defaults.toml")
+        shutil.copyfile(SCRIPT.parents[1] / defaults, self.root / defaults)
         subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         subprocess.run(["git", "-C", str(self.root), "config", "user.email", "coverage@example.invalid"], check=True)
         subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Coverage Test"], check=True)
@@ -1670,6 +1671,8 @@ while True:
 
     def test_resolved_path_dependency_sources_include_adjacent_local_packages(self):
         root = self.root
+        module = load_script()
+        toolchain = module.configured_build_toolchain(root)
         (root / "Cargo.toml").write_text(
             '[package]\nname="fixture-root"\nversion="0.1.0"\nedition="2021"\n'
             '[dependencies]\nleft={package="shared-local",path="deps/left"}\n'
@@ -1689,14 +1692,15 @@ while True:
         subprocess.run(["git", "-C", str(root), "commit", "-qm", "fixture"], check=True)
         metadata = subprocess.run(
             ["cargo", "metadata", "--format-version", "1", "--manifest-path", str(root / "Cargo.toml")],
-            cwd=root, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+            cwd=root, env={**os.environ, "RUSTUP_TOOLCHAIN": toolchain},
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
         )
         package_id = next(package["id"] for package in json.loads(metadata.stdout)["packages"]
                           if package["name"] == "fixture-root")
-        capture = load_script().capture_path_dependency_inputs
+        capture = module.capture_path_dependency_inputs
         facts = {
             "manifest_path": str(root / "Cargo.toml"),
-            "toolchain": "stable",
+            "toolchain": toolchain,
             "features": ["all-features"],
             "target": os.environ.get("CARGO_BUILD_TARGET"),
             "locked": True,
@@ -1777,6 +1781,8 @@ while True:
     def test_production_path_inputs_ignore_generated_files_and_detect_dependency_mutation(self):
         module = load_script()
         root = self.root
+        toolchain = module.configured_build_toolchain(root)
+        cargo_env = {**os.environ, "RUSTUP_TOOLCHAIN": toolchain}
         dependency_temp = tempfile.TemporaryDirectory(prefix="coverage dependency ", dir=root.parent)
         self.addCleanup(dependency_temp.cleanup)
         dependency = Path(dependency_temp.name)
@@ -1798,6 +1804,7 @@ while True:
             subprocess.run(["git", "-C", str(repo), "commit", "-qm", "fixture"], check=True)
         (root / "Cargo.lock").unlink(missing_ok=True)
         lock_result = subprocess.run(["cargo", "generate-lockfile", "--manifest-path", str(root / "Cargo.toml")],
+                                     cwd=root, env=cargo_env,
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.assertEqual(lock_result.returncode, 0, lock_result.stderr)
         subprocess.run(["git", "-C", str(root), "add", "Cargo.lock"], check=True)
@@ -1814,12 +1821,13 @@ while True:
         subprocess.run(["git", "-C", str(dependency), "add", "-f", "target/source.rs"], check=True)
         subprocess.run(["git", "-C", str(dependency), "commit", "-qm", "track target source"], check=True)
         facts = {
-            "manifest_path": str(root / "Cargo.toml"), "toolchain": "stable",
+            "manifest_path": str(root / "Cargo.toml"), "toolchain": toolchain,
             "features": ["all-features"], "target": os.environ.get("CARGO_BUILD_TARGET"),
             "locked": True,
             "package_ids": [next(package["id"] for package in json.loads(subprocess.run(
                 ["cargo", "metadata", "--format-version", "1", "--locked", "--manifest-path",
-                 str(root / "Cargo.toml")], cwd=root, text=True, capture_output=True, check=True).stdout)["packages"]
+                 str(root / "Cargo.toml")], cwd=root, env=cargo_env,
+                text=True, capture_output=True, check=True).stdout)["packages"]
                                     if package["name"] == "fixture-root")],
         }
         before = module.capture_path_dependency_inputs(root, facts)

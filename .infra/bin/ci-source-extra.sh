@@ -69,6 +69,13 @@ if [ "$RUNNER_OS" != Windows ]; then
   cargo test --locked --test security_observation_contract_tests
 fi
 if [ "$RUNNER_OS" = Linux ]; then
+  tool_default() {
+    python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)[sys.argv[1]])' "$1" \
+      < .infra/tools/defaults.toml
+  }
+  nightly_toolchain=$(tool_default nightly_toolchain)
+  build_toolchain=$(tool_default build_toolchain)
+  fuzz_version=$(tool_default fuzz_version)
   cargo check --locked --manifest-path fuzz/Cargo.toml --no-default-features --bins
   model_test_output=$(cargo test --locked --manifest-path fuzz/Cargo.toml --no-default-features --test lifecycle_model_tests 2>&1) || {
     printf '%s\n' "$model_test_output"
@@ -89,9 +96,9 @@ if [ "$RUNNER_OS" = Linux ]; then
     echo 'conditional model suite did not execute at least one test' >&2
     exit 1
   fi
-  rustup toolchain install nightly-2026-12-12 --profile minimal
-  if ! cargo fuzz --version 2>/dev/null | grep -Fxq 'cargo-fuzz 0.13.2'; then
-    cargo install cargo-fuzz --version 0.13.2 --locked --force
+  rustup toolchain install "$nightly_toolchain" --profile minimal
+  if ! cargo fuzz --version 2>/dev/null | grep -Fxq "cargo-fuzz $fuzz_version"; then
+    cargo install cargo-fuzz --version "$fuzz_version" --locked --force
   fi
   set -o pipefail
   snapshot_fuzz_artifacts() {
@@ -145,7 +152,7 @@ PYCODE
     new_artifacts="$RUNNER_TEMP/fuzz-$target-new.txt"
     mkdir -p "$fuzz_artifacts"
     snapshot_fuzz_artifacts "$fuzz_artifacts" "$before_artifacts"
-    if cargo +nightly-2026-12-12 fuzz run "$target" --features conditional -- -max_total_time=10 -max_len=4096 2>&1 | tee "$fuzz_log"; then
+    if cargo "+$nightly_toolchain" fuzz run "$target" --features conditional -- -max_total_time=10 -max_len=4096 2>&1 | tee "$fuzz_log"; then
       fuzz_status=0
     else
       fuzz_status=$?
@@ -165,7 +172,7 @@ PYCODE
       if [ -s "$new_artifacts" ]; then
         while IFS= read -r -d '' artifact; do
           echo "failure input: $artifact" >&2
-          printf 'replay: cargo +nightly-2026-12-12 fuzz run %q %q --features conditional\n' "$target" "$artifact" >&2
+          printf 'replay: cargo %q fuzz run %q %q --features conditional\n' "+$nightly_toolchain" "$target" "$artifact" >&2
           echo 'input bytes (hex):' >&2
           od -An -v -tx1 "$artifact" >&2
         done < "$new_artifacts"
@@ -212,7 +219,7 @@ PYCODE
     echo 'UID-difference scenario completion marker was missing' >&2
     exit 1
   fi
-  rustup target add --toolchain 1.100.1 x86_64-unknown-freebsd armv7-linux-androideabi
-  cargo +1.100.1 check --locked --target x86_64-unknown-freebsd
-  cargo +1.100.1 check --locked --target armv7-linux-androideabi
+  ./.infra/bin/rust-toolchain.sh install --target x86_64-unknown-freebsd --target armv7-linux-androideabi
+  cargo "+$build_toolchain" check --locked --target x86_64-unknown-freebsd
+  cargo "+$build_toolchain" check --locked --target armv7-linux-androideabi
 fi
