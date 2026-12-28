@@ -28,9 +28,11 @@ impl FuzzRoot {
     /// Returns `None` after a bounded sequence of collisions or ambient I/O
     /// failures so that environmental setup does not become a fuzz finding.
     pub(crate) fn create(label: &str) -> Option<Self> {
+        // Resolve host aliases such as macOS /var before creating the fixture.
+        let base = fs::canonicalize(std::env::temp_dir()).ok()?;
         let first_id = NEXT_ROOT_ID.relaxed().fetch_add(MAX_ROOT_ATTEMPTS);
         for offset in 0..MAX_ROOT_ATTEMPTS {
-            let path = std::env::temp_dir().join(format!(
+            let path = base.join(format!(
                 "qubit-local-files-{label}-{}-{}",
                 std::process::id(),
                 first_id + offset,
