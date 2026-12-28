@@ -90,6 +90,26 @@ fn test_temp_vectored_write_uses_inherent_method() {
 }
 
 #[test]
+fn test_temp_output_vectored_write_preserves_order_with_empty_slices() {
+    let fs = LocalFileSystem::host().expect("host filesystem");
+    let mut file = fs.create_temp_file().expect("temporary file");
+    let written = Output::write_vectored(&mut file, &[b"", b"first", b"", b"second"]).expect("trait vectored write");
+    assert!((1..=11).contains(&written));
+    assert_eq!(written as u64, file.stream_position().expect("native cursor"));
+    let path = file.path().to_path_buf();
+    assert_eq!(
+        &b"firstsecond"[..written],
+        std::fs::read(&path).expect("bytes written by the trait").as_slice()
+    );
+
+    file.close();
+    let error = Output::write_vectored(&mut file, &[b"unwritten"]).expect_err("closed file rejects trait writes");
+    assert_eq!(std::io::ErrorKind::BrokenPipe, error.kind());
+    file.cleanup().expect("cleanup after closed handle");
+    assert!(!path.exists());
+}
+
+#[test]
 fn test_rooted_temp_range_write_and_cleanup_preserve_authority() {
     let directory = tempdir().expect("root directory should be created");
     let fs = LocalFileSystem::rooted(directory.path()).expect("rooted filesystem should open");

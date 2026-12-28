@@ -7,7 +7,7 @@
 // =============================================================================
 //! Tests ordinary staged access failures through crate test fault injection.
 
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -20,12 +20,11 @@ use crate::error::LocalFileOperation;
 use crate::options::LocalDirectoryOpenOptions;
 use crate::options::LocalTempDirectoryOptions;
 use crate::outcome::LocalTreeAccessState;
-use crate::policy::LocalOwnerAccessPolicy;
 use crate::policy::LocalTreeFinalAccess;
 use crate::tests::native_io_fault_tests::NativeIoFaultGuard;
 use crate::tests::native_io_fault_tests::NativeIoPoint;
 
-fn fixture(with_file: bool) -> (tempfile::TempDir, LocalStagedDirectory, LocalOwnerAccessPolicy) {
+fn fixture() -> (tempfile::TempDir, LocalStagedDirectory) {
     let scratch = tempfile::tempdir().expect("scratch directory");
     let parent = LocalFileSystem::host()
         .expect("host filesystem")
@@ -34,24 +33,21 @@ fn fixture(with_file: bool) -> (tempfile::TempDir, LocalStagedDirectory, LocalOw
     let mut stage = parent
         .create_staged_directory(&LocalTempDirectoryOptions::new())
         .expect("stage");
-    if with_file {
-        stage
-            .write_file_new(Path::new("payload"), &mut &b"original"[..], 8)
-            .expect("original tracked file");
-    }
-    let policy = LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600);
-    (scratch, stage, policy)
+    stage
+        .write_file_new(Path::new("payload"), &mut &b"original"[..], 8)
+        .expect("original tracked file");
+    (scratch, stage)
 }
 
 #[test]
-fn test_remaining_ordinary_access_root_clone_and_final_observation_failures() {
+fn test_ordinary_access_root_clone_and_final_observation_failures() {
     for policy in [
         LocalTreeFinalAccess::CurrentUserOnly,
         LocalTreeFinalAccess::ReadOnlyCurrentUser,
     ] {
         for (point, nth) in [(NativeIoPoint::CloneAuthority, 2), (NativeIoPoint::Observation, 3)] {
-            let (scratch, mut stage, _) = fixture(true);
-            let native = scratch.path().join(stage.relative_name());
+            let (_scratch, mut stage) = fixture();
+            let native = stage.directory().diagnostic_path().to_path_buf();
             fs::set_permissions(native.join("payload"), fs::Permissions::from_mode(0o644)).expect("initial file mode");
             fs::set_permissions(&native, fs::Permissions::from_mode(0o755)).expect("initial root mode");
             let fault = NativeIoFaultGuard::fail_on(point, nth);

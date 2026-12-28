@@ -69,6 +69,30 @@ fn test_host_copy_directory_deadline_after_source_inspection_preserves_target() 
 }
 
 #[test]
+fn test_host_copy_directory_deadline_after_canonicalizing_source_preserves_both_trees() {
+    let (_fixture, source, target) = host_copy_directory_deadline_fixture(true);
+    fs::write(source.join("child/payload"), b"source").expect("source payload");
+    let _clock = observations::DeadlineClockGuard::expire_at(DeadlineBoundary::HostCopySourceDirectoryCanonicalized);
+
+    let failure = copy_directory_with_deadline(&source, &target);
+
+    assert_eq!(std::io::ErrorKind::TimedOut, failure.error().io_error_kind());
+    assert_eq!(crate::LocalCopyFailureState::Unchanged, failure.state());
+    assert_eq!(Some(source.as_path()), failure.failed_source_path());
+    assert_eq!(Some(target.as_path()), failure.failed_target_path());
+    assert_eq!(
+        b"source",
+        fs::read(source.join("child/payload"))
+            .expect("source still exists")
+            .as_slice()
+    );
+    assert_eq!(
+        b"old",
+        fs::read(target.join("child")).expect("target still exists").as_slice()
+    );
+}
+
+#[test]
 fn test_host_copy_tree_deadline_after_next_entry_stops_before_child_publish() {
     let (_fixture, source, target) = host_copy_directory_deadline_fixture(false);
     fs::write(source.join("child/file"), b"payload").unwrap();
@@ -358,6 +382,25 @@ fn test_host_list_deadline_after_path_resolution_skips_directory_open() {
         .expect_err("expired list deadline must stop before opening the directory");
 
     assert_eq!(std::io::ErrorKind::TimedOut, failure.io_error_kind());
+}
+
+#[test]
+fn test_host_listing_backend_rejects_unrepresentable_deadline_before_opening_directory() {
+    let fixture = tempfile::tempdir().expect("fixture");
+    let directory = fixture.path().join("missing");
+    let options = crate::LocalListOptions::new().with_deadline(Duration::MAX);
+    let failure = crate::local::internal::HostLocalFileSystem::list_with_policy(
+        &directory,
+        &options,
+        crate::LocalSymlinkPolicy::FollowAcrossScope,
+        std::time::Instant::now(),
+    )
+    .expect_err("deadline overflow must precede a missing-directory error");
+
+    assert_eq!(std::io::ErrorKind::InvalidInput, failure.io_error_kind());
+    assert_eq!(crate::LocalFileOperation::List, failure.operation());
+    assert_eq!(Some(directory.as_path()), failure.path());
+    assert!(!directory.exists());
 }
 
 #[test]

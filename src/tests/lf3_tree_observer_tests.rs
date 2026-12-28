@@ -23,6 +23,55 @@ use crate::policy::LocalPrivacyRequirement;
 
 #[cfg(unix)]
 #[test]
+fn test_tree_observer_entry_metadata_failure_keeps_stage_readable() {
+    use crate::tests::native_io_fault_tests::NativeIoFaultGuard;
+    use crate::tests::native_io_fault_tests::NativeIoPoint;
+
+    let fixture = crate::test_fixture_tempdir().expect("fixture");
+    let parent = LocalFileSystem::host()
+        .expect("host filesystem")
+        .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
+        .expect("parent authority");
+    let mut stage = parent
+        .create_staged_directory(&LocalTempDirectoryOptions::new())
+        .expect("stage");
+    let path = Path::new("payload");
+    stage
+        .write_file_new(path, &mut &b"original"[..], 8)
+        .expect("stage file");
+    let mut observer = stage
+        .observe_tree_with_options(&LocalListOptions::new())
+        .expect("observer");
+    let fault = NativeIoFaultGuard::fail_on(NativeIoPoint::OpenCursor, 2);
+    let error = observer
+        .next()
+        .expect("entry result")
+        .expect_err("entry observation is unavailable");
+    assert!(fault.fired());
+    assert_eq!(crate::LocalFileOperation::Metadata, error.operation());
+    assert_eq!(Some(stage.directory().diagnostic_path()), error.path());
+    assert_eq!(std::io::ErrorKind::Other, error.io_error_kind());
+    drop(fault);
+    drop(observer);
+
+    let mut observer = stage
+        .observe_tree_with_options(&LocalListOptions::new())
+        .expect("retry observer");
+    let entry = observer.next().expect("entry result").expect("entry after retry");
+    assert_eq!(path, entry.relative_path());
+    assert_eq!(LocalFileKind::File, entry.observation().metadata().kind());
+    assert_eq!(
+        b"original",
+        fs::read(stage.directory().diagnostic_path().join(path))
+            .expect("preserved payload")
+            .as_slice()
+    );
+    drop(observer);
+    stage.cleanup().expect("clean up after observing again");
+}
+
+#[cfg(unix)]
+#[test]
 fn test_lf_review_tree_directory_links_are_entries() {
     use std::os::unix::fs::symlink;
 

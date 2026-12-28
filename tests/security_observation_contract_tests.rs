@@ -8,7 +8,7 @@
 
 #[cfg(unix)]
 use qubit_local_files::LocalFileSystem;
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(unix)]
 use qubit_local_files::observation::LocalObservationRequirement;
 #[cfg(unix)]
 use qubit_local_files::observation::LocalSecurityObservationOptions;
@@ -146,6 +146,43 @@ fn test_required_fields_and_each_individual_requirement_are_reported() {
             .security_observation(&options)
             .expect("each individually required Unix fact is available");
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn test_macos_reader_preserves_path_and_other_security_facts_when_acl_is_unavailable() {
+    use qubit_local_files::error::LocalFileErrorKind;
+    use qubit_local_files::error::LocalFileOperation;
+
+    let directory = tempfile::tempdir().expect("temporary directory");
+    let path = directory.path().join("payload");
+    std::fs::write(&path, b"payload").expect("source data");
+    let original = std::fs::canonicalize(&path).expect("native diagnostic path");
+    let filesystem = LocalFileSystem::host().expect("host filesystem");
+    let mut reader = filesystem
+        .open_observed_reader(&original, &LocalObservedReadOptions::new())
+        .expect("open reader");
+    let required = LocalObservationRequirement::Required;
+    let options = LocalSecurityObservationOptions::new()
+        .with_filesystem(required)
+        .with_link_count(required);
+    let error = reader
+        .security_observation(&options.with_access(required))
+        .expect_err("the macOS backend cannot establish exact ACL facts");
+    assert_eq!(LocalFileErrorKind::RequirementNotMet, error.kind());
+    assert_eq!(LocalFileOperation::Metadata, error.operation());
+    assert_eq!(Some(original.as_path()), error.path());
+
+    let observation = reader
+        .security_observation(&options)
+        .expect("omitting the ACL requirement still provides the requested facts");
+    assert!(observation.access().is_none());
+    assert!(observation.filesystem().is_some());
+    assert_eq!(Some(1), observation.link_count());
+    assert_eq!(
+        b"payload",
+        reader.read_to_end_limited(7).expect("reader stays usable").as_slice()
+    );
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]

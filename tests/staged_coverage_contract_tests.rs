@@ -6,7 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 
-#![cfg(target_os = "linux")]
+#![cfg(unix)]
 
 use std::ffi::OsStr;
 use std::io;
@@ -30,6 +30,7 @@ use qubit_local_files::outcome::LocalTreeAccessState;
 use qubit_local_files::outcome::LocalTreeMutationState;
 use qubit_local_files::outcome::LocalTreePublication;
 use qubit_local_files::policy::LocalFileSyncRequirement;
+#[cfg(target_os = "linux")]
 use qubit_local_files::policy::LocalOwnerAccessPolicy;
 use qubit_local_files::policy::LocalPrivacyRequirement;
 use qubit_local_files::policy::LocalTreeFinalAccess;
@@ -73,6 +74,7 @@ fn test_write_errors_remove_partial_files_and_allow_retry() {
     for options in [
         LocalTempDirectoryOptions::new(),
         LocalTempDirectoryOptions::new().with_privacy(LocalPrivacyRequirement::Required),
+        #[cfg(target_os = "linux")]
         LocalTempDirectoryOptions::new()
             .with_owner_access_policy(LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600)),
     ] {
@@ -161,6 +163,7 @@ fn test_stage_tree_observer_recurses_without_following_link_targets() {
     stage.cleanup().expect("stage should clean up");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn test_owner_write_reuses_policy_checked_parent_and_rejects_wrong_mode() {
     let scratch = tempfile::tempdir().expect("scratch directory");
@@ -184,6 +187,7 @@ fn test_owner_write_reuses_policy_checked_parent_and_rejects_wrong_mode() {
     stage.cleanup().expect("cleanup nested stage");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn test_owner_write_rejects_file_parent_and_invalid_relative_paths() {
     let scratch = tempfile::tempdir().expect("scratch directory");
@@ -356,39 +360,49 @@ fn test_publish_rejects_wrong_parent_and_validation_before_mutating_access() {
 }
 
 #[test]
-fn test_access_policies_preserve_symlink_targets() {
-    for owner_policy in [false, true] {
-        let scratch = tempfile::tempdir().expect("scratch directory");
-        let parent = parent(scratch.path());
-        let mut stage = stage(&parent, &LocalTempDirectoryOptions::new());
-        let target = scratch.path().join("outside");
-        std::fs::write(&target, b"outside").expect("outside payload");
-        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).expect("outside mode");
-        std::os::unix::fs::symlink(&target, scratch.path().join(stage.relative_name()).join("link"))
-            .expect("stage link");
-        if owner_policy {
-            let error = stage
-                .apply_owner_access_policy_with_options(
-                    &LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600),
-                    &LocalListOptions::new(),
-                )
-                .expect_err("exact owner policy rejects symbolic links");
-            assert_eq!(LocalFileErrorKind::RequirementNotMet, error.cause().kind());
-            assert_eq!(LocalTreeAccessState::Preserved, error.access_state());
-        } else {
-            let outcome = stage
-                .apply_access_policy(LocalTreeFinalAccess::CurrentUserOnly)
-                .expect("current-user access skips links");
-            assert_eq!(LocalTreeAccessState::CurrentUserOnly, outcome.access_state());
-        }
-        assert_eq!(
-            0o644,
-            std::fs::metadata(&target)
-                .expect("outside metadata")
-                .permissions()
-                .mode()
-                & 0o777
-        );
-        assert_eq!(b"outside", std::fs::read(&target).expect("outside data").as_slice());
-    }
+fn test_current_user_access_preserves_symlink_target() {
+    assert_access_preserves_symlink_target(|stage| {
+        let outcome = stage
+            .apply_access_policy(LocalTreeFinalAccess::CurrentUserOnly)
+            .expect("current-user access skips links");
+        assert_eq!(LocalTreeAccessState::CurrentUserOnly, outcome.access_state());
+    });
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn test_exact_owner_access_rejects_symlink_and_preserves_target() {
+    assert_access_preserves_symlink_target(|stage| {
+        let error = stage
+            .apply_owner_access_policy_with_options(
+                &LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600),
+                &LocalListOptions::new(),
+            )
+            .expect_err("exact owner policy rejects symbolic links");
+        assert_eq!(LocalFileErrorKind::RequirementNotMet, error.cause().kind());
+        assert_eq!(LocalTreeAccessState::Preserved, error.access_state());
+    });
+}
+
+fn assert_access_preserves_symlink_target(apply_access: impl FnOnce(&mut LocalStagedDirectory)) {
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let parent = parent(scratch.path());
+    let mut stage = stage(&parent, &LocalTempDirectoryOptions::new());
+    let target = scratch.path().join("outside");
+    std::fs::write(&target, b"outside").expect("outside payload");
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o644)).expect("outside mode");
+    std::os::unix::fs::symlink(&target, scratch.path().join(stage.relative_name()).join("link")).expect("stage link");
+
+    apply_access(&mut stage);
+
+    assert_eq!(
+        0o644,
+        std::fs::metadata(&target)
+            .expect("outside metadata")
+            .permissions()
+            .mode()
+            & 0o777
+    );
+    assert_eq!(b"outside", std::fs::read(&target).expect("outside data").as_slice());
+    stage.cleanup().expect("stage cleanup");
 }

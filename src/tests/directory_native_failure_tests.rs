@@ -482,6 +482,37 @@ fn test_private_stage_creation_late_native_failures_return_recoverable_identity_
 }
 
 #[test]
+fn test_ordinary_stage_creation_recovers_identity_after_final_observation_failure() {
+    let (_scratch, native, parent) = fixture();
+    let fault = NativeIoFaultGuard::fail_on(NativeIoPoint::Observation, 2);
+    let failure = parent
+        .create_staged_directory(&LocalTempDirectoryOptions::new())
+        .expect_err("final observation must fail after ordinary stage creation");
+    assert!(fault.fired());
+    assert_native_failure(failure.cause(), LocalFileOperation::Metadata, None);
+    assert_eq!(LocalTreeMutationState::Started, failure.mutation_state());
+    drop(fault);
+
+    let name = failure.stage_name().expect("failed stage name").to_owned();
+    let observed = parent.observe_entry(Path::new(&name)).expect("stage remains named");
+    let identity = observed.identity().expect("observed stage has an identity");
+    assert_eq!(Some(identity), failure.stage_identity());
+    let (_, stage, mut resources) = failure.into_parts();
+    assert!(stage.is_none(), "creation never returned a validated stage");
+    assert_eq!(1, resources.len());
+    let recovery = resources.pop().expect("cleanup owner");
+    assert_eq!(Some(identity), recovery.identity());
+    recovery.cleanup().expect("recovered identity authorizes cleanup");
+    assert!(!native.join(name).exists());
+    assert_eq!(
+        b"protected payload",
+        fs::read(native.join("nested/payload"))
+            .expect("unrelated payload")
+            .as_slice()
+    );
+}
+
+#[test]
 fn test_private_stage_creation_observation_failure_keeps_unproven_stage_until_explicit_reopen() {
     let (_scratch, native, parent) = fixture();
     let guard = NativeIoFaultGuard::fail_on(NativeIoPoint::Observation, 1);

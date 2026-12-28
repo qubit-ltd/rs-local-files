@@ -56,7 +56,6 @@ fn test_sync_observation_failures_are_never_downgraded_to_preferred_sync() {
         stage.cleanup().expect("cleanup after retry");
     }
 }
-#[cfg(target_os = "linux")]
 #[test]
 fn test_tree_sync_native_observation_failures_preserve_source_and_allow_retry() {
     for occurrence in [1, 2, 3] {
@@ -65,10 +64,7 @@ fn test_tree_sync_native_observation_failures_preserve_source_and_allow_retry() 
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
             .expect("parent");
-        let policy = crate::policy::LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600);
-        let mut stage = parent
-            .create_staged_directory(&LocalTempDirectoryOptions::new().with_owner_access_policy(policy))
-            .expect("owner-policy stage");
+        let mut stage = nested_stage(&parent);
         stage
             .write_file_new(Path::new("nested/payload"), &mut &b"payload"[..], 32)
             .expect("nested payload");
@@ -95,7 +91,6 @@ fn test_tree_sync_native_observation_failures_preserve_source_and_allow_retry() 
         stage.cleanup().expect("cleanup stage after synchronization retry");
     }
 }
-#[cfg(target_os = "linux")]
 #[test]
 fn test_tree_native_sync_failures_preserve_exact_failed_path_and_allow_cleanup() {
     for occurrence in 1..=4 {
@@ -104,10 +99,7 @@ fn test_tree_native_sync_failures_preserve_exact_failed_path_and_allow_cleanup()
             .expect("host")
             .open_directory_with_options(fixture.path(), &LocalDirectoryOpenOptions::new())
             .expect("parent");
-        let policy = crate::policy::LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600);
-        let mut stage = parent
-            .create_staged_directory(&LocalTempDirectoryOptions::new().with_owner_access_policy(policy))
-            .expect("owner-policy stage");
+        let mut stage = nested_stage(&parent);
         stage
             .write_file_new(Path::new("nested/payload"), &mut &b"payload"[..], 32)
             .expect("nested payload");
@@ -116,7 +108,7 @@ fn test_tree_native_sync_failures_preserve_exact_failed_path_and_allow_cleanup()
             1 => stage_path.join("nested/payload"),
             2 => stage_path.join("nested"),
             3 => stage_path.clone(),
-            _ => fixture.path().to_path_buf(),
+            _ => parent.diagnostic_path().to_path_buf(),
         };
         let guard = NativeIoFaultGuard::fail_on(NativeIoPoint::SyncAll, occurrence);
         let error = stage
@@ -140,6 +132,17 @@ fn test_tree_native_sync_failures_preserve_exact_failed_path_and_allow_cleanup()
             .expect("retry failed synchronization");
         stage.cleanup().expect("cleanup after sync retry");
     }
+}
+
+fn nested_stage(parent: &crate::directory::LocalDirectoryHandle) -> crate::directory::LocalStagedDirectory {
+    let options = LocalTempDirectoryOptions::new();
+    #[cfg(target_os = "linux")]
+    let options =
+        options.with_owner_access_policy(crate::policy::LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600));
+    let stage = parent.create_staged_directory(&options).expect("stage");
+    #[cfg(not(target_os = "linux"))]
+    std::fs::create_dir(stage.directory().diagnostic_path().join("nested")).expect("nested stage directory");
+    stage
 }
 
 #[test]

@@ -101,6 +101,39 @@ fn test_snapshot_observation_failures_keep_read_context_and_allow_retry() {
 }
 
 #[test]
+fn test_rooted_writer_reports_created_parent_when_staging_name_generation_fails() {
+    let (fixture, rooted) = rooted_fixture();
+    let operand = Path::new("new-parent/item");
+    let options =
+        crate::options::LocalWriteOptions::new(crate::options::LocalWriteMode::CreateNew).with_create_parent();
+    let fault = NativeIoFaultGuard::fail_on(NativeIoPoint::RandomName, 1);
+    let failure = rooted
+        .open_writer_with_options(operand, &options)
+        .expect_err("entropy failure should stop the writer before staging a file");
+    assert!(fault.fired());
+    assert_eq!(LocalFileOperation::OpenWriter, failure.operation());
+    assert_eq!(Some(Path::new("/work/new-parent/item")), failure.path());
+    assert_eq!(
+        Some(crate::error::LocalFileEffectState::PartiallyApplied),
+        failure.effect_state()
+    );
+    let parent = fixture.path().join("work/new-parent");
+    assert_eq!(0, fs::read_dir(&parent).expect("newly created parent remains").count());
+    drop(fault);
+
+    let mut writer = rooted
+        .open_writer_with_options(operand, &options)
+        .expect("retry writer");
+    qubit_io::Output::write_fully(&mut writer, b"retried payload").expect("write payload");
+    let outcome = writer.commit().expect("publish retried writer");
+    assert_eq!(b"retried payload".len() as u64, outcome.bytes_written());
+    assert_eq!(
+        b"retried payload",
+        fs::read(parent.join("item")).expect("published payload").as_slice()
+    );
+}
+
+#[test]
 fn test_snapshot_and_prefix_native_read_failures_keep_context_and_discard_partial_data() {
     let (fixture, rooted) = rooted_fixture();
     let host = LocalFileSystem::host().expect("host filesystem");

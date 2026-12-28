@@ -1191,7 +1191,7 @@ mod abort_recovery_tests {
         assert_eq!(std::fs::read_dir(directory.path()).expect("read directory").count(), 0);
     }
 
-    #[cfg(all(feature = "digest", target_os = "linux"))]
+    #[cfg(all(feature = "digest", any(target_os = "linux", target_os = "macos")))]
     #[test]
     fn test_conditional_abort_preserves_outcomes_after_native_lock_poisoning() {
         let directory = tempfile::tempdir().expect("temporary directory");

@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use qubit_local_files::LocalFileSystem;
 use qubit_local_files::error::LocalFileErrorKind;
+use qubit_local_files::error::LocalFileOperation;
 use qubit_local_files::error::LocalResourceKind;
 use qubit_local_files::options::LocalDeleteOptions;
 use tempfile::tempdir;
@@ -55,6 +56,38 @@ fn test_recursive_delete_rejects_exhausted_budgets_before_mutation() {
             );
         }
     }
+}
+
+#[test]
+fn test_recursive_delete_rejects_unrepresentable_deadline_before_mutation() {
+    let fixture = tempdir().expect("fixture");
+    let tree = fixture.path().join("tree");
+    let payload = tree.join("child");
+    fs::create_dir(&tree).expect("tree");
+    fs::write(&payload, b"original").expect("payload");
+
+    let host = LocalFileSystem::host().expect("host filesystem");
+    let rooted = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+    let virtual_path = Path::new(std::path::MAIN_SEPARATOR_STR).join("tree");
+    let options = LocalDeleteOptions::new().with_recursive().with_deadline(Duration::MAX);
+    for (filesystem, operand, diagnostic_path) in [
+        (&host, tree.as_path(), tree.as_path()),
+        (&rooted, Path::new("tree"), virtual_path.as_path()),
+    ] {
+        let error = filesystem
+            .delete_directory_with_options(operand, &options)
+            .expect_err("an unrepresentable deadline must fail before deleting entries");
+        assert_eq!(LocalFileOperation::DeleteDirectory, error.operation());
+        assert_eq!(std::io::ErrorKind::InvalidInput, error.io_error_kind());
+        assert_eq!(Some(diagnostic_path), error.path());
+        assert_eq!(b"original", fs::read(&payload).expect("preserved payload").as_slice());
+    }
+
+    let outcome = host
+        .delete_directory_with_options(&tree, &LocalDeleteOptions::new().with_recursive())
+        .expect("deletion can be retried with a representable budget");
+    assert!(outcome.deleted());
+    assert!(!tree.exists());
 }
 
 /// Enumeration itself consumes the entry budget and preserves partial effects.

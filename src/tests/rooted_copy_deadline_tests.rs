@@ -1005,6 +1005,58 @@ fn test_rooted_tree_copy_deadline_before_root_reader_metadata_preserves_target()
 }
 
 #[test]
+fn test_rooted_tree_copy_deadline_during_reader_identity_check_keeps_destination() {
+    for boundary in [
+        DeadlineBoundary::RootedCopyIdentityHandleOpened,
+        DeadlineBoundary::RootedCopyIdentityHandleMetadataRead,
+    ] {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let source = fixture.path().join("source");
+        let target = fixture.path().join("target");
+        fs::create_dir(&source).expect("source directory");
+        fs::create_dir(&target).expect("target directory");
+        fs::write(source.join("payload"), b"source").expect("source payload");
+        fs::write(target.join("existing"), b"target").expect("existing target");
+        let filesystem = LocalFileSystem::rooted(fixture.path()).expect("rooted filesystem");
+        let _clock = observations::DeadlineClockGuard::expire_at(boundary);
+
+        let failure = filesystem
+            .copy_with_options(
+                Path::new("source"),
+                Path::new("target"),
+                &LocalCopyOptions::new()
+                    .with_tree_source()
+                    .with_deadline(Duration::from_secs(60)),
+            )
+            .expect_err("no source entry may be copied after reader identity expires");
+
+        assert_eq!(ErrorKind::TimedOut, failure.error().io_error_kind());
+        assert_eq!(LocalCopyFailureState::Unchanged, failure.state());
+        assert!(
+            failure
+                .failed_source_path()
+                .expect("source context")
+                .ends_with("source")
+        );
+        assert!(
+            failure
+                .failed_target_path()
+                .expect("target context")
+                .ends_with("target")
+        );
+        assert_eq!(
+            b"source",
+            fs::read(source.join("payload")).expect("original source").as_slice()
+        );
+        assert_eq!(
+            b"target",
+            fs::read(target.join("existing")).expect("original target").as_slice()
+        );
+        assert!(!target.join("payload").exists());
+    }
+}
+
+#[test]
 fn test_rooted_tree_copy_deadline_before_child_reader_metadata_preserves_prior_progress() {
     let fixture = tempfile::tempdir().expect("fixture should exist");
     fs::create_dir(fixture.path().join("source")).unwrap();

@@ -257,6 +257,53 @@ fn test_staged_write_does_not_retry_would_block() {
     stage.cleanup().expect("stage cleanup");
 }
 
+#[test]
+fn test_staged_write_commit_preserves_concurrently_created_destination() {
+    let scratch = tempfile::tempdir().expect("scratch directory");
+    let parent = parent(scratch.path());
+    let mut stage = stage(&parent, &LocalTempDirectoryOptions::new());
+    let stage_path = native_stage(&scratch, &stage);
+    let destination = stage_path.join("payload");
+    struct CompetingInput<'a> {
+        destination: Option<&'a Path>,
+        payload: &'a [u8],
+    }
+    impl Read for CompetingInput<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if let Some(destination) = self.destination.take() {
+                std::fs::write(destination, b"competing bytes")?;
+            }
+            self.payload.read(buffer)
+        }
+    }
+    let mut input = CompetingInput {
+        destination: Some(&destination),
+        payload: b"staged bytes",
+    };
+
+    let error = stage
+        .write_file_new(Path::new("payload"), &mut input, 64)
+        .expect_err("commit must not replace a destination created after the writer opened");
+
+    assert_eq!(LocalFileErrorKind::AlreadyExists, error.kind());
+    assert!(
+        error.cleanup_error().is_none(),
+        "failed commit should abort its candidate"
+    );
+    assert_eq!(
+        b"competing bytes",
+        std::fs::read(&destination).expect("competing file").as_slice()
+    );
+    assert_eq!(1, std::fs::read_dir(&stage_path).expect("stage contents").count());
+    std::fs::remove_file(&destination).expect("remove competing file");
+    stage
+        .write_file_new(Path::new("payload"), &mut &b"retry"[..], 64)
+        .expect("the same stage can retry");
+    assert_eq!(b"retry", std::fs::read(&destination).expect("retried file").as_slice());
+    stage.cleanup().expect("stage cleanup after retry");
+    assert!(!stage_path.exists());
+}
+
 #[cfg(all(feature = "test-support", unix))]
 #[test]
 fn test_staged_write_retries_output_interrupted() {

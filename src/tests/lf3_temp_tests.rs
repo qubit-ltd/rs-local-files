@@ -1036,6 +1036,14 @@ fn test_lf3_temp_sealed_observation_after_cleanup_reports_closed_handle() {
         error.io_error().expect("native closed-handle cause").to_string(),
         "temporary file handle is closed"
     );
+    #[cfg(feature = "async")]
+    {
+        let error = sealed
+            .try_clone_readonly_file()
+            .expect_err("cleanup revokes future read-handle leases");
+        assert_eq!(error.operation(), crate::LocalFileOperation::Read);
+        assert_eq!(error.io_error_kind(), std::io::ErrorKind::BrokenPipe);
+    }
     assert!(!path.exists());
     sealed.cleanup().expect("repeated cleanup is idempotent");
 }

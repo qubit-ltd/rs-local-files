@@ -205,3 +205,48 @@ fn test_over_depth_nested_tree_fails_before_permission_changes() {
         stage.cleanup().expect("cleanup");
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn test_access_name_budget_counts_reopened_relative_paths_before_changing_modes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use qubit_local_files::outcome::LocalTreeAccessState;
+
+    let fixture = tempfile::tempdir().expect("fixture");
+    let (_parent, mut stage, root) = staged_tree(&fixture, true);
+    let leaf = root.join("one/leaf");
+    std::fs::set_permissions(&leaf, std::fs::Permissions::from_mode(0o644)).expect("original public mode");
+    let native_name_bytes = "one".len() + "leaf".len();
+    let retained_path_bytes = "one".len() + "one/leaf".len();
+    let failure = stage
+        .apply_access_policy_with_options(
+            LocalTreeFinalAccess::CurrentUserOnly,
+            &LocalListOptions::new().with_max_seen_name_bytes(native_name_bytes),
+        )
+        .expect_err("the traversal fits but the retained child paths exceed the budget");
+    assert_eq!(LocalFileErrorKind::ResourceLimit, failure.cause().kind());
+    assert_eq!(LocalTreeAccessState::Preserved, failure.access_state());
+    assert_eq!(
+        0o644,
+        std::fs::metadata(&leaf)
+            .expect("preserved metadata")
+            .permissions()
+            .mode()
+            & 0o777
+    );
+
+    let outcome = stage
+        .apply_access_policy_with_options(
+            LocalTreeFinalAccess::CurrentUserOnly,
+            &LocalListOptions::new().with_max_seen_name_bytes(retained_path_bytes),
+        )
+        .expect("the exact retained path budget allows the operation");
+    assert_eq!(LocalTreeAccessState::CurrentUserOnly, outcome.access_state());
+    assert_eq!(
+        0o600,
+        std::fs::metadata(&leaf).expect("changed metadata").permissions().mode() & 0o777
+    );
+    assert_eq!(b"payload", std::fs::read(&leaf).expect("data preserved").as_slice());
+    stage.cleanup().expect("cleanup after retry");
+}
