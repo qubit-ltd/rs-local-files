@@ -7,7 +7,7 @@
 // =============================================================================
 #[cfg(test)]
 use std::cell::Cell;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 use std::cell::RefCell;
 use std::ffi::CString;
 use std::ffi::OsStr;
@@ -26,10 +26,11 @@ use crate::temp::types::NativePrivateEntry;
 #[cfg(test)]
 thread_local! {
     static ACCESS_FAILURE_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
+    #[cfg(target_os = "linux")]
     static OWNER_OPEN_FAILURE_HOOK: RefCell<Option<OwnerOpenFailureHook>> = const { RefCell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 type OwnerOpenFailureHook = Box<dyn FnOnce(&File, &OsStr) -> io::Result<()>>;
 
 #[cfg(all(test, target_os = "linux"))]
@@ -110,6 +111,7 @@ fn owner_mode(policy: &LocalOwnerAccessPolicy, directory: bool) -> io::Result<u3
 ///
 /// Returns `InvalidInput` when the mode cannot be represented by
 /// `libc::mode_t`.
+#[cfg(target_os = "linux")]
 fn native_mode(mode: u32) -> io::Result<libc::mode_t> {
     libc::mode_t::try_from(mode).map_err(|_| {
         io::Error::new(
@@ -133,6 +135,7 @@ fn native_mode(mode: u32) -> io::Result<libc::mode_t> {
 ///
 /// Returns `InvalidInput` when the mode cannot be represented by
 /// `libc::c_uint`.
+#[cfg(target_os = "linux")]
 fn openat_mode(mode: u32) -> io::Result<libc::c_uint> {
     libc::c_uint::try_from(mode).map_err(|_| {
         io::Error::new(
@@ -159,16 +162,23 @@ fn openat_mode(mode: u32) -> io::Result<libc::c_uint> {
 /// fails.
 pub(crate) fn verify_owner_access(file: &File, directory: bool, policy: &LocalOwnerAccessPolicy) -> io::Result<()> {
     let expected = owner_mode(policy, directory)?;
-    ensure_acl_backend_supported()?;
-    verify_owner_and_type(file, directory)?;
-    let metadata = file.metadata()?;
-    if metadata.mode() & 0o7777 != expected {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "entry mode does not exactly match owner policy",
-        ));
+    #[cfg(target_os = "linux")]
+    {
+        verify_owner_and_type(file, directory)?;
+        let metadata = file.metadata()?;
+        if metadata.mode() & 0o7777 != expected {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "entry mode does not exactly match owner policy",
+            ));
+        }
+        verify_no_extra_acl(file, directory)
     }
-    verify_no_extra_acl(file, directory)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (file, expected);
+        Err(unsupported_owner_policy())
+    }
 }
 
 /// Applies the configured owner mode after validating the entry and ACL state.
@@ -186,9 +196,9 @@ pub(crate) fn verify_owner_access(file: &File, directory: bool, policy: &LocalOw
 ///
 /// Returns an I/O error when validation, mode application, or post-application
 /// verification fails.
+#[cfg(target_os = "linux")]
 pub(crate) fn apply_owner_access(file: &File, directory: bool, policy: &LocalOwnerAccessPolicy) -> io::Result<()> {
     let mode = native_mode(owner_mode(policy, directory)?)?;
-    ensure_acl_backend_supported()?;
     verify_owner_and_type(file, directory)?;
     verify_no_extra_acl(file, directory)?;
     #[cfg(test)]
@@ -221,17 +231,31 @@ pub(crate) fn create_owner_entry_at(
     directory: bool,
     policy: &LocalOwnerAccessPolicy,
 ) -> Result<File, NativePrivateCreateError> {
-    create_owner_entry_at_with_hook(parent, name, directory, policy, || Ok(()))
+    let mode = owner_mode(policy, directory).map_err(pre_create_error)?;
+    if directory && mode & 0o400 == 0 {
+        return Err(pre_create_error(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "owner directory mode must retain owner read access for verification and recovery",
+        )));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        create_linux_owner_entry_at(parent, name, directory, policy, mode)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (parent, name);
+        Err(pre_create_error(unsupported_owner_policy()))
+    }
 }
 
-/// Creates an owner entry while allowing the test build to inject an open
-/// failure.
+/// Creates an owner entry through the Linux POSIX ACL backend.
 ///
 /// # Parameters
 ///
 /// `parent` supplies directory authority; `name` is one native path component;
-/// `directory` selects the entry kind; `policy` supplies its owner mode; `hook`
-/// runs after directory creation and before opening it.
+/// `directory` selects the entry kind; `policy` supplies the access policy;
+/// `mode` is the already validated owner mode of the entry.
 ///
 /// # Returns
 ///
@@ -241,28 +265,16 @@ pub(crate) fn create_owner_entry_at(
 ///
 /// Returns the creation or policy error, retaining recovery context when an
 /// entry may have been created.
-fn create_owner_entry_at_with_hook(
+#[cfg(target_os = "linux")]
+fn create_linux_owner_entry_at(
     parent: &File,
     name: &OsStr,
     directory: bool,
     policy: &LocalOwnerAccessPolicy,
-    hook: impl FnOnce() -> io::Result<()>,
+    mode: u32,
 ) -> Result<File, NativePrivateCreateError> {
-    let mode = match owner_mode(policy, directory) {
-        Ok(mode) => mode,
-        Err(source) => return Err(pre_create_error(source)),
-    };
-    if directory && mode & 0o400 == 0 {
-        return Err(pre_create_error(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "owner directory mode must retain owner read access for verification and recovery",
-        )));
-    }
     let native_mode = native_mode(mode).map_err(pre_create_error)?;
     let openat_mode = openat_mode(mode).map_err(pre_create_error)?;
-    if let Err(source) = ensure_acl_backend_supported() {
-        return Err(pre_create_error(source));
-    }
     let name = match component_name(name) {
         Ok(name) => name,
         Err(source) => return Err(pre_create_error(source)),
@@ -292,14 +304,9 @@ fn create_owner_entry_at_with_hook(
         return finish_owner_creation(parent, retained_parent, name, file, false, policy);
     }
     #[cfg(test)]
-    let hook_result = OWNER_OPEN_FAILURE_HOOK.with(|slot| {
-        slot.borrow_mut()
-            .take()
-            .map_or_else(hook, |hook| hook(parent, OsStr::from_bytes(name.as_bytes())))
-    });
-    #[cfg(not(test))]
-    let hook_result = hook();
-    if let Err(source) = hook_result {
+    if let Some(hook) = OWNER_OPEN_FAILURE_HOOK.with(|slot| slot.borrow_mut().take())
+        && let Err(source) = hook(parent, OsStr::from_bytes(name.as_bytes()))
+    {
         return Err(create_error(
             true,
             source,
@@ -348,6 +355,7 @@ fn create_owner_entry_at_with_hook(
 /// # Errors
 ///
 /// Returns the policy error and retains available recovery context.
+#[cfg(target_os = "linux")]
 fn finish_owner_creation(
     parent: &File,
     retained_parent: File,
@@ -401,61 +409,37 @@ fn finish_owner_creation(
 ///
 /// Returns an I/O error when an extra ACL is present or ACL inspection is
 /// unavailable.
+#[cfg(target_os = "linux")]
 fn verify_no_extra_acl(file: &File, directory: bool) -> io::Result<()> {
-    #[cfg(target_os = "linux")]
-    {
-        let names: &[&[u8]] = if directory {
-            &[b"system.posix_acl_access\0", b"system.posix_acl_default\0"]
-        } else {
-            &[b"system.posix_acl_access\0"]
-        };
-        for bytes in names {
-            let name = CString::new(&bytes[..bytes.len() - 1]).expect("static xattr name");
-            let result = unsafe { libc::fgetxattr(file.as_raw_fd(), name.as_ptr(), std::ptr::null_mut(), 0) };
-            if result >= 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    "entry has an extended POSIX ACL",
-                ));
-            }
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() != Some(libc::ENODATA) {
-                return Err(error);
-            }
+    let names: &[&[u8]] = if directory {
+        &[b"system.posix_acl_access\0", b"system.posix_acl_default\0"]
+    } else {
+        &[b"system.posix_acl_access\0"]
+    };
+    for bytes in names {
+        let name = CString::new(&bytes[..bytes.len() - 1]).expect("static xattr name");
+        let result = unsafe { libc::fgetxattr(file.as_raw_fd(), name.as_ptr(), std::ptr::null_mut(), 0) };
+        if result >= 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "entry has an extended POSIX ACL",
+            ));
         }
-        Ok(())
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != Some(libc::ENODATA) {
+            return Err(error);
+        }
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (file, directory);
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "exact Unix owner ACL verification is not implemented on this platform",
-        ))
-    }
+    Ok(())
 }
 
-/// Checks whether this platform can verify the exact ACL policy.
-///
-/// # Returns
-///
-/// Succeeds when this platform has the required ACL verification backend.
-///
-/// # Errors
-///
-/// Returns `Unsupported` when exact ACL verification is unavailable.
-fn ensure_acl_backend_supported() -> io::Result<()> {
-    #[cfg(not(target_os = "linux"))]
-    {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "exact Unix owner ACL verification is not implemented on this platform",
-        ))
-    }
-    #[cfg(target_os = "linux")]
-    {
-        Ok(())
-    }
+/// Reports that the platform cannot verify the exact ACL policy.
+#[cfg(not(target_os = "linux"))]
+fn unsupported_owner_policy() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Unsupported,
+        "exact Unix owner ACL verification is not implemented on this platform",
+    )
 }
 
 /// Creates an exclusively named private regular file beneath an open directory.
@@ -1015,7 +999,9 @@ mod helper_validation_tests {
     use std::ffi::OsStr;
 
     use super::component_name;
+    #[cfg(target_os = "linux")]
     use super::native_mode;
+    #[cfg(target_os = "linux")]
     use super::openat_mode;
     use super::owner_mode;
     use crate::policy::LocalOwnerAccessPolicy;
@@ -1028,8 +1014,11 @@ mod helper_validation_tests {
         let unconfigured = LocalOwnerAccessPolicy::new();
         assert!(owner_mode(&unconfigured, true).is_err());
 
-        assert_eq!(native_mode(0o600).expect("native mode"), 0o600);
-        assert_eq!(openat_mode(0o600).expect("openat mode"), 0o600);
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(native_mode(0o600).expect("native mode"), 0o600);
+            assert_eq!(openat_mode(0o600).expect("openat mode"), 0o600);
+        }
         assert_eq!(component_name(OsStr::new("entry")).expect("component"), c"entry");
         for invalid in [
             OsStr::new(""),

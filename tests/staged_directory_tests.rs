@@ -225,7 +225,8 @@ fn test_macos_staged_owner_policy_fails_closed_after_preserving_traversal_contra
         qubit_local_files::error::LocalFileErrorKind::Unsupported,
         error.cause().kind()
     );
-    assert_eq!(LocalTreeAccessState::Indeterminate, error.access_state());
+    assert_eq!(LocalTreeAccessState::Preserved, error.access_state());
+    assert_eq!(None, empty.owner_access_policy());
     assert_eq!(
         0o700,
         std::fs::metadata(&empty_path)

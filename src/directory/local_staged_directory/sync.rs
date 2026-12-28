@@ -33,8 +33,9 @@ mod sync_order_tests;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum OwnerPolicySyncEvent {
     PreSync(LocalFileIdentity),
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     AccessApplied(LocalFileIdentity),
+    #[cfg(any(target_os = "linux", windows))]
     FinalSync(LocalFileIdentity),
 }
 

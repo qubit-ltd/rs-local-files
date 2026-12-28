@@ -8,10 +8,12 @@
 
 //! Owner access policies must be applied and retained throughout stage use.
 
+#[cfg(target_os = "macos")]
+use std::ffi::OsStr;
 use std::fs;
 #[cfg(target_os = "linux")]
 use std::os::unix::fs::MetadataExt;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::path::Path;
 
 use qubit_local_files::LocalFileSystem;
@@ -33,20 +35,20 @@ use qubit_local_files::options::LocalListOptions;
 #[cfg(target_os = "linux")]
 use qubit_local_files::options::LocalTempCleanupLimits;
 use qubit_local_files::options::LocalTempDirectoryOptions;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use qubit_local_files::options::LocalTreePublishOptions;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use qubit_local_files::outcome::LocalTreeAccessState;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use qubit_local_files::outcome::LocalTreeMutationState;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use qubit_local_files::outcome::LocalTreePublication;
 #[cfg(target_os = "linux")]
 use qubit_local_files::policy::LocalFileSyncRequirement;
 use qubit_local_files::policy::LocalOwnerAccessPolicy;
 #[cfg(target_os = "linux")]
 use qubit_local_files::policy::LocalPrivacyRequirement;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use qubit_local_files::policy::LocalTreeFinalAccess;
 #[cfg(all(feature = "test-support", target_os = "linux"))]
 use qubit_local_files::test_support::install_test_fault;
@@ -71,6 +73,10 @@ fn test_unix_owner_policy_is_unsupported_before_stage_creation() {
         .expect_err("macOS does not provide the exact Unix owner ACL backend");
 
     assert_eq!(LocalFileErrorKind::Unsupported, error.cause().kind());
+    assert_eq!(LocalTreeMutationState::NotStarted, error.mutation_state());
+    assert_eq!(None, error.stage_identity());
+    assert!(error.to_string().contains(&error.cause().to_string()));
+    assert!(error.into_stage().is_none());
     assert_eq!(0, fs::read_dir(scratch.path()).expect("parent contents").count());
 }
 
@@ -93,10 +99,69 @@ fn test_macos_owner_policy_on_existing_stage_is_unsupported_without_permission_m
         .apply_owner_access_policy_with_options(&policy, &LocalListOptions::new())
         .unwrap_err();
     assert_eq!(LocalFileErrorKind::Unsupported, error.cause().kind());
+    assert_eq!(LocalTreeAccessState::Preserved, error.access_state());
+    assert!(error.to_string().contains(&error.cause().to_string()));
+    assert!(
+        error.into_retained_resources().is_empty(),
+        "the caller still owns the stage"
+    );
+    assert_eq!(None, stage.owner_access_policy());
     assert_eq!(before_root, fs::metadata(&root).unwrap().permissions().mode());
     assert_eq!(before_file, fs::metadata(&file).unwrap().permissions().mode());
     assert_eq!(b"unchanged", fs::read(&file).unwrap().as_slice());
+    stage
+        .write_file_new(Path::new("retry"), &mut &b"second payload"[..], 64)
+        .expect("unsupported policy leaves the stage writable under its original policy");
+    assert_eq!(b"second payload", fs::read(root.join("retry")).unwrap().as_slice());
     stage.cleanup().expect("cleanup retained stage");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn test_macos_publish_with_unsupported_owner_policy_retains_stage_for_retry() {
+    let scratch = tempfile::tempdir().expect("scratch parent");
+    let parent = parent(&scratch);
+    let mut stage = parent
+        .create_staged_directory(&LocalTempDirectoryOptions::new())
+        .expect("ordinary stage");
+    stage
+        .write_file_new(Path::new("payload"), &mut &b"publication bytes"[..], 64)
+        .expect("stage payload");
+    let identity = stage.identity().expect("identity").clone();
+    let target = OsStr::new("published");
+    let error = stage
+        .publish_new(
+            &parent,
+            target,
+            &LocalTreePublishOptions::new()
+                .with_owner_access_policy(LocalOwnerAccessPolicy::new().with_unix_modes(0o700, 0o600)),
+        )
+        .expect_err("unsupported access policy must prevent publication");
+    assert_eq!(LocalFileErrorKind::Unsupported, error.cause().kind());
+    assert_eq!(LocalTreeAccessState::Preserved, error.access_state());
+    assert_eq!(LocalTreeMutationState::NotStarted, error.mutation_state());
+    assert_eq!(LocalTreePublication::NotPublished, error.publication());
+    assert_eq!(None, error.owner_access_policy());
+    assert!(!scratch.path().join(target).exists());
+
+    let stage = error.into_stage().expect("the original stage remains recoverable");
+    assert_eq!(Some(&identity), stage.identity());
+    let outcome = stage
+        .publish_new(
+            &parent,
+            target,
+            &LocalTreePublishOptions::new().with_access(LocalTreeFinalAccess::CurrentUserOnly),
+        )
+        .expect("retry with ordinary owner access");
+    assert_eq!(LocalTreePublication::Published, outcome.publication());
+    assert_eq!(LocalTreeAccessState::CurrentUserOnly, outcome.access_state());
+    assert_eq!(None, outcome.owner_access_policy());
+    assert_eq!(
+        b"publication bytes",
+        fs::read(scratch.path().join("published/payload"))
+            .expect("published payload")
+            .as_slice()
+    );
 }
 
 #[cfg(windows)]

@@ -6,7 +6,7 @@
 //    Licensed under the Apache License, Version 2.0.
 // =============================================================================
 use std::path::Path;
-#[cfg(any(test, unix, feature = "test-support"))]
+#[cfg(any(unix, all(windows, feature = "test-support")))]
 use std::path::PathBuf;
 
 use super::super::tree_observer::LocalTreeObserver;
@@ -25,11 +25,11 @@ use super::open_windows_tree_entry;
 #[cfg(windows)]
 use super::open_windows_tree_entry_for_sync;
 use super::resource_limit;
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 use super::sync::OwnerPolicySyncEvent;
 #[cfg(test)]
 use super::sync::fail_tree_sync_if_scheduled;
-#[cfg(test)]
+#[cfg(all(test, any(target_os = "linux", windows)))]
 use super::sync::record_owner_policy_sync_event;
 use super::validate_owner_policy;
 use crate::LocalFileError;
@@ -42,6 +42,7 @@ use crate::policy::LocalFileSyncRequirement;
 
 #[cfg(test)]
 thread_local! {
+    #[cfg(any(target_os = "linux", windows))]
     static OWNER_POLICY_FINAL_INDEX_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static OWNER_POLICY_TEST_DEADLINE_BOUNDARY: std::cell::Cell<Option<OwnerPolicyDeadlineBoundary>> = const { std::cell::Cell::new(None) };
     static OWNER_POLICY_TEST_NOW: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
@@ -51,8 +52,11 @@ thread_local! {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OwnerPolicyDeadlineBoundary {
     AfterCollection,
+    #[cfg(any(target_os = "linux", windows))]
     IndexBuild,
+    #[cfg(any(target_os = "linux", windows))]
     FinalMatch,
+    #[cfg(any(target_os = "linux", windows))]
     PinnedHandle,
 }
 
@@ -313,6 +317,8 @@ impl LocalStagedDirectory {
     /// the method returns `RequirementNotMet` before mutation. An empty
     /// stage can use a mode or mask that removes all access because its
     /// already-open root handle is sufficient for final verification.
+    /// Platforms without an exact owner access backend reject a valid policy
+    /// before changing the stage or recording a new policy.
     ///
     /// # Parameters
     ///
@@ -372,7 +378,6 @@ impl LocalStagedDirectory {
         let started_at = std::time::Instant::now();
         validate_owner_policy(policy)
             .map_err(|cause| super::super::tree_recovery::LocalTreeAccessError::new(cause, State::Preserved))?;
-        let file_synced = sync_requirement != LocalFileSyncRequirement::NotRequired && pre_synced;
         let (entries, traversal, maximum_entries, directory_mode_restricts_traversal) =
             self.collect_owner_policy_entries_started_at(policy, limits, started_at)?;
         #[cfg(test)]
@@ -391,35 +396,63 @@ impl LocalStagedDirectory {
                 State::Preserved,
             ));
         }
-        let root = self.apply_owner_policy_mutations(policy, &retained)?;
-        if owner_policy_deadline_exceeded(limits, started_at) {
-            return Err(super::super::tree_recovery::LocalTreeAccessError::new(
-                resource_limit(),
-                State::Indeterminate,
-            ));
+        #[cfg(any(target_os = "linux", windows))]
+        {
+            let root = self.apply_owner_policy_mutations(policy, &retained)?;
+            if owner_policy_deadline_exceeded(limits, started_at) {
+                return Err(super::super::tree_recovery::LocalTreeAccessError::new(
+                    resource_limit(),
+                    State::Indeterminate,
+                ));
+            }
+            self.verify_owner_policy_entries_started_at(
+                policy,
+                limits,
+                &entries,
+                &retained,
+                &traversal,
+                maximum_entries,
+                directory_mode_restricts_traversal,
+                &root,
+                started_at,
+            )?;
+            if owner_policy_deadline_exceeded(limits, started_at) {
+                return Err(super::super::tree_recovery::LocalTreeAccessError::new(
+                    resource_limit(),
+                    State::OwnerPolicyApplied,
+                ));
+            }
+            let file_synced = sync_requirement != LocalFileSyncRequirement::NotRequired && pre_synced;
+            let file_synced =
+                self.sync_owner_policy_files(&retained, sync_requirement, file_synced, limits, started_at)?;
+            Ok((
+                crate::outcome::LocalTreeAccessOutcome::with_owner_policy(State::OwnerPolicyApplied, *policy),
+                file_synced,
+            ))
         }
-        self.verify_owner_policy_entries_started_at(
-            policy,
-            limits,
-            &entries,
-            &retained,
-            &traversal,
-            maximum_entries,
-            directory_mode_restricts_traversal,
-            &root,
-            started_at,
-        )?;
-        if owner_policy_deadline_exceeded(limits, started_at) {
-            return Err(super::super::tree_recovery::LocalTreeAccessError::new(
-                resource_limit(),
-                State::OwnerPolicyApplied,
-            ));
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            let _ = (
+                retained,
+                traversal,
+                maximum_entries,
+                directory_mode_restricts_traversal,
+                pre_synced,
+            );
+            let cause = LocalFileError::from_io(
+                LocalFileOperation::Metadata,
+                Some(self.directory().diagnostic_path().to_path_buf()),
+                None,
+                std::io::Error::new(
+                    std::io::ErrorKind::Unsupported,
+                    "exact owner access verification is not implemented on this platform",
+                ),
+            );
+            Err(super::super::tree_recovery::LocalTreeAccessError::new(
+                cause,
+                State::Preserved,
+            ))
         }
-        let file_synced = self.sync_owner_policy_files(&retained, sync_requirement, file_synced, limits, started_at)?;
-        Ok((
-            crate::outcome::LocalTreeAccessOutcome::with_owner_policy(State::OwnerPolicyApplied, *policy),
-            file_synced,
-        ))
     }
 
     /// Collects entries for tests using the ordinary owner-policy limits.
@@ -795,6 +828,7 @@ impl LocalStagedDirectory {
     ///
     /// Returns an access error carrying the best-known state if identity
     /// checks or a permission mutation fails.
+    #[cfg(any(target_os = "linux", windows))]
     fn apply_owner_policy_mutations(
         &mut self,
         policy: &crate::policy::LocalOwnerAccessPolicy,
@@ -1112,6 +1146,7 @@ impl LocalStagedDirectory {
     ///
     /// Returns an access error when the deadline expires or any final identity,
     /// namespace, or permission check fails.
+    #[cfg(any(target_os = "linux", windows))]
     #[allow(clippy::too_many_arguments)]
     fn verify_owner_policy_entries_started_at(
         &mut self,
@@ -1419,6 +1454,7 @@ impl LocalStagedDirectory {
     ///
     /// Returns an access error when the deadline expires or required
     /// synchronization fails.
+    #[cfg(any(target_os = "linux", windows))]
     fn sync_owner_policy_files(
         &self,
         retained: &[RetainedOwnerPolicyEntry],

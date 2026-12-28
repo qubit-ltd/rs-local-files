@@ -84,6 +84,7 @@ impl LocalTreeAccessOutcome {
     /// - `policy`: The exact owner policy applied and verified for the tree.
     #[must_use]
     #[inline]
+    #[cfg(any(target_os = "linux", windows))]
     pub(crate) const fn with_owner_policy(state: LocalTreeAccessState, policy: LocalOwnerAccessPolicy) -> Self {
         Self {
             state,
