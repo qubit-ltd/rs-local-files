@@ -779,6 +779,10 @@ fn test_staged_async_writer_cleanup_failure_can_be_retried() {
     use qubit_operation::ManagerOptions;
     use qubit_operation::OperationManager;
     use qubit_operation::OperationOutcome;
+    use qubit_operation::RecoveryPhase;
+    use qubit_operation::SettlementWait;
+    use qubit_operation::ShutdownMode;
+    use qubit_operation::ShutdownWait;
 
     let _gate_lock = TEST_STAGE_WRITE_GATE.lock().unwrap();
 
@@ -905,13 +909,31 @@ fn test_staged_async_writer_cleanup_failure_can_be_retried() {
     )
     .unwrap();
     let error = poll_worker(|cx| std::pin::pin!(rooted_writer.close()).poll(cx)).unwrap_err();
-    drop(fault);
     assert!(error.to_string().contains("Abort"));
-    rooted_opening.wait_settlement().unwrap();
+    drop(rooted_writer);
+    // Keep the fault active until managed cleanup records the retained owner.
+    let settlement = match rooted_opening.wait_settlement_for(Duration::from_secs(10)).unwrap() {
+        SettlementWait::Ready(settlement) => settlement,
+        SettlementWait::Pending(snapshot) => panic!("rooted writer did not settle: {snapshot:?}"),
+    };
+    assert_eq!(settlement.recovery_count, 1);
+    let recovery = settlement
+        .recoveries
+        .first()
+        .expect("failed rooted cleanup retains its owner");
+    drop(fault);
+    let attempt = recovery.try_retry().expect("rooted cleanup retry should start");
+    let mut retry = std::pin::pin!(attempt.wait_async());
+    let report = poll_worker(|cx| retry.as_mut().poll(cx));
+    assert_eq!(report.recovery.phase, RecoveryPhase::Resolved);
+
     let shutdown = rooted_manager
-        .request_shutdown(qubit_operation::ShutdownMode::Drain)
-        .wait()
+        .request_shutdown(ShutdownMode::Drain)
+        .wait_for(Duration::from_secs(10))
         .expect("rooted stream cleanup should settle during manager shutdown");
+    let ShutdownWait::Completed(shutdown) = shutdown else {
+        panic!("rooted stream cleanup blocked manager shutdown: {shutdown:?}");
+    };
     assert_eq!(shutdown.snapshot.cleaning_resources, 0);
     assert_eq!(shutdown.snapshot.unconfirmed_users, 0);
     assert_eq!(
