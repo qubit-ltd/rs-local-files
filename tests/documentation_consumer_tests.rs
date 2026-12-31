@@ -416,7 +416,11 @@ fn cargo_manifest_path(path: &str) -> String {
 }
 
 fn local_files_path_dependency(dependency_line: &str, path: &str) -> String {
-    let published_version = format!("version = \"{}\"", env!("CARGO_PKG_VERSION"));
+    let published_version = format!(
+        "version = \"^{}.{}\"",
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR")
+    );
     assert!(
         dependency_line.contains(&published_version),
         "documented dependency matches the package version"

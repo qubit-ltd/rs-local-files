@@ -6,7 +6,7 @@
 
 ## 手册目标与读者
 
-本手册面向 Rust 1.100.1 及以上版本的 `qubit-local-files` 0.6.0 使用者，适用于直接操作主机
+本手册面向 Rust 1.100.1 及以上版本的 `qubit-local-files` 0.7.0 使用者，适用于直接操作主机
 文件系统，或需要把操作限制在一个已打开目录之下的应用。它不是 provider 注册表、远程
 文件系统 API，也不替代 provider 层的逻辑路径模型。同步 API 保持可用；可选 `async`
 feature 提供与运行时无关的 facade，并通过有界本地 worker 执行阻塞文件系统调用。
@@ -18,7 +18,7 @@ feature 提供与运行时无关的 facade，并通过有界本地 worker 执行
 ```toml
 # BEGIN guide introductory dependencies
 [dependencies]
-qubit-local-files = "0.6.0"
+qubit-local-files = "^0.7"
 qubit-io = "0.21"
 tempfile = "3.27"
 # END guide introductory dependencies
@@ -32,17 +32,17 @@ tempfile = "3.27"
 使用异步 facade 的应用需启用该 feature 并提供 operation manager：
 
 ```toml
-qubit-local-files = { version = "0.6.0", features = ["async"] }
-qubit-operation = "^0.4"
+qubit-local-files = { version = "^0.7", features = ["async"] }
+qubit-operation = "^0.5"
 ```
 
 ```toml
 # BEGIN async walker consumer dependencies
 [dependencies]
-qubit-local-files = { version = "0.6.0", features = ["async"] }
+qubit-local-files = { version = "^0.7", features = ["async"] }
 qubit-io = "0.21"
 tempfile = "3.27"
-qubit-operation = "^0.4"
+qubit-operation = "^0.5"
 # END async walker consumer dependencies
 ```
 
@@ -1045,7 +1045,7 @@ Windows 不支持 Rooted `Content` 和 Host `Content` 配合 `UseStaging`。Host
 ```toml
 # BEGIN executable application dependencies
 [dependencies]
-qubit-local-files = { version = "0.6.0", features = ["digest"] }
+qubit-local-files = { version = "^0.7", features = ["digest"] }
 qubit-io = "0.21"
 sha2 = "0.11"
 tempfile = "^3.27"

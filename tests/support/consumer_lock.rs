@@ -128,11 +128,14 @@ fn lock_array<'a>(entry: &'a str, name: &str) -> Option<&'a str> {
 
 #[test]
 fn test_consumer_lock_adopts_path_dependencies_and_packaged_sources_for_same_versions() {
-    let base_consumer = "version = 4\n\n[[package]]\nname = \"qubit-local-files\"\nversion = \"0.5.0\"\ndependencies = [\"qubit-redact\"]\n\n[[package]]\nname = \"qubit-redact\"\nversion = \"0.11.0\"\ndependencies = [\"qubit-budget 0.9.0\"]\n";
+    let package_version = env!("CARGO_PKG_VERSION");
+    let base_consumer = format!(
+        "version = 4\n\n[[package]]\nname = \"qubit-local-files\"\nversion = \"{package_version}\"\ndependencies = [\"qubit-redact\"]\n\n[[package]]\nname = \"qubit-redact\"\nversion = \"0.11.0\"\ndependencies = [\"qubit-budget 0.9.0\"]\n"
+    );
     let source =
         "source = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"reviewed-checksum\"\n";
     let base_packaged = format!(
-        "version = 4\n\n[[package]]\nname = \"qubit-local-files\"\nversion = \"0.5.0\"\n{source}dependencies = [\"criterion\"]\n\n[[package]]\nname = \"qubit-redact\"\nversion = \"0.11.0\"\n{source}dependencies = [\"qubit-budget\"]\n"
+        "version = 4\n\n[[package]]\nname = \"qubit-local-files\"\nversion = \"{package_version}\"\n{source}dependencies = [\"criterion\"]\n\n[[package]]\nname = \"qubit-redact\"\nversion = \"0.11.0\"\n{source}dependencies = [\"qubit-budget\"]\n"
     );
     let obsolete_consumer = format!(
         "\n[[package]]\nname = \"obsolete-a\"\nversion = \"0.1.0\"\n{source}dependencies = [\"obsolete-b 0.1.0\"]\n\n[[package]]\nname = \"obsolete-b\"\nversion = \"0.1.0\"\n{source}dependencies = []\n"
@@ -160,7 +163,7 @@ fn test_consumer_lock_adopts_path_dependencies_and_packaged_sources_for_same_ver
     assert_eq!(lock_with_parent_sources(&consumer, &consumer), consumer);
     let different_version = base_packaged.replace("version = \"0.11.0\"", "version = \"0.12.0\"");
     assert_eq!(
-        lock_with_parent_sources(base_consumer, &different_version),
+        lock_with_parent_sources(&base_consumer, &different_version),
         base_consumer
     );
     let different_source = base_packaged.replace("github.com/rust-lang/crates.io-index", "example.invalid/index");

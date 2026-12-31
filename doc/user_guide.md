@@ -6,7 +6,7 @@
 
 ## Purpose and Audience
 
-This guide covers `qubit-local-files` 0.6.0 on Rust 1.100.1 or newer. It is for
+This guide covers `qubit-local-files` 0.7.0 on Rust 1.100.1 or newer. It is for
 applications that operate on the host filesystem or need operations restricted
 to one opened directory. It is not a provider registry, a remote filesystem
 API, or a replacement for provider-level logical paths. The synchronous API
@@ -20,7 +20,7 @@ Add the crate to the application manifest:
 ```toml
 # BEGIN guide introductory dependencies
 [dependencies]
-qubit-local-files = "0.6.0"
+qubit-local-files = "^0.7"
 qubit-io = "0.21"
 tempfile = "3.27"
 # END guide introductory dependencies
@@ -35,17 +35,17 @@ Applications using the asynchronous facade enable its feature and provide an
 operation manager:
 
 ```toml
-qubit-local-files = { version = "0.6.0", features = ["async"] }
-qubit-operation = "^0.4"
+qubit-local-files = { version = "^0.7", features = ["async"] }
+qubit-operation = "^0.5"
 ```
 
 ```toml
 # BEGIN async walker consumer dependencies
 [dependencies]
-qubit-local-files = { version = "0.6.0", features = ["async"] }
+qubit-local-files = { version = "^0.7", features = ["async"] }
 qubit-io = "0.21"
 tempfile = "3.27"
-qubit-operation = "^0.4"
+qubit-operation = "^0.5"
 # END async walker consumer dependencies
 ```
 
@@ -1282,7 +1282,7 @@ optional feature and an algorithm implementation to the application manifest:
 ```toml
 # BEGIN executable application dependencies
 [dependencies]
-qubit-local-files = { version = "0.6.0", features = ["digest"] }
+qubit-local-files = { version = "^0.7", features = ["digest"] }
 qubit-io = "0.21"
 sha2 = "0.11"
 tempfile = "^3.27"

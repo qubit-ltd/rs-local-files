@@ -2,11 +2,11 @@
 
 [User guide](user_guide.md) · [README](../README.md)
 
-> Status: normative design specification for qubit-local-files 0.6
+> Status: normative design specification for qubit-local-files 0.7
 >
 > Last updated: 2026-11-18
 
-This specification applies to the current 0.6 release. It defines the
+This specification applies to the current 0.7 release. It defines the
 synchronous local filesystem core and the optional `async` facade. The facade
 runs blocking filesystem operations on bounded workers and does not promise
 kernel-native asynchronous file I/O. The [Simplified Chinese design](local_file_system_design.zh_CN.md)

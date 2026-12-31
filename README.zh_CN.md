@@ -17,15 +17,15 @@
 
 ```toml
 [dependencies]
-qubit-local-files = "0.6"
+qubit-local-files = "^0.7"
 qubit-io = "0.21"
 ```
 
 启用可选 `async` feature 后，可使用有界本地 I/O worker 和应用持有的 operation manager：
 
 ```toml
-qubit-local-files = { version = "0.6", features = ["async"] }
-qubit-operation = "^0.4"
+qubit-local-files = { version = "^0.7", features = ["async"] }
+qubit-operation = "^0.5"
 ```
 
 Reader 使用 `qubit_io::ByteInput`，writer 和临时文件使用
@@ -88,7 +88,7 @@ B 已短暂可见后才被发现，回滚或恢复也可能失败。
 并添加算法依赖：
 
 ```toml
-qubit-local-files = { version = "0.6", features = ["digest"] }
+qubit-local-files = { version = "^0.7", features = ["digest"] }
 sha2 = "0.11"
 ```
 

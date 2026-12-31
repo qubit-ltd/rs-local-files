@@ -18,7 +18,7 @@ in [`qubit-fs-local`](https://crates.io/crates/qubit-fs-local).
 
 ```toml
 [dependencies]
-qubit-local-files = "0.6"
+qubit-local-files = "^0.7"
 qubit-io = "0.21"
 ```
 
@@ -26,8 +26,8 @@ Enable the optional `async` feature to use bounded local I/O workers with an
 application-owned operation manager:
 
 ```toml
-qubit-local-files = { version = "0.6", features = ["async"] }
-qubit-operation = "^0.4"
+qubit-local-files = { version = "^0.7", features = ["async"] }
+qubit-operation = "^0.5"
 ```
 
 Readers use `qubit_io::ByteInput`; writers and temporary files use
@@ -100,7 +100,7 @@ and attempts publication against the requested condition. Add the feature and
 algorithm dependency to the application manifest:
 
 ```toml
-qubit-local-files = { version = "0.6", features = ["digest"] }
+qubit-local-files = { version = "^0.7", features = ["digest"] }
 sha2 = "0.11"
 ```
 

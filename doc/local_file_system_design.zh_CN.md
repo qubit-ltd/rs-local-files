@@ -3,11 +3,11 @@
 [English design document](local_file_system_design.md) ·
 [用户手册](user_guide.zh_CN.md) · [README](../README.zh_CN.md)
 
-> 状态：规范性设计文档，适用当前 qubit-local-files 0.6
+> 状态：规范性设计文档，适用当前 qubit-local-files 0.7
 >
 > 最后更新：2026-11-18
 
-本文适用于当前 0.6 版本，定义同步本地文件系统核心和可选 `async` facade。该 facade
+本文适用于当前 0.7 版本，定义同步本地文件系统核心和可选 `async` facade。该 facade
 通过有界 worker 执行阻塞文件操作，不承诺内核原生异步文件 I/O。英文版
 [完整设计](local_file_system_design.md)应与本文保持语义一致。
 
