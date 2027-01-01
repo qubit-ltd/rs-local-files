@@ -292,6 +292,12 @@ fn drain_stream_commands(inner: Arc<WorkerStreamInner>) {
             inner.release_buffer_budget();
             if inner.native.lock().unwrap_or_else(|e| e.into_inner()).is_none() {
                 inner.release_handle_budget();
+                // Confirmed closure no longer needs the reserved fallback lane.
+                let _ = inner
+                    .cleanup_permit
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take();
             }
         }
         if let Ok(completion) = &result {
